@@ -65,6 +65,44 @@ def test_commit_worktree_with_nothing_to_commit_is_ok_and_makes_no_commit(tmp_pa
     assert g("rev-list", "--count", "HEAD").strip() == "1"
 
 
+def _no_identity(tmp_path, monkeypatch):
+    """A repo where git cannot work out who is committing (a fresh server account): no config, no global file."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "no-global"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for k in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"):
+        monkeypatch.delenv(k, raising=False)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def g(*a):
+        return subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, check=True).stdout
+    g("init", "-q")
+    g("config", "user.useConfigOnly", "true")            # what a server without an fqdn does: refuse to guess
+    (repo / "a.txt").write_text("x", encoding="utf-8")
+    return repo, g
+
+
+def test_commit_worktree_commits_even_when_git_has_no_identity(tmp_path, monkeypatch):
+    repo, g = _no_identity(tmp_path, monkeypatch)
+    ok, info = chief.commit_worktree(repo, "feat: x")
+    assert ok, info
+    assert g("log", "-1", "--format=%an <%ae>").strip() == "Chief <chief@localhost>"
+
+
+def test_commit_worktree_leaves_the_projects_config_alone(tmp_path, monkeypatch):
+    repo, g = _no_identity(tmp_path, monkeypatch)
+    assert chief.commit_worktree(repo, "feat: x")[0]
+    for key in ("user.name", "user.email"):
+        assert subprocess.run(["git", "-C", str(repo), "config", "--local", "--get", key], capture_output=True).returncode == 1
+
+
+def test_commit_worktree_keeps_the_identity_git_already_has(tmp_path):
+    g = _repo(tmp_path)                                   # configured as Test <t@t.t>
+    (tmp_path / "new.py").write_text("print(1)", encoding="utf-8")
+    assert chief.commit_worktree(tmp_path, "feat: y")[0]
+    assert g("log", "-1", "--format=%an <%ae>").strip() == "Test <t@t.t>"
+
+
 def test_commit_worktree_rejects_non_git_folder_and_reports_failures(tmp_path):
     ok, info = chief.commit_worktree(tmp_path / "does-not-exist", "m")
     assert not ok and info

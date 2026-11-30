@@ -837,6 +837,8 @@ class Features(CheckFlow):
             return
         d = self._next_after_approval(f, step)
         if d.kind != "launch":
+            if by_user:
+                self._commit_if_missing(f)
             f["status"] = DONE
             f["closed"] = self._closed()
             self._release(f["worker_id"])
@@ -848,6 +850,17 @@ class Features(CheckFlow):
         except FeatureError:
             f["stage"] = approved        # the next phase did not start: the request waits on the approved one, never on a phase without its artifact
             raise
+
+    def _commit_if_missing(self, f: dict) -> None:
+        """Accepting the implementation is the end of the pipeline, and «Integrate» needs the pipeline's commit: if the automatic one
+        failed (no git identity, a hook) or was held back (the reviewer's tests were not confirmed), it is made now, so the accepted
+        request is never left without the button. A failure is logged and the request still closes; the card says why."""
+        if (f.get("commit") or {}).get("ok") or not (self._dir(f["id"]) / "work").is_dir():   # `commit` is dropped when the request goes back to work; the history is not
+            return
+        steps = self._pipe(f)[0].steps
+        if any(isinstance(t, dict) and t.get("do") == "commit_worktree"           # the pipeline itself says it commits the work
+               for s in steps if s["type"] == "check" for t in (s.get("on") or {}).values()):
+            self._commit(f, "not approved by the independent review; accepted by the user")
 
     def _check_report_gates(self, f: dict, step) -> None:
         """The click on «Approve» authorises what the report says: the step's named gates must accept it."""

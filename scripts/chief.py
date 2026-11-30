@@ -1104,6 +1104,19 @@ def secret_paths(paths) -> list:
     return [x for x in paths if SECRET_FILES.match(x.rsplit("/", 1)[-1]) and not SECRET_FILES_OK.search(x)]
 
 
+FALLBACK_IDENTITY = ("Chief", "chief@localhost")
+
+
+def _identity_args(run) -> list:
+    """`-c` options giving git a committer when it cannot work one out (a fresh server account has no name or e-mail, and the
+    commit would fail and leave the request without an «Integrate»). Nothing is written to any config; an identity git
+    already has is never replaced."""
+    if run("var", "GIT_COMMITTER_IDENT").returncode == 0 and run("var", "GIT_AUTHOR_IDENT").returncode == 0:
+        return []
+    name, email = FALLBACK_IDENTITY
+    return ["-c", f"user.name={name}", "-c", f"user.email={email}"]
+
+
 def commit_worktree(path, message):
     """Commit everything in a feature's worktree (only after the review passes). Return (ok, sha or reason).
 
@@ -1125,7 +1138,7 @@ def commit_worktree(path, message):
         if bad:                                   # nothing is committed: the user looks at the worktree and decides
             run("reset", "-q")
             return False, "not committed: these look like secrets: " + ", ".join(bad[:5]) + (" …" if len(bad) > 5 else "")
-        r = run("commit", "-m", message)
+        r = run(*_identity_args(run), "commit", "-m", message)
         if r.returncode != 0:
             return False, ((r.stderr or r.stdout).strip() or "git commit failed")[-300:]
         return True, run("rev-parse", "--short", "HEAD").stdout.strip() or "ok"

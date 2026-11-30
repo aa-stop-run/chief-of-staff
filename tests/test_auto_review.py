@@ -188,6 +188,86 @@ def test_commit_failure_is_reported_and_leaves_the_decision_to_the_user(tmp_path
     assert any(h["event"] == "commit failed" and "pre-commit" in h["note"] for h in g["history"])
 
 
+class _FlakyCommit:
+    """Fails like a server without a git identity, then works (what the user fixed in between)."""
+    def __init__(self, results):
+        self.results, self.calls = list(results), []
+
+    def __call__(self, path, message):
+        self.calls.append(message)
+        return self.results.pop(0) if self.results else self.results_last
+
+    results_last = (True, "abc1234")
+
+
+def _failed_commit_then_accept(tmp_path, committer):
+    fake = Fake()
+    fs = Features(tmp_path, fake.launch, fake.is_active, auto_review=True, committer=committer)
+    f = feature_in_build(fs, fake, tmp_path)
+    finish_stage(fs, fake, tmp_path, f["id"], "report.md")
+    g = finish_stage(fs, fake, tmp_path, f["id"], "review.md", REVIEW_OK)
+    assert g["status"] == "awaiting" and g["commit"]["ok"] is False
+    return fs, f["id"]
+
+
+def test_accepting_after_a_failed_commit_commits_again_so_the_integration_is_offered(tmp_path):
+    commit = _FlakyCommit([(False, "Please tell me who you are")])
+    fs, fid = _failed_commit_then_accept(tmp_path, commit)
+    done = fs.approve(fid)
+    assert done["status"] == "done" and done["commit"]["ok"] is True
+    events = [h["event"] for h in done["history"]]
+    assert events.count("commit failed") == 1 and "committed" in events
+    assert len(commit.calls) == 2 and "accepted" in commit.calls[1]
+
+
+def test_accepting_still_closes_the_request_when_the_commit_keeps_failing(tmp_path):
+    fs, fid = _failed_commit_then_accept(tmp_path, FakeCommit(result=(False, "pre-commit hook failed")))
+    done = fs.approve(fid)
+    assert done["status"] == "done" and done["commit"]["ok"] is False          # the card then shows why, never a crash
+    assert [h["event"] for h in done["history"]].count("commit failed") == 2
+
+
+def test_accepting_commits_the_second_round_even_though_the_first_one_was_committed(tmp_path):
+    commit = _FlakyCommit([(True, "abc1234"), (False, "pre-commit hook failed")])      # round 1 ok, round 2 fails, then it works
+    fake = Fake()
+    fs = Features(tmp_path, fake.launch, fake.is_active, auto_review=True, committer=commit)
+    f = feature_in_build(fs, fake, tmp_path)
+    finish_stage(fs, fake, tmp_path, f["id"], "report.md")
+    g = finish_stage(fs, fake, tmp_path, f["id"], "review.md", REVIEW_OK)
+    assert g["commit"]["ok"] is True
+    fs.request_fixes(f["id"], "one more thing")                                       # back at work: the commit no longer describes it
+    finish_stage(fs, fake, tmp_path, f["id"], "report.md")
+    g = finish_stage(fs, fake, tmp_path, f["id"], "review.md", REVIEW_OK)
+    assert g["commit"]["ok"] is False and g["status"] == "awaiting"
+    done = fs.approve(f["id"])
+    assert done["status"] == "done" and done["commit"]["ok"] is True and len(commit.calls) == 3
+
+
+def test_the_commit_made_on_accepting_does_not_claim_the_review_approved_it(tmp_path):
+    commit = _FlakyCommit([(False, "no identity")])
+    fs, fid = _failed_commit_then_accept(tmp_path, commit)
+    fs.approve(fid)
+    assert "not approved by the independent review" in commit.calls[1] and "accepted by the user" in commit.calls[1]
+
+
+def test_accepting_a_request_without_a_worktree_makes_no_commit(auto):
+    fs, fake, root, commit = auto
+    f = feature_in_build(fs, fake, root, work=False)            # no code worktree: nothing to commit, at the review or on accepting
+    finish_stage(fs, fake, root, f["id"], "report.md")
+    finish_stage(fs, fake, root, f["id"], "review.md", REVIEW_OK)
+    assert fs.approve(f["id"])["status"] == "done" and commit.calls == []
+
+
+def test_accepting_does_not_commit_twice_when_the_pipeline_already_did(auto):
+    fs, fake, root, commit = auto
+    f = feature_in_build(fs, fake, root)
+    finish_stage(fs, fake, root, f["id"], "report.md")
+    finish_stage(fs, fake, root, f["id"], "review.md", REVIEW_OK)
+    assert len(commit.calls) == 1
+    fs.approve(f["id"])
+    assert len(commit.calls) == 1
+
+
 def test_no_worktree_means_nothing_to_commit(auto):
     fs, fake, root, commit = auto
     f = feature_in_build(fs, fake, root, work=False)            # project without git / operational work
