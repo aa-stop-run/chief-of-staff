@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+// Checks the dashboard on an emulated Android phone (360×800, touch), on the demo server. No dependencies: Chrome over the DevTools protocol.
+//
+//   node docs/check_mobile.mjs                  # prints OK and exits 0, or one problem per line and exits 1
+//   node docs/check_mobile.mjs --inject-small   # adds a 20×20 button first (proves the check reports it)
+//   CHROME_PATH=/path/to/chrome PYTHON=python3 node docs/check_mobile.mjs
+//
+// What it checks, on Today (cards open, questions form included), the «⋯» menu, «New request» and «Settings»:
+// no sideways scroll; every visible control at least 44×44 px; text at least 12 px; header at most 64 px high with the six menu controls;
+// with a 300 px keyboard the dialog's action row stays on screen and a toast sits above it. Needs Node 22+, Python, and Chrome/Chromium/Edge.
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Cdp, findChrome, sleep, waitHttp } from "./cdp.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const SERVER_PORT = 8791, DEBUG_PORT = 9334, W = 360, H = 800, KEYBOARD_H = 500, TARGET = 44, MIN_TEXT = 12, MAX_HEADER = 64;
+const MENU_IDS = ["addProjBtn", "notifBtn", "setBtn", "langSw", "curInfo", "curBtn", "costsBtn"];
+const PYTHON = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
+const INJECT = process.argv.includes("--inject-small");
+
+// Runs in the page. `scope` is a CSS selector of the part to measure (an open dialog, or main and the header); returns problem strings.
+const MEASURE = `window.__measure = (view, scope) => {
+  const out = [], T = ${TARGET}, MIN = ${MIN_TEXT};
+  const name = (e) => e.id ? "#" + e.id : e.tagName.toLowerCase() + (e.className && typeof e.className === "string" ? "." + e.className.trim().split(/\\s+/).join(".") : "")
+    + (e.textContent.trim() ? ' "' + e.textContent.trim().slice(0, 24) + '"' : "");
+  const shown = (e) => { if (!e.isConnected) return false; const s = getComputedStyle(e), r = e.getBoundingClientRect();
+    return s.visibility !== "hidden" && s.display !== "none" && r.width > 0 && r.height > 0 && (e.offsetParent !== null || s.position === "fixed" || e.closest("dialog[open],[popover]")); };
+  const roots = [...document.querySelectorAll(scope)];
+  if (document.documentElement.scrollWidth > innerWidth) out.push(view + ": page scrolls sideways (" + document.documentElement.scrollWidth + " > " + innerWidth + ")");
+  for (const d of document.querySelectorAll("dialog[open]")) if (d.scrollWidth > d.clientWidth + 1) out.push(view + ": dialog #" + d.id + " scrolls sideways");
+  for (const root of roots) {
+    for (const e of root.querySelectorAll("button,a[href],input,select,textarea,summary,[role=button]")) {
+      if (!shown(e) || e.closest("[hidden],details:not([open]) > :not(summary)")) continue;
+      const s = getComputedStyle(e);
+      if (s.pointerEvents === "none" || e.type === "hidden") continue;
+      const parentText = (e.parentElement?.textContent || "").trim().length, own = e.textContent.trim().length;
+      if (s.display === "inline" || (s.display === "inline-block" && !e.classList.contains("btn") && parentText > own + 20)) continue;   // a link in a sentence
+      let r = e.getBoundingClientRect();
+      const lab = e.matches("input,select") && e.closest("label");
+      if (lab) { const lr = lab.getBoundingClientRect(); if (lr.height >= T && lr.width >= T) continue; }
+      if (r.width < T - 0.5 || r.height < T - 0.5) out.push(view + ": small target " + name(e) + " (" + Math.round(r.width) + "×" + Math.round(r.height) + ")");
+    }
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => n.nodeValue.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+    const small = new Set();
+    while (walk.nextNode()) { const p = walk.currentNode.parentElement; if (!p || small.has(p) || ["SCRIPT", "STYLE", "OPTION"].includes(p.tagName) || !shown(p)) continue;
+      const fs = parseFloat(getComputedStyle(p).fontSize); if (fs < MIN - 0.01) { small.add(p); out.push(view + ": small text " + name(p) + " (" + fs + "px)"); } }
+  }
+  return out;
+};`;
+
+const visible = (sel) => `(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return false; const r = e.getBoundingClientRect();
+  return getComputedStyle(e).display !== "none" && r.width > 0 && r.height > 0; })()`;
+
+async function check(page) {
+  const problems = [];
+  const measure = async (view, scope) => problems.push(...await page.eval(`__measure(${JSON.stringify(view)}, ${JSON.stringify(scope)})`));
+  await page.eval(MEASURE);
+  if (INJECT) await page.eval(`(() => { const b = document.createElement("button"); b.id = "x"; b.style.cssText = "width:20px;height:20px;min-width:0;min-height:0;padding:0";
+    const w = document.createElement("div"); w.append(b); document.querySelector("main").append(w); })()`);   // its own box: not «a link in a sentence»
+
+  // Today, every card open (the «Two-factor login» card carries the questions form)
+  await page.eval(`document.querySelectorAll("article.feat.collapsed .cardtg").forEach((b) => b.click())`);
+  await sleep(300);
+  await measure("today", ".top, main");
+
+  // header and the «⋯» menu
+  const header = await page.eval(`Math.round(document.querySelector(".top").getBoundingClientRect().height)`);
+  if (header > MAX_HEADER) problems.push(`header: ${header} px high (at most ${MAX_HEADER})`);
+  if (await page.eval(visible("#topBar"))) problems.push("menu: the toolbar shows before «⋯» is tapped");
+  await page.eval(`document.querySelector("#moreBtn").click()`);
+  await sleep(200);
+  const missing = await page.eval(`${JSON.stringify(MENU_IDS)}.filter((id) => { const e = document.getElementById(id);
+    if (!e) return true; if (e.hidden || (id === "curInfo" && !e.textContent.trim())) return false; const r = e.getBoundingClientRect(); return !(r.width > 0 && r.height > 0); })`);
+  for (const id of missing) problems.push(`menu: #${id} is not shown in the «⋯» menu`);
+  await measure("menu", "#topBar");
+  await page.eval(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+  await sleep(150);
+  if (await page.eval(visible("#topBar"))) problems.push("menu: Esc does not close it");
+  await page.eval(`document.querySelector("#moreBtn").click()`);
+  await page.eval(`document.querySelector("#moreBtn").click()`);
+  await sleep(150);
+  if (await page.eval(visible("#topBar"))) problems.push("menu: a second tap on «⋯» does not close it");
+  await page.eval(`document.querySelector("#moreBtn").click()`);
+  await page.eval(`document.querySelector("#tabProjects").click()`);
+  await sleep(200);
+  if (await page.eval(visible("#topBar"))) problems.push("menu: tapping a tab does not close it");
+  await page.eval(`document.querySelector("#tabToday").click()`);
+  await page.waitFor(`document.querySelectorAll("article.feat").length >= 5`);
+
+  // no connection: the message stays in the header, which still fits
+  await page.eval(`(async () => { window.__fetch = window.fetch; window.fetch = () => Promise.reject(new Error("offline")); await load(); })()`);
+  await sleep(150);
+  if (!(await page.eval(visible("#stats .stat.off")))) problems.push("offline: «No connection to the server» is not shown");
+  await measure("offline", ".top");
+  const offH = await page.eval(`Math.round(document.querySelector(".top").getBoundingClientRect().height)`);
+  if (offH > MAX_HEADER) problems.push(`offline: header ${offH} px high (at most ${MAX_HEADER})`);
+  await page.eval(`(async () => { window.fetch = window.__fetch; await load(); })()`);
+  await sleep(150);
+
+  // New request, then with the keyboard up
+  await page.eval(`document.querySelector("#newBtn").click()`);
+  await page.waitFor(`document.querySelector("#newF").open`);
+  await sleep(500);
+  await measure("new request", "#newF");
+  await page.send("Emulation.setDeviceMetricsOverride", { width: W, height: KEYBOARD_H, deviceScaleFactor: 3, mobile: true });
+  await sleep(400);
+  const row = await page.eval(`(() => { const r = document.querySelector("#newF form > .end:last-child").getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: innerHeight }; })()`);
+  if (row.bottom > row.h + 0.5) problems.push(`keyboard: the action row ends at ${Math.round(row.bottom)} px, below the ${row.h} px left by the keyboard`);
+  await page.eval(`toast("Click again to confirm")`);
+  await sleep(200);
+  const toastBottom = await page.eval(`document.querySelector("#toast").getBoundingClientRect().bottom`);
+  if (toastBottom > row.top + 0.5) problems.push(`toast: it ends at ${Math.round(toastBottom)} px, over the action row (top ${Math.round(row.top)} px)`);
+  await page.send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 3, mobile: true });
+  await page.eval(`document.querySelector("#newF").close()`);
+
+  // Settings
+  await page.eval(`document.querySelector("#setBtn").click()`);
+  await page.waitFor(`document.querySelector("#setD").open && document.querySelectorAll("#setBody section.sset").length >= 3`);
+  await sleep(500);
+  await measure("settings", "#setD");
+  await page.eval(`document.querySelector("#setD").close()`);
+  return problems;
+}
+
+async function main() {
+  const chromePath = findChrome();   // before anything is started, so a missing Chrome leaves nothing running
+  const profile = mkdtempSync(join(tmpdir(), "chief-mobile-"));
+  const demo = join(mkdtempSync(join(tmpdir(), "chief-mobile-demo-")), "demo");
+  const server = spawn(PYTHON, [join(ROOT, "app", "server.py"), "--demo", "--port", String(SERVER_PORT)],
+    { stdio: "ignore", env: { ...process.env, CHIEF_DEMO_DIR: demo } });
+  const chrome = spawn(chromePath, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars",
+    `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${profile}`, "about:blank"], { stdio: "ignore" });
+  const cleanup = () => { try { chrome.kill(); } catch {} try { server.kill(); } catch {} try { rmSync(profile, { recursive: true, force: true }); } catch {}
+    if (existsSync(join(demo, ".chief-demo"))) { try { rmSync(dirname(demo), { recursive: true, force: true }); } catch {} } };
+  process.on("exit", cleanup);
+  let ws;
+  try {
+    await waitHttp(`http://127.0.0.1:${SERVER_PORT}/`);
+    await waitHttp(`http://127.0.0.1:${DEBUG_PORT}/json/version`);
+    const target = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/new?about:blank`, { method: "PUT" })).json();
+    ws = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((r) => (ws.onopen = r));
+    const page = new Cdp(ws);
+    await page.send("Page.enable");
+    await page.send("Runtime.enable");
+    await page.send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 3, mobile: true });
+    await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
+    await page.send("Page.navigate", { url: `http://127.0.0.1:${SERVER_PORT}/?lang=en` });
+    await page.waitFor(`document.querySelectorAll("article.feat").length >= 5`);
+    await sleep(600);
+    const problems = await check(page);
+    if (problems.length) { for (const p of problems) console.log(p); process.exitCode = 1; }
+    else console.log("OK");
+  } finally {
+    try { ws?.close(); } catch {}
+    cleanup();
+  }
+}
+
+main().catch((e) => { console.error(e); process.exit(2); });

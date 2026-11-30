@@ -129,6 +129,15 @@ def test_the_logo_is_served_and_unknown_paths_are_404(ro):
     assert ro.request("GET", "/nope", token=False)[0] == 404
 
 
+def test_the_manifest_is_served_without_a_token(ro):
+    status, manifest = ro.request("GET", "/manifest.webmanifest", token=False)
+    assert status == 200 and ro.last_headers["Content-Type"] == "application/manifest+json"
+    assert manifest["start_url"] == "/" and manifest["display"] == "standalone"
+    assert "T=" not in json.dumps(manifest) and ro.token not in json.dumps(manifest)
+    _, html = ro.request("GET", "/", token=False)
+    assert '<link rel="manifest" href="/manifest.webmanifest">' in html
+
+
 @pytest.mark.parametrize("path", ["/api/state", "/api/costs", "/api/settings"])
 def test_reads_need_the_token(ro, path):
     assert ro.get(path, token=False)[0] == 403
