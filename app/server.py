@@ -491,6 +491,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
         if u.path == "/logo.svg":
             return self._send(200, (APP / "logo.svg").read_bytes(), "image/svg+xml")
+        if u.path == "/manifest.webmanifest":     # «Add to Home screen» on a phone; static, no token (like the logo)
+            return self._send(200, (APP / "manifest.webmanifest").read_bytes(), "application/manifest+json")
         if u.path == "/api/state":
             if not _token_ok(parse_qs(u.query), self.headers):
                 return self._send(403, b"token", "text/plain")

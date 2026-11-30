@@ -2,9 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>Chief of Staff</title>
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0a0b0e">
 <style>
 :root{
   --bg:#0a0b0e;--panel:#111318;--panel-2:#171a21;--ink:#ececf1;--mute:#868b98;--line:#1d2028;--line-2:#2a2f3a;
@@ -510,6 +512,88 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   .pjov{padding:14px 16px}
 }
 @media (prefers-reduced-motion:reduce){.pjdoc,.pjreq,.pjback,.pjgo,a.plink{transition:none}}
+/* Phones and touch screens. Everything that changes the layout is inside the two media blocks below, so a desktop with a mouse looks
+   exactly as before; outside them only the two phone-only elements are hidden. */
+#moreBtn{display:none}#phoneFilter{display:none}#costsBtn{display:none}
+@media (pointer:coarse){
+  .btn,.tog,.btn.sm,.seg button,.cardtg,.meter,.stat.sess{min-height:44px;min-width:44px}
+  .search input{height:44px}
+  .search .x{width:44px;height:44px;right:0}
+  .tabs a{display:inline-flex;align-items:center;min-height:44px;padding-top:0;padding-bottom:0}
+  .opt,.fseg label{min-height:44px;align-items:center}
+  .fseg label{display:inline-flex}
+  .art summary,.hist summary,.qa>summary,.cls>summary,.cl>summary,.dbt summary,.padv summary,summary.m{min-height:44px;padding-top:12px;padding-bottom:12px}
+  dialog input,dialog select,.clbar select,.pproj select,.kindsw select{min-height:44px}
+  input[type=checkbox],input[type=radio]{width:22px;height:22px}
+  .qnote,.acts textarea{min-height:44px}
+  /* a project name on a card: a 44 px tall hit area that the line does not grow by (the padding is taken back by the margin) */
+  a.fp.plink{display:inline-block;padding-top:15px;padding-bottom:15px;margin-top:-15px;margin-bottom:-15px}
+}
+@media (max-width:640px){
+  /* header: one sticky row (logo, tabs, what needs you, «⋯»); the toolbar is the «⋯» menu */
+  .top-in{display:flex;align-items:center;gap:8px;padding:6px 10px;position:relative}
+  .brand{display:contents}
+  .brand h1{order:0;flex:none}.brand h1 span{display:none}.brand h1 img{width:30px;height:30px}
+  .tabs{order:1;flex:1 1 auto;min-width:0;margin:0;border:0;gap:12px;overflow-x:auto;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tabs a{font-size:13.5px;white-space:nowrap}
+  .stats{order:2;flex:none;flex-wrap:nowrap}
+  .stats>*:not(.need){display:none}
+  .stat.need span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .stat.need{padding:5px 10px}
+  .stat.off strong{font-size:12px!important;white-space:nowrap}
+  #moreBtn{display:inline-flex;align-items:center;justify-content:center;order:3;flex:none;padding:0 10px;font-size:20px;line-height:1}
+  #moreBtn[aria-expanded=true]{border-color:var(--acc);color:var(--acc)}
+  .bar{display:none}
+  .bar.open{display:flex;flex-direction:column;align-items:stretch;flex-wrap:nowrap;position:absolute;z-index:6;right:10px;top:calc(100% + 4px);
+    width:min(300px,calc(100vw - 20px));max-height:calc(100vh - 80px);max-height:calc(100dvh - 80px);overflow:auto;margin:0;padding:12px;gap:10px;
+    background:var(--panel);border:1px solid var(--line-2);border-radius:var(--r);box-shadow:0 18px 50px rgba(0,0,0,.45)}
+  .bar.open .btn{width:100%;height:auto;min-height:44px;padding-top:8px;padding-bottom:8px;text-align:left}
+  .bar.open .seg{align-self:flex-start}
+  .bar.open .curinfo{font-size:12px}
+  [data-hint-m]{height:auto;min-height:44px;padding-top:8px;padding-bottom:8px;white-space:normal;text-align:left}
+  [data-hint-m]::after{content:attr(title);display:block;margin-top:3px;font-size:12px;font-weight:400;line-height:1.4;color:var(--mute);white-space:normal}
+  .tog[aria-pressed=true][data-hint-m]::after{color:inherit;opacity:.8}
+  #costsBtn:not([hidden]){display:block}
+  #costsBtn{display:none}
+  /* the repo filter: a full-width row of its own at the top of the page (it scrolls away) */
+  #phoneFilter{display:block;margin:10px 0 0}
+  #phoneFilter .search{max-width:none;flex:none}
+  #phoneFilter .search input{height:44px;font-size:16px}
+  main{padding:4px 12px 96px}
+  .fhead{flex-wrap:wrap;margin:26px 0 12px}
+  h2{margin:26px 0 12px}
+  /* cards: one column, actions one per row, text at least 12 px */
+  .grid,.pends{grid-template-columns:minmax(0,1fr)}
+  .feat{padding:14px}
+  .fst{margin-left:0}
+  .steps li+li::after{width:14px;margin:0 6px}
+  .acts{flex-direction:column;align-items:stretch}
+  .acts .btn,.acts textarea{width:100%;flex:none}
+  .dfoot{flex-direction:column;align-items:stretch}
+  .dfoot .btn{width:100%}
+  .dhint{margin-right:0}
+  .pfoot .ghost{margin-left:0}
+  .art pre,.md{max-height:60vh}
+  .md{padding:12px 14px}
+  .msg{max-width:100%}
+  .hist li,.wait,.kind,.sev,.qid,.rec,.fcost,.dom,.path,.pfoot .org,.meter,.sset .m,.steps li::before,.qa>summary::before,.phead,.pstt,.csec h5,.msg .who{font-size:12px}
+  /* dialogs: full screen, the body scrolls, the action row stays at the bottom above the keyboard */
+  dialog,dialog.wide{width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:100vh;max-height:100dvh;margin:0;border:0;border-radius:0;
+    overflow:auto;overscroll-behavior:contain}
+  dialog form{padding:16px 14px 0}
+  dialog form>.end:last-child{position:sticky;bottom:0;z-index:1;margin:0 -14px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));
+    background:var(--panel);border-top:1px solid var(--line)}
+  dialog .end .btn{flex:1}
+  .sbody{padding:0 14px 16px}
+  .shead{position:sticky;top:0;z-index:1;margin:0 -14px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+  dialog input,dialog select,dialog textarea{font-size:16px;min-width:0;max-width:100%}
+  .sset .row input,.sset .smv{min-width:0}
+  .sset li{flex-wrap:wrap}.sact{white-space:normal}
+  .wrap,.md .tw{max-width:100%}
+  /* toasts and «click again» messages: above the dialog's action row and the gesture bar */
+  .toast{inset:auto auto calc(76px + env(safe-area-inset-bottom)) 50%;max-width:calc(100vw - 24px)}
+}
 </style>
 </head>
 <body>
@@ -517,13 +601,14 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   <div class="brand">
     <h1><img src="/logo.svg" alt="" width="34" height="34"><span><strong>Chief</strong><em>of Staff</em></span></h1>
     <div class="stats" id="stats" aria-live="polite"></div>
+    <button class="btn" id="moreBtn" type="button" aria-expanded="false" aria-controls="topBar" aria-label="More">⋯</button>
   </div>
   <nav class="tabs" id="tabs" aria-label="Views">
     <a href="#" id="tabToday" data-view="today">Today</a>
     <a href="#/projects" id="tabProjects" data-view="projects">Projects</a>
     <a href="#/pipelines" id="tabPipelines" data-view="pipelines">Pipelines</a>
   </nav>
-  <div class="bar">
+  <div class="bar" id="topBar">
     <label class="search" id="searchBox">
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4" stroke-linecap="round"/></svg>
       <input id="q" type="search" list="repos" placeholder="Filter by repo   ( / )" autocomplete="off" spellcheck="false" aria-label="Filter by repo">
@@ -531,18 +616,20 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
       <button class="x" id="clear" type="button" aria-label="Clear filter">×</button>
     </label>
     <button class="btn" id="addProjBtn" type="button" title="Add a folder or repo that is already on disk">+ Add project</button>
-    <button class="btn tog" id="notifBtn" type="button" aria-pressed="false" title="Show a browser notification when a request starts waiting for you and this tab is in the background">Notify me</button>
+    <button class="btn tog" id="notifBtn" type="button" aria-pressed="false" data-hint-m title="Show a browser notification when a request starts waiting for you and this tab is in the background">Notify me</button>
     <button class="btn" id="setBtn" type="button" title="Vault, project folders, categories and git connection">⚙ Settings</button>
     <div class="seg" id="langSw" role="group" aria-label="Language"><button type="button" data-l="pt">PT</button><button type="button" data-l="en">EN</button></div>
-    <span class="curinfo" id="curInfo"></span><button class="btn" id="curBtn" type="button" hidden title="Process the drafts waiting in the vault inbox now">Curate now</button>
+    <button class="btn" id="costsBtn" type="button" hidden data-hint-m title="">Session and costs</button>
+    <span class="curinfo" id="curInfo"></span><button class="btn" id="curBtn" type="button" hidden data-hint-m title="Process the drafts waiting in the vault inbox now">Curate now</button>
   </div>
 </div></div>
 <main>
+  <div id="phoneFilter"></div>
   <div id="banner"></div>
   <div id="todayView">
   <div class="fhead"><h2>Requests <em id="nFeat"></em></h2><button class="btn sm ghost" id="collAll" type="button" hidden></button><button class="btn pri" id="newBtn" type="button">+ New request</button></div>
   <div class="feats" id="feats"></div>
-  <div id="vhWrap" hidden><div class="fhead"><h2>Vault health <em id="nVh"></em></h2><button class="btn" id="vhCheck" type="button" title="Compare the notes with the projects and with each other">Check the vault now</button></div><p class="m"><span id="vmInfo"></span> <button class="btn sm" id="vmBtn" type="button" title="Rebuild the generated map of the vault (Mapa automático.canvas) from the links of the notes">Update the map</button></p><p class="m"><span id="vhInfo"></span> <button class="btn sm ghost" id="vhMinor" type="button" hidden></button></p><div class="pends" id="vhList"></div></div>
+  <div id="vhWrap" hidden><div class="fhead"><h2>Vault health <em id="nVh"></em></h2><button class="btn" id="vhCheck" type="button" data-hint-m title="Compare the notes with the projects and with each other">Check the vault now</button></div><p class="m"><span id="vmInfo"></span> <button class="btn sm" id="vmBtn" type="button" data-hint-m title="Rebuild the generated map of the vault (Mapa automático.canvas) from the links of the notes">Update the map</button></p><p class="m"><span id="vhInfo"></span> <button class="btn sm ghost" id="vhMinor" type="button" hidden></button></p><div class="pends" id="vhList"></div></div>
   <div id="propsWrap" hidden><h2>Suggested by workers <em id="nProp"></em></h2><div class="pends" id="props"></div></div>
   <div class="fhead"><h2>Session to-dos <em id="nPend"></em></h2><button class="btn" id="scanBtn" type="button" title="Look for recent Claude Code sessions of your projects that have no to-do card yet">Scan sessions</button></div>
   <div class="pfilt" id="pfilt"></div>
@@ -731,6 +818,9 @@ const PT = {
   "from the Chief's workers and your Claude Code sessions":"dos workers do Chief e das tuas sessões do Claude Code",
   "Filter by repo   ( / )":"Filtrar por repo   ( / )",
   "Filter by repo":"Filtrar por repo",
+  "More":"Mais",
+  "Session and costs":"Sessão e custos",
+  "This browser cannot show notifications from this page.":"Este browser não consegue mostrar notificações desta página.",
   "Clear filter":"Limpar filtro",
   "Filter by domain":"Filtrar por domínio",
   "Language":"Idioma",
@@ -1602,6 +1692,20 @@ const heldLine=(f,t)=>{if(!f||!f.held)return null;
 const decides=f=>(f.status==="awaiting"&&!f.held)||f.status==="failed";
 // a fanned-out request is closed by design: it leads to its parts, not to a follow-up
 const canFollowUp=f=>!f.split&&f.status==="done";
+// can this browser show a page notification? Chrome on Android has `Notification` but its constructor throws without a service worker;
+// once permission is granted a probe would show a real notification, so it is trusted then (a later failure switches it off)
+// it never builds a notification here (an old Firefox asked for permission from the constructor): the probe runs on the user's tap
+const canNotify=(win,broken)=>!!win&&typeof win.Notification==="function"&&!broken;
+// after the tap, with permission granted: can the constructor be used at all? (closed at once, so nothing stays on screen)
+const probeNotify=N=>{try{const n=new N("Chief",{silent:true,tag:"chief-probe"});if(n&&n.close)n.close();return true;}catch(_){return false;}};
+// the «Session and costs» entry of the phone menu: what the header's session pill and plan meters say
+const usageLine=(sess,plan,fmt)=>[sess?fmt.d(sess.active_s):"",sess?fmt.m(sess.cost_usd)+(sess.unpriced?"+":""):"",
+  ...(plan&&plan.connected?[["five_hour","5h"],["seven_day","7d"]].filter(([k])=>plan.windows&&plan.windows[k]).map(([k,l])=>l+" "+Math.round(plan.windows[k].percent)+"%"):[])]
+  .filter(Boolean).join(" · ");
+// where a toast's bottom goes (px from the bottom of the viewport): 8 px above a dialog's action row; null leaves it to the CSS
+const toastBottom=(rowTop,innerH)=>rowTop==null?null:Math.max(0,Math.round(innerH-rowTop+8));
+// the filter's placeholder: the «/» shortcut hint only where there is a keyboard to press it (not on a phone)
+const filterHint=wide=>tt("Filter by repo")+(wide?"   ( / )":"");
 // </review>
 let ROUTE={view:"today",q:""};
 function readHash(){
@@ -2131,12 +2235,14 @@ function render(){
   const act=S.workers.filter(w=>["working","running"].includes(w.state)).length;
   const parados=S.workers.filter(w=>["blocked","idle","waiting"].includes(w.state)).length;
   $("stats").innerHTML=
-    `<div class="stat ${waiting?'hot':''}"><strong>${waiting}</strong><span>${tt("To decide")}</span></div>`+
+    `<div class="stat need ${waiting?'hot':''}"><strong>${waiting}</strong><span>${tt("To decide")}</span></div>`+
     `<div class="stat ${(S.pending||[]).length?'hot':''}"><strong>${(S.pending||[]).length}</strong><span>${tt("To-dos")}</span></div>`+
     `<div class="stat"><strong>${act}</strong><span>${tt("Working")}</span></div>`+
     (parados?`<div class="stat" title="${esc(tt("Workers that finished what they had to do and left the session open waiting for input (you can close them with claude stop <id>)"))}"><strong>${parados}</strong><span>${tt("Idle sessions")}</span></div>`:"")+
     planMeters(S.plan)+
     (S.session?`<button class="stat sess" id="sessBtn" type="button" title="${esc(tt("Work session: active time and estimated AI cost. Click for the details."))}"><strong>${esc(fmtDuration(S.session.active_s))}</strong><span>${tt("Session")}</span><em>${esc(fmtMoney(S.session.cost_usd))}${S.session.unpriced?"+":""}</em></button>`:"");
+  // phones: the pill and the meters above are hidden, the «⋯» menu has this entry (its helper line says what they said)
+  {const line=usageLine(S.session,S.plan,{d:fmtDuration,m:fmtMoney}),cb=$("costsBtn");cb.hidden=!line;cb.title=line;cb.textContent=tt("Session and costs");}
 
   renderFeatures(fts,filtering);
   noteWaiting();
@@ -2180,6 +2286,9 @@ const fui=id=>FUI[id]||(FUI[id]={comment:"",open:{},qa:{},qs:[],fx:{}});
 let toastT;
 // The toast is a popover so that it sits in the top layer, above an open dialog: otherwise the error of a failed «Launch» was hidden behind the form.
 function toast(msg,err){const t=$("toast");t.textContent=msg;t.className="toast"+(err?" err":"");t.hidden=false;
+  const row=matchMedia("(max-width:640px)").matches&&document.querySelector("dialog[open] form>.end:last-child"),
+    bottom=toastBottom(row?row.getBoundingClientRect().top:null,innerHeight);
+  t.style.bottom=bottom==null?"":bottom+"px";
   try{if(!t.matches(":popover-open"))t.showPopover();}catch(_){/* an old browser: the toast simply has no top layer */}
   clearTimeout(toastT);toastT=setTimeout(()=>{t.hidden=true;try{t.hidePopover();}catch(_){/* already hidden */}},err?6000:2500);}
 async function api(path,body){
@@ -3155,6 +3264,7 @@ async function loadCosts(){
 }
 function openCosts(){$("costD").showModal();loadCosts();}
 $("stats").addEventListener("click",e=>{if(e.target.closest("#sessBtn,.meter-btn"))openCosts();});
+$("costsBtn").addEventListener("click",openCosts);
 $("featsDone").addEventListener("click",e=>{if(e.target.id==="openPast"){openCosts();setTimeout(()=>{const x=$("pastSessions");if(x)x.scrollIntoView();},300);}});
 $("costClose").addEventListener("click",()=>$("costD").close());
 $("costBody").addEventListener("click",e=>{if(e.target.closest("a.plink"))$("costD").close();});   // a project link leaves the dialog
@@ -3366,8 +3476,22 @@ document.addEventListener("click",async e=>{
 document.addEventListener("keydown",e=>{
   const at=document.activeElement||{};
   if(slashFocuses(e.key,at.tagName,at.isContentEditable)&&!document.querySelector("dialog[open]")){e.preventDefault();$("q").focus();}
+  if(e.key==="Escape"&&setMenu(false))return;
   if(e.key==="Escape"&&F.q){F.q="";$("q").value="";update();}
 });
+// ---- phones (≤640 px): the toolbar is the «⋯» menu and the repo filter is a row of its own at the top of the page ----
+const PHONE=matchMedia("(max-width:640px)");
+// opens or closes the «⋯» menu; true when that changed something
+function setMenu(open){const b=$("moreBtn"),was=b.getAttribute("aria-expanded")==="true";if(was===open)return false;
+  b.setAttribute("aria-expanded",String(open));$("topBar").classList.toggle("open",open);return true;}
+$("moreBtn").addEventListener("click",()=>setMenu($("moreBtn").getAttribute("aria-expanded")!=="true"));
+document.addEventListener("click",e=>{if(!$("topBar").classList.contains("open"))return;
+  if(!e.target.closest(".top")||e.target.closest(".tabs a")||(e.target.closest("#topBar button")&&!e.target.closest("#langSw")))setMenu(false);});
+function placeFilter(){const box=$("searchBox");
+  if(PHONE.matches){if(box.parentElement.id!=="phoneFilter")$("phoneFilter").append(box);}
+  else{setMenu(false);if(box.parentElement.id!=="topBar")$("topBar").prepend(box);}
+  $("q").placeholder=filterHint(!PHONE.matches);}
+PHONE.addEventListener("change",placeFilter);
 // the server generates a new token on every start: an old tab reloads itself (at most once every 10 s)
 function reloadForNewToken(){
   let last=0;try{last=+sessionStorage.getItem("reloaded")||0;}catch(_){}
@@ -3378,27 +3502,33 @@ function reloadForNewToken(){
 // ---- the tab says how many things need you; a notification says when a new one arrives while the tab is in the background ----
 let NOTIFY=false,waitSeen=null,trustSeen=null;
 try{NOTIFY=localStorage.getItem("notify")==="1";}catch(_){}
-function syncNotify(){const on=NOTIFY&&"Notification" in window&&Notification.permission==="granted";$("notifBtn").setAttribute("aria-pressed",String(on));$("notifBtn").hidden=!("Notification" in window);}
+// a browser that once refused the constructor (Chrome on Android) is remembered, so the button stays hidden there
+function notifyBroken(){try{return localStorage.getItem("notify-broken")==="1";}catch(_){return false;}}
+let NOTIFY_OK=canNotify(window,notifyBroken());
+function syncNotify(){const on=NOTIFY_OK&&NOTIFY&&Notification.permission==="granted";$("notifBtn").setAttribute("aria-pressed",String(on));$("notifBtn").hidden=!NOTIFY_OK;}
+// a notification the browser refused (e.g. Android without a service worker): switch the button off instead of failing silently
+function notifyFailed(){NOTIFY_OK=false;NOTIFY=false;try{localStorage.setItem("notify-broken","1");localStorage.setItem("notify","0");}catch(_){/* private mode: hidden for this tab only */}syncNotify();}
 $("notifBtn").addEventListener("click",async()=>{
-  if(!("Notification" in window))return;
+  if(!NOTIFY_OK)return;
   if($("notifBtn").getAttribute("aria-pressed")==="true"){NOTIFY=false;toast(tt("Notifications off."));}
   else{const perm=Notification.permission==="default"?await Notification.requestPermission():Notification.permission;
     if(perm!=="granted"){toast(tt("Notifications are blocked for this page in the browser."),true);return;}
+    if(!probeNotify(Notification)){notifyFailed();toast(tt("This browser cannot show notifications from this page."),true);return;}
     NOTIFY=true;toast(tt("Notifications on: you are told when a request starts waiting for you."));}
   try{localStorage.setItem("notify",NOTIFY?"1":"0");}catch(_){}
   syncNotify();
 });
 function noteWaiting(){
   const fs=S.features||[];
-  if(waitSeen&&NOTIFY&&document.hidden&&"Notification" in window&&Notification.permission==="granted"){
+  if(waitSeen&&NOTIFY_OK&&NOTIFY&&document.hidden&&Notification.permission==="granted"){
     for(const f of newlyWaiting(fs,waitSeen)){
-      try{new Notification(tt("Waiting for you: {t}",{t:f.title}),{body:cap(f.project)+" · "+((stg(f).find(s=>s[0]===f.stage)||[])[1]||""),tag:f.id});}catch(_){}}
+      try{new Notification(tt("Waiting for you: {t}",{t:f.title}),{body:cap(f.project)+" · "+((stg(f).find(s=>s[0]===f.stage)||[])[1]||""),tag:f.id});}catch(_){notifyFailed();break;}}
   }
   waitSeen=new Set(fs.filter(f=>f.status==="awaiting").map(waitKey));
   const tr=S.trust||[];
-  if(trustSeen&&NOTIFY&&document.hidden&&"Notification" in window&&Notification.permission==="granted"){
+  if(trustSeen&&NOTIFY_OK&&NOTIFY&&document.hidden&&Notification.permission==="granted"){
     for(const i of tr.filter(i=>!trustSeen.has(i.path))){
-      try{new Notification(tt("Claude Code does not trust {t}",{t:i.name}),{body:tt("Open the dashboard and trust the folder so its workers can start."),tag:"trust:"+i.path});}catch(_){}}
+      try{new Notification(tt("Claude Code does not trust {t}",{t:i.name}),{body:tt("Open the dashboard and trust the folder so its workers can start."),tag:"trust:"+i.path});}catch(_){notifyFailed();break;}}
   }
   trustSeen=new Set(tr.map(i=>i.path));
   document.title=pageTitle(needsYou(S)+tr.length);
@@ -3443,7 +3573,7 @@ async function load(){
       // the server changes “version” when index.html changes: reload so old code (and buttons that do nothing) is not kept
       if(UI_V&&S.ui&&S.ui!==UI_V&&!(document.activeElement&&document.activeElement.matches&&document.activeElement.matches("textarea,input[type=search]")))location.reload();
       UI_V=UI_V||S.ui;render();if(ROUTE.view==="projects")refreshProjects();else if(ROUTE.view==="project")refreshProject();}}
-  catch(e){$("stats").innerHTML=`<div class="stat hot"><strong style="font-size:14px">${tt("No connection to the server")}</strong></div>`;}
+  catch(e){$("stats").innerHTML=`<div class="stat need hot off"><strong style="font-size:14px">${tt("No connection to the server")}</strong></div>`;}
 }
 document.querySelectorAll("#langSw button").forEach(b=>b.addEventListener("click",()=>{
   if(b.dataset.l===LANG)return;
@@ -3452,7 +3582,9 @@ document.querySelectorAll("#langSw button").forEach(b=>b.addEventListener("click
 }));
 applyStatic();
 syncNotify();
-readHash();$("q").value=F.q;showView();load();setInterval(load,8000);
+readHash();$("q").value=F.q;placeFilter();showView();load();setInterval(load,8000);
+// back to the tab (a phone wakes, the app is switched to): fresh state at once instead of up to 8 s later
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)load();});
 </script>
 </body>
 </html>

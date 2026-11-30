@@ -1,0 +1,10 @@
+{
+  "name": "Chief of Staff",
+  "short_name": "Chief",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0a0b0e",
+  "theme_color": "#0a0b0e",
+  "icons": [{"src": "/logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]
+}

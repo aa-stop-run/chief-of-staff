@@ -352,6 +352,7 @@ The images in `docs/img/` are produced from the demo, so they never contain anyo
 
 ```bash
 node docs/capture_screenshots.mjs       # needs Node 22+ and Chrome, Chromium or Edge (set CHROME_PATH if it is not found)
+node docs/check_mobile.mjs              # the dashboard on an emulated phone (360×800, touch): prints OK or each problem
 ```
 
 It starts its own demo server and a headless browser, takes the pictures, and cleans up after itself. The *Vault health* picture feeds the page a sample state, because the demo has no real vault to check. The diagrams are plain SVG files (`docs/img/architecture.svg`, `pipeline.svg`), and `docs/img/vault-map.svg` is drawn by `python docs/render_vault_map.py` from a sample vault, with the code that writes the real map.
@@ -361,7 +362,7 @@ It starts its own demo server and a headless browser, takes the pictures, and cl
 ```
 app/            the dashboard: server.py (HTTP + API) and index.html (the whole UI)
 scripts/        the Chief itself: chief.py (CLI), features.py (pipeline), prompts*.py, curation.py, ...
-docs/           capture_screenshots.mjs, render_vault_map.py and docs/img/
+docs/           capture_screenshots.mjs, check_mobile.mjs, cdp.mjs (shared Chrome helper), render_vault_map.py and docs/img/
 tests/          pytest suite; tests/real/ drives real Claude Code workers (opt-in); tests/legacy_pipelines/ keeps the pipelines without the concept for the tests of that flow
 CLAUDE.md       the instructions Claude Code follows when you open it in this folder
 ```
