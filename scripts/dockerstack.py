@@ -68,6 +68,18 @@ class Stacks:
         self._done: dict = {}       # path -> Event, set when the running action ends
         self._reading: set = set()  # paths docker is being asked about now: one read at a time (a hung docker is asked once)
         self._gen: dict = {}        # path -> generation, bumped when an action ends: an older read never overwrites the newer state
+        self.blocked = lambda key: None   # set by the server: why the project cannot be changed now («Install» running), or None
+
+    def busy(self, path) -> str | None:
+        with self._lock:
+            return self._busy.get(str(Path(path)))
+
+    def invalidate(self, path) -> None:
+        """Something else changed the containers (an install): read docker again on the next poll."""
+        key = str(Path(path))
+        with self._lock:
+            self._cache.pop(key, None)
+            self._gen[key] = self._gen.get(key, 0) + 1
 
     # ---- reading
     def status(self, path: str) -> dict | None:
@@ -137,6 +149,13 @@ class Stacks:
                 raise ValueError(f"the Docker services are already being changed ({self._busy[key]})")
             self._busy[key] = action
             self._done[key] = threading.Event()
+        if self.blocked(key):              # asked after marking: an install does the same, so both can never pass at once
+            with self._lock:
+                self._busy.pop(key, None)
+                done = self._done.pop(key, None)
+            if done:
+                done.set()
+            raise ValueError("the project is being installed: wait for it to end")
         try:
             self._spawn(target=lambda: self._act(path, key, action), daemon=True).start()
         except Exception as e:  # noqa: BLE001  (no thread: release the project, say why)

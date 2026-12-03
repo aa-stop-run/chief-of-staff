@@ -214,6 +214,18 @@ def test_the_demo_shows_no_docker_block_and_refuses_docker_actions(srv):
     assert status == 400 and "demo" in out["error"]
 
 
+def test_the_demo_shows_no_install_block_and_refuses_to_install(srv):
+    status, out = project(srv, "Storefront")
+    assert status == 200 and out.get("install") is None
+    for body in ({"name": "Storefront"}, {"name": "Storefront", "confirm": True, "expect": {}}):
+        status, out = srv.post("/api/project/install", body)
+        assert status == 400 and "demo" in out["error"]
+
+
+def test_install_needs_the_token(srv):
+    assert srv.post("/api/project/install", {"name": "Storefront"}, token=False)[0] == 403
+
+
 def test_docker_actions_need_the_token_and_a_known_project(srv):
     assert srv.post("/api/project/docker", {"name": "Storefront", "action": "up"}, token=False)[0] == 403
     status, out = srv.post("/api/project/docker", {"name": "No Such Project", "action": "up"})

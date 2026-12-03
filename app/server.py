@@ -67,6 +67,7 @@ from onboarding import Onboarding  # noqa: E402
 from pending import Pending, PendingError  # noqa: E402
 from proposals import ProposalError, Proposals  # noqa: E402
 import dockerstack  # noqa: E402
+import install  # noqa: E402
 import planusage  # noqa: E402
 import projectpage  # noqa: E402
 import projectview  # noqa: E402
@@ -282,6 +283,31 @@ def _costs_report() -> dict:
 
 GIT_CACHE = projectpage.GitCache()   # git is never run per row per refresh: 60 s per project
 STACKS = dockerstack.Stacks()        # «Docker services»: compose state (10 s cache) and Start/Stop, run by the server
+INSTALLS = install.Installer(other_busy=STACKS.busy, on_done=STACKS.invalidate)   # «Install on this server»
+STACKS.blocked = INSTALLS.busy       # Start/Stop wait while the project is being installed
+
+
+def _install_entry(p: dict) -> tuple[dict, str]:
+    """The project's install command, read from projects.json on every use (a hand edit applies without a restart)."""
+    return install.config_for(chief.home.read_config(chief.HOME), p["name"])
+
+
+def install_block(p: dict, lang: str) -> dict | None:
+    """«Install on this server» for the project page: how it installs and the last result. Cheap: no git, no docker."""
+    if DEMO or not p.get("path") or not Path(p["path"]).is_dir() or not (Path(p["path"]) / ".git").exists():
+        return None
+    entry, err = _install_entry(p)
+    st = INSTALLS.status(p["path"])
+    last = st["last"] and {**st["last"], "output": translate(st["last"].get("output", ""), lang),
+                           "steps": [translate(s, lang) for s in st["last"].get("steps") or []]}
+    return {"method": install.method_of(p["path"], entry), "command": " ".join(entry.get("command") or []),
+            "error": translate(err, lang), "busy": st["busy"], "last": last}
+
+
+def install_plan(p: dict, lang: str) -> dict:
+    entry, err = _install_entry(p)
+    pl = install.plan(p["path"], entry, config_error=err)
+    return {**pl, "problems": [translate(x, lang) for x in pl["problems"]], "notes": [translate(x, lang) for x in pl["notes"]]}
 
 
 def docker_block(p: dict, lang: str) -> dict | None:
@@ -577,7 +603,7 @@ class Handler(BaseHTTPRequestHandler):
             if p is None:
                 return self._err(404, "document not found" if path == "/api/project/doc" else "project not found")
             if path == "/api/project":
-                return self._json(200, {**project_page(p), "docker": docker_block(p, self._lang)})
+                return self._json(200, {**project_page(p), "docker": docker_block(p, self._lang), "install": install_block(p, self._lang)})
             try:
                 root, rel = Path(p["path"]), q.get("path", [""])[0].replace("\\", "/")
                 if rel in {d["path"] for d in projectview.list_docs(root)}:     # only what the page lists
@@ -711,6 +737,20 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 raise FeatureError(str(e)) from e
             return {"ok": True, "docker": docker_block(p, self._lang)}
+        if parts == ["api", "project", "install"]:         # «Install on this server»: plan first, then the confirmed plan only
+            if DEMO:
+                raise FeatureError("installing is disabled in the demo")
+            p = find_project(str(body.get("name", "")))
+            if p is None or not p.get("path"):
+                raise FeatureError("project not found")
+            pl = install_plan(p, self._lang)
+            if body.get("confirm") is not True:
+                return {"ok": True, "plan": pl}
+            try:
+                INSTALLS.start(p["path"], pl, body.get("expect"))
+            except ValueError as e:
+                raise FeatureError(str(e)) from e
+            return {"ok": True, "install": install_block(p, self._lang)}
         if parts == ["api", "projects", "new"]:          # a new, empty repo: nothing to extract, the inbox draft asks for the hub
             try:
                 p = chief.create_project(body.get("name"), body.get("domain"))

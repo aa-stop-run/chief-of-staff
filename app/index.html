@@ -805,6 +805,14 @@ const PT = {
   "{n} of {total} running":"{n} de {total} a correr","Not running":"Desligado","not created":"não criado","Last action":"Última ação","done":"feito",
   "Start the services of this project with docker compose up -d? It may build images and recreate containers whose configuration changed; volumes are kept.":"Ligar os serviços deste projeto com docker compose up -d? Pode construir imagens e recriar contentores cuja configuração mudou; os volumes mantêm-se.",
   "Checking Docker…":"A verificar o Docker…",
+  "Install on this server":"Instalar neste servidor","Install on this server…":"Instalar neste servidor…","Confirm and install":"Confirmar e instalar",
+  "Installing…":"A instalar…","Last install":"Última instalação","on the machine where this Chief runs":"na máquina onde este Chief corre",
+  "Rebuilds and restarts it with docker compose up -d --build.":"Reconstrói e reinicia-o com docker compose up -d --build.",
+  "Runs its install command from projects.json:":"Corre o seu comando de instalação do projects.json:",
+  "No compose file and no install command: it only updates the code.":"Sem ficheiro compose nem comando de instalação: só atualiza o código.",
+  "What will run, in {b}:":"O que vai correr, em {b}:","{n} new commit(s) from {u}":"{n} commit(s) novo(s) de {u}",
+  "The code is up to date with {u}.":"O código está igual a {u}.","Installing the project on this server…":"A instalar o projeto neste servidor…",
+  "Opens the project page, where the plan is shown before anything runs.":"Abre a página do projeto, onde o plano é mostrado antes de correr alguma coisa.",
   "Stop every service of this project? The data is kept.":"Desligar todos os serviços deste projeto? Os dados mantêm-se.",
   "from docker compose in the project folder":"do docker compose na pasta do projeto",
   "Starting the Docker services…":"A ligar os serviços Docker…","Stopping the Docker services…":"A desligar os serviços Docker…",
@@ -1563,6 +1571,16 @@ function dockerView(dk){
   const state=busy?"busy":dk.checking?"checking":!dk.available?"error":running===0?"stopped":running<total?"partial":"running";
   return {state,running,total,busy,canUp:ok&&total>0&&running<total,canStop:ok&&running>0};
 }
+// «Install on this server» on a project page (null: not a git project, or the demo). how: the sentence key for its method.
+function installView(ins,plan){
+  if(!ins)return null;
+  const how=ins.method==="compose"?"Rebuilds and restarts it with docker compose up -d --build."
+    :ins.method==="command"?"Runs its install command from projects.json:":"No compose file and no install command: it only updates the code.";
+  const busy=ins.busy||null;
+  return {busy,how,canPlan:!busy&&!plan,canGo:!busy&&!!plan&&!!plan.ok};
+}
+// a finished request whose branch the Chief integrated: its card offers to install the project
+const wasIntegrated=f=>(f.history||[]).some(h=>h.event==="integrated");
 // </routes>
 // <pipelines>
 // the Pipelines page: pure helpers. Editing never mutates: every helper returns a new definition and the page keeps that one.
@@ -1990,6 +2008,42 @@ function pjDocker(dk){
   return pjBlock("docker",tt("Docker services"),`<p class="pjdk"><span class="pstt ${cls}">${head}</span></p>${svc?`<ul class="pjws">${svc}</ul>`:""}${btns}${last}`,
     tt("from docker compose in the project folder"),"",v.total?`${v.running}/${v.total}`:"");
 }
+function pjInstall(ins){
+  const v=installView(ins,PJ.install);if(!v)return "";
+  const li=a=>(a||[]).map(s=>`<li>${esc(s)}</li>`).join("");
+  const pl=PJ.install;
+  let body=`<p class="pjnote">${esc(tt(v.how))}${ins.method==="command"?` <code>${esc(ins.command)}</code>`:""}</p>`
+    +(ins.error?`<ul class="cnote2 warn"><li>${esc(ins.error)}</li></ul>`:"");
+  if(v.busy)body+=`<p class="pjdk"><span class="pstt acc">${esc(tt("Installing…"))}</span></p>`;
+  if(pl){
+    const from=pl.upstream?tt("{n} new commit(s) from {u}",{n:pl.behind,u:pl.upstream}):"";
+    body+=`<div class="pjinsplan"><b>${esc(tt("What will run, in {b}:",{b:pl.branch||"?"}))}</b>`
+      +(pl.upstream?`<p class="pjnote">${esc(pl.behind?from:tt("The code is up to date with {u}.",{u:pl.upstream}))}</p>`:"")
+      +((pl.commits||[]).length?`<ul class="cnote2">${li(pl.commits.map(c=>c.sha+" "+c.subject))}</ul>`:"")
+      +`<span class="cmds">${(pl.commands||[]).map(c=>cp(c)).join("")}</span>`
+      +((pl.notes||[]).length?`<ul class="cnote2">${li(pl.notes)}</ul>`:"")
+      +((pl.problems||[]).length?`<ul class="cnote2 warn">${li(pl.problems)}</ul>`:"")+`</div>`;
+  }
+  const btns=`<div class="acts">${v.canPlan?`<button class="btn pri" type="button" data-insact="plan">${esc(tt("Install on this server…"))}</button>`:""}`
+    +(v.canGo?`<button class="btn pri" type="button" data-insact="go">${esc(tt("Confirm and install"))}</button>`:"")
+    +(pl?`<button class="btn ghost" type="button" data-insact="close">${esc(tt("Close"))}</button>`:"")+`</div>`;
+  const l=ins.last,last=l?`<details class="pjhist"><summary>${esc(tt("Last install"))} · ${esc(tt(l.ok?"done":"failed"))}${l.at?" · "+esc(agoS(Math.max(0,Date.now()/1000-l.at))):""}</summary>`
+    +((l.steps||[]).length?`<ul class="cnote2">${li(l.steps)}</ul>`:"")+`<pre class="pjdkout">${esc(l.output||"")}</pre></details>`:"";
+  return pjBlock("install",tt("Install on this server"),body+btns+last,tt("on the machine where this Chief runs"));
+}
+async function installAction(what){
+  const name=PJ.data&&PJ.data.header.name;if(!name)return;
+  if(what==="close"){PJ.install=null;paintProject();return;}
+  const b=$("projectView").querySelector(`[data-insact="${what}"]`);if(b)b.disabled=true;
+  try{
+    if(what==="plan"){const r=await api("/api/project/install",{name});if(PJ.name===name){PJ.install=r.plan;paintProject();}return;}
+    if(what==="go"&&PJ.install){
+      const r=await api("/api/project/install",{name,confirm:true,expect:PJ.install.expect});
+      if(PJ.name===name&&PJ.data){PJ.install=null;PJ.data.install=r.install;paintProject();}
+      toast(tt("Installing the project on this server…"));
+    }
+  }catch(err){toast(err.message,true);if(what==="go")PJ.install=null;paintProject();if(b)b.disabled=false;}
+}
 async function dockerAction(action){
   const b=$("projectView").querySelector(`[data-dkact="${action}"]`),name=PJ.data&&PJ.data.header.name;
   if(!b||!name||!["up","stop"].includes(action))return;
@@ -2006,7 +2060,7 @@ function projectHtml(){
   if(!PJ.data)return `<div class="pjmiss">${back}<h1>${esc(PJ.name)}</h1><p>${esc(PJ.failed?tt("Could not load the project."):tt("Loading project…"))}</p></div>`;
   const d=PJ.data,desc=firstParagraph(d.overview&&d.overview.text);
   const main=[pjAbout(d.header),pjAttention(d),pjRequests(d.requests||{}),pjOverview(d.overview,desc),pjDocs(d.docs)].join("");
-  const side=[pjDocker(d.docker),pjTools(d.tools),pjCosts(d.costs),pjWork(d.workers,d.todos)].join("");
+  const side=[pjInstall(d.install),pjDocker(d.docker),pjTools(d.tools),pjCosts(d.costs),pjWork(d.workers,d.todos)].join("");
   const none=!main&&!side?`<p class="pjquiet">${esc(tt("No requests, documents or tools for this project yet."))}</p>`:"";
   return `<div class="pj">${pjHeader(d.header,d.overview)}${none}<div class="pjgrid${side&&main?"":" one"}">${main?`<div class="pjmain">${main}</div>`:""}${side?`<aside class="pjside">${side}</aside>`:""}</div></div>`;
 }
@@ -2017,7 +2071,7 @@ function paintProject(){
   swapHtml($("projectView"),html);
 }
 function renderProject(name){
-  if(PJ.name!==name){Object.assign(PJ,{name,data:null,state:"loading",failed:false,open:{}});window.scrollTo(0,0);}
+  if(PJ.name!==name){Object.assign(PJ,{name,data:null,state:"loading",failed:false,open:{},install:null});window.scrollTo(0,0);}
   paintProject();refreshProject();
 }
 async function refreshProject(){
@@ -2060,6 +2114,8 @@ $("projectView").addEventListener("click",e=>{
   if(ab&&PJ.data)saveAbout(PJ.data.header.name,ab.dataset.pjact);
   const dkb=e.target.closest("[data-dkact]");
   if(dkb)dockerAction(dkb.dataset.dkact);
+  const inb=e.target.closest("[data-insact]");
+  if(inb)installAction(inb.dataset.insact);
 });
 $("projectView").addEventListener("toggle",e=>{const k=e.target.dataset&&e.target.dataset.pjopen;if(k)PJ.open[k]=e.target.open;},true);
 async function saveAbout(name,what){
@@ -2942,8 +2998,10 @@ function integratePlanHtml(pl){
 function finishHtml(f){
   if(!["done","cancelled"].includes(f.status))return "";
   const id=esc(f.id),x=f.finish;
+  const ihref=wasIntegrated(f)&&projectHref(f.project,S?S.projects.map(p=>p.name):[]);
   const follow=canFollowUp(f)?`<button class="btn" data-act="followup" data-id="${id}" type="button">${tt(reviewWords(f.kind).follow)}</button>`:"";
-  if(!x)return follow?`<div class="acts">${follow}</div>`:"";
+  const inst=(ihref?`<a class="btn" href="${esc(ihref)}" title="${esc(tt("Opens the project page, where the plan is shown before anything runs."))}">${tt("Install on this server…")}</a>`:"");
+  if(!x)return follow||inst?`<div class="acts">${inst}${follow}</div>`:"";
   const br=`<b class="path">${esc(x.branch)}</b>`,into=`<b>${esc(x.into||"?")}</b>`;
   const dirty=x.dirty?" "+tt("{n} uncommitted file(s).",{n:+x.dirty}):"";
   const discard=`<button class="btn ghost" data-act="cleanup" data-force="1" data-id="${id}" type="button">${tt("Discard the work")}</button>`;
@@ -2958,7 +3016,7 @@ function finishHtml(f){
       :(pl.ok?`<button class="btn pri" data-act="integrate" data-go="1" data-id="${id}" type="button">${tt("Confirm and integrate")}</button>`:"")
        +`<button class="btn ghost" data-act="integrate-cancel" data-id="${id}" type="button">${tt("Close")}</button>`;}
   else{body=tt("This request left a worktree whose work was never committed.")+dirty;btn=discard;}
-  return `<div class="finish"><p>${body}</p><div class="acts">${btn}${follow}</div></div>`;
+  return `<div class="finish"><p>${body}</p><div class="acts">${btn}${inst}${follow}</div></div>`;
 }
 function featCard(f){
   const hist=f.history.map(h=>`<li>${esc(ago(h.at,Date.now(),tt))} · ${esc(h.stage)} · ${esc(up1(tt(h.event)))}${h.note?" — "+esc(h.note):""}</li>`).join("");
