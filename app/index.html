@@ -1285,6 +1285,12 @@ const PT = {
   "You marked findings to fix and are about to accept without fixing them. Accept anyway?":"Marcaste achados para corrigir e vais aceitar sem os corrigir. Aceitar mesmo assim?",
   "There are still {n} unanswered question(s). Approve anyway?":"Ainda há {n} pergunta(s) sem resposta. Aprovar mesmo assim?",
   "Fixes sent to the implementation worker.":"Correções enviadas ao worker da implementação.",
+  "Corrections sent to the analysis worker.":"Correções enviadas ao worker da análise.",
+  "Findings about the report: choose what to correct in it and what you accept as is":"Achados sobre o relatório: escolhe o que corrigir nele e o que aceitas como está",
+  "Correct the report ({n})":"Corrigir o relatório ({n})","Ask to correct the report":"Pedir correção do relatório",
+  "Extra instructions for correcting the report (optional)":"Instruções extra para corrigir o relatório (opcional)","Correct":"Corrigir",
+  "Create request from this analysis":"Criar pedido a partir desta análise",
+  "This only corrects the report; it never changes the project's code. To act on what it found, accept the analysis and then use «Create request from this analysis».":"Isto só corrige o relatório; nunca altera o código do projeto. Para agir sobre o que a análise encontrou, aceita a análise e usa depois «Criar pedido a partir desta análise».",
   "Approved: next worker launched.":"Aprovado: worker seguinte lançado.",
   "Changes sent to the worker.":"Alterações enviadas ao worker.",
   "Worker relaunched.":"Worker relançado.",
@@ -1715,6 +1721,13 @@ const usageLine=(sess,plan,fmt)=>[sess?fmt.d(sess.active_s):"",sess?fmt.m(sess.c
 const toastBottom=(rowTop,innerH)=>rowTop==null?null:Math.max(0,Math.round(innerH-rowTop+8));
 // the filter's placeholder: the «/» shortcut hint only where there is a keyboard to press it (not on a phone)
 const filterHint=wide=>tt("Filter by repo")+(wide?"   ( / )":"");
+// the words of the review card: for an ANALYSIS «fix» corrects the REPORT (it never changes code) and acting on what it found is a new request
+const reviewWords=kind=>kind==="analysis"
+  ?{head:"Findings about the report: choose what to correct in it and what you accept as is",fix:"Correct the report ({n})",ask:"Ask to correct the report",
+    extra:"Extra instructions for correcting the report (optional)",pick:"Correct",follow:"Create request from this analysis",
+    note:"This only corrects the report; it never changes the project's code. To act on what it found, accept the analysis and then use «Create request from this analysis»."}
+  :{head:"Findings: choose what to fix and what you accept as is",fix:"Fix {n} finding{s}",ask:"Ask for fixes",
+    extra:"Extra instructions for the fixes (optional)",pick:"Fix",follow:"Create follow-up request",note:""};
 // </review>
 let ROUTE={view:"today",q:""};
 function readHash(){
@@ -2633,8 +2646,8 @@ function refreshDecide(fid){
   const pr=box.querySelector("[data-prog]");if(pr)pr.textContent=tt("{n}/{total} answered",{n:st.n,total:st.total});
   const rv=box.querySelector('[data-act="revise"]'),pf=S.features.find(x=>x.id===fid);
   if(rv){const n=pf?planFixCount(pf):0;rv.disabled=!st.any&&!n;if(n)rv.textContent=tt("Fix {n} plan finding{s}",{n,s:n===1?"":"s"});}
-  const fb=box.querySelector('[data-act="fix"]'),fds=parseFindings((S.features.find(x=>x.id===fid)||{artifacts:{}}).artifacts.review);
-  if(fb&&fds.length){const n=fds.filter(x=>findingFix(x,u.fx)).length;fb.textContent=tt("Fix {n} finding{s}",{n,s:n===1?"":"s"});fb.disabled=!n&&!st.any;}
+  const fb=box.querySelector('[data-act="fix"]'),pf2=S.features.find(x=>x.id===fid)||{artifacts:{}},fds=parseFindings(pf2.artifacts.review);
+  if(fb&&fds.length){const n=fds.filter(x=>findingFix(x,u.fx)).length;fb.textContent=tt(reviewWords(pf2.kind).fix,{n,s:n===1?"":"s"});fb.disabled=!n&&!st.any;}
   box.querySelectorAll("[data-qwrap]").forEach(w=>{const a=u.qa[w.dataset.qwrap]||{};w.classList.toggle("done",a.opt!=null||!!(a.note||"").trim());});
 }
 const EXEC={done:[tt("Executed and verified"),"approved",tt("The report states what was verified.")],
@@ -2742,12 +2755,12 @@ function findingsHtml(f,fds){
     return `<div class="fnd sev-${x.sev.toLowerCase()}" data-fnd="${k}"><div class="fh"><span class="sev">${x.sev}</span><span class="ft">${mdInline(x.title)}</span></div>
       ${x.body?`<p class="fb">${mdInline(x.body)}</p>`:""}
       <div class="fseg" role="radiogroup" aria-label="${esc(tt("Decision on {k}",{k}))}">
-        <label class="${fix?"on fixo":""}"><input type="radio" name="fx-${id}-${k}" data-fx="${k}" data-fid="${id}" value="1"${fix?" checked":""}>${tt("Fix")}</label>
+        <label class="${fix?"on fixo":""}"><input type="radio" name="fx-${id}-${k}" data-fx="${k}" data-fid="${id}" value="1"${fix?" checked":""}>${tt(reviewWords(f.kind).pick)}</label>
         <label class="${fix?"":"on okk"}"><input type="radio" name="fx-${id}-${k}" data-fx="${k}" data-fid="${id}" value="0"${fix?"":" checked"}>${tt("Accept")}</label></div></div>`;}).join("")}</div>`;
 }
 function reviewPanel(f,id,go){
   const rv=parseReview(f.artifacts.review),[vl,vc]=VERDICT[rv.verdict];
-  const fds=parseFindings(f.artifacts.review),u0=fui(f.id),nfix=fds.filter(x=>findingFix(x,u0.fx)).length;
+  const W=reviewWords(f.kind),fds=parseFindings(f.artifacts.review),u0=fui(f.id),nfix=fds.filter(x=>findingFix(x,u0.fx)).length;
   const c=rv.counts,found=["CRITICAL","HIGH","MEDIUM","LOW"].filter(k=>c[k]).map(k=>`${c[k]} ${k}`).join(" · ")||tt("No findings");
   const u=fui(f.id),qf=questionsFor(f);u.qs=qf.qs;
   const st=decideState(f.id);
@@ -2756,13 +2769,14 @@ function reviewPanel(f,id,go){
     <div class="verdict ${vc}"><strong>${vl}</strong><span>${found}</span></div>
     ${reviewTestsHtml(f)}
     ${reviewNotes(f)}
-    ${fds.length?`<div class="dhead">${tt("Findings: choose what to fix and what you accept as is")}</div>${findingsHtml(f,fds)}`:""}
+    ${W.note?`<p class="rnote">${tt(W.note)}</p>`:""}
+    ${fds.length?`<div class="dhead">${tt(W.head)}</div>${findingsHtml(f,fds)}`:""}
     ${u.qs.length?`<div class="qs">${questionsHtml(f.id,u.qs)}</div>`:""}
-    <label class="dhead" for="c-${id}">${u.qs.length||fds.length?tt("General note (optional)"):tt("Extra instructions for the fixes (optional)")}</label>
+    <label class="dhead" for="c-${id}">${u.qs.length||fds.length?tt("General note (optional)"):tt(W.extra)}</label>
     <textarea id="c-${id}" data-comment="${id}" maxlength="2000" rows="2" placeholder="${esc(tt("The worker receives the review findings; add here anything you want it to prioritise…"))}">${esc(u.comment)}</textarea>
     <div class="dfoot"><span class="dhint">${tt("Read the review above before deciding")}</span>
       <button class="btn ghost" data-act="cancel" data-id="${id}" type="button">${tt("Cancel request")}</button>
-      <button class="btn" data-act="fix" data-id="${id}" type="button"${fds.length&&!nfix&&!st.any?" disabled":""}>${fds.length?tt("Fix {n} finding{s}",{n:nfix,s:nfix===1?"":"s"}):tt("Ask for fixes")}</button>
+      <button class="btn" data-act="fix" data-id="${id}" type="button"${fds.length&&!nfix&&!st.any?" disabled":""}>${fds.length?tt(W.fix,{n:nfix,s:nfix===1?"":"s"}):tt(W.ask)}</button>
       <button class="btn pri" data-act="approve" data-id="${id}" type="button" data-verdict="${rv.verdict}"${fds.length&&nfix?' data-fixing="1"':""}>${go}</button></div></div>`;
 }
 function actions(f){
@@ -2890,7 +2904,7 @@ function integratePlanHtml(pl){
 function finishHtml(f){
   if(!["done","cancelled"].includes(f.status))return "";
   const id=esc(f.id),x=f.finish;
-  const follow=canFollowUp(f)?`<button class="btn" data-act="followup" data-id="${id}" type="button">${tt("Create follow-up request")}</button>`:"";
+  const follow=canFollowUp(f)?`<button class="btn" data-act="followup" data-id="${id}" type="button">${tt(reviewWords(f.kind).follow)}</button>`:"";
   if(!x)return follow?`<div class="acts">${follow}</div>`:"";
   const br=`<b class="path">${esc(x.branch)}</b>`,into=`<b>${esc(x.into||"?")}</b>`;
   const dirty=x.dirty?" "+tt("{n} uncommitted file(s).",{n:+x.dirty}):"";
@@ -3114,7 +3128,7 @@ async function featClick(e){
     if(act==="revise"){u.comment="";u.qa={};u.fx={};}
     if(act==="fix"){u.comment="";u.qa={};u.fx={};}
     if(act==="ask"){u.ask="";u.askOpen=true;}
-    toast(tt({fix:"Fixes sent to the implementation worker.",approve:"Approved: next worker launched.",revise:"Changes sent to the worker.",rerun:"Regression launched again.",retry:"Worker relaunched.",cancel:"Cancelled.",ask:"Question sent: the answer appears here.",cleanup:"Cleaned up."}[act]));
+    toast(tt({fix:((S.features||[]).find(x=>x.id===id)||{}).kind==="analysis"?"Corrections sent to the analysis worker.":"Fixes sent to the implementation worker.",approve:"Approved: next worker launched.",revise:"Changes sent to the worker.",rerun:"Regression launched again.",retry:"Worker relaunched.",cancel:"Cancelled.",ask:"Question sent: the answer appears here.",cleanup:"Cleaned up."}[act]));
   }catch(err){toast(err.message,true);}
   featHtml="";doneHtml="";await load();
   if(act==="ask"){const ta=document.getElementById("ask-"+id);if(ta)ta.focus();}

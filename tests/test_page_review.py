@@ -161,3 +161,31 @@ def test_the_card_hides_the_decision_controls_of_a_held_part():
     for event in ("part held", "held part released", "held part cancelled", "held part launch failed"):
         assert f'  "{event}":"' in SRC
     assert '"Waiting":"À espera"' in SRC
+
+
+# ---- the words of the review card: for an analysis, «fix» corrects the REPORT, never code
+def test_an_analysis_review_never_says_it_fixes_the_project():
+    w = call('reviewWords("analysis")')
+    assert all("report" in w[k].lower() for k in ("head", "fix", "ask", "extra", "note")), w
+    assert "never changes the project" in w["note"] and "Create request from this analysis" in w["note"]
+    assert w["follow"] == "Create request from this analysis" and w["pick"] == "Correct"
+
+
+@pytest.mark.parametrize("kind", ["feature", "fix", "maintenance", None])
+def test_the_other_kinds_keep_their_words(kind):
+    w = call(f"reviewWords({json.dumps(kind)})")
+    assert (w["head"], w["fix"], w["ask"], w["pick"], w["follow"], w["note"]) == (
+        "Findings: choose what to fix and what you accept as is", "Fix {n} finding{s}", "Ask for fixes", "Fix", "Create follow-up request", "")
+
+
+@pytest.mark.parametrize("kind", ["analysis", "feature"])
+def test_every_review_word_has_a_portuguese_translation(kind):
+    for key, text in call(f"reviewWords({json.dumps(kind)})").items():
+        assert text == "" or f"{json.dumps(text, ensure_ascii=False)}:" in SRC, f"no PT entry for {key}: {text}"
+
+
+def test_the_card_uses_the_words_and_not_the_literals():
+    body = SRC[SRC.index("function reviewPanel"):SRC.index("function actions(f)")]
+    for literal in ('tt("Fix {n} finding{s}"', 'tt("Ask for fixes")', 'tt("Findings: choose what to fix'):
+        assert literal not in body, literal
+    assert "reviewWords(" in body and "reviewWords(" in SRC[SRC.index("function findingsHtml"):SRC.index("function reviewPanel")]
