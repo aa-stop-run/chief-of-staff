@@ -338,7 +338,7 @@ def test_compose_install_needs_docker(proj):
 # ---------------------------------------------------------------- with «Docker services»
 def test_docker_start_and_stop_wait_while_the_project_is_being_installed(proj):
     root, _ = proj
-    stacks = dockerstack.Stacks(run=Runner(), docker=lambda: "docker", spawn=inline)
+    stacks = dockerstack.Stacks(run=lambda cmd, **kw: R(1, "", ""), docker=lambda: "docker", spawn=inline)
     stacks.blocked = lambda key: "compose"
     with pytest.raises(ValueError, match="being installed"):
         stacks.start(root, "up")

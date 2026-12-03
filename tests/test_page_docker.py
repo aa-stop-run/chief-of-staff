@@ -63,3 +63,15 @@ def test_the_block_is_on_the_project_page_and_posts_only_up_or_stop():
     handler = handler[:handler.index("\n}\n")]
     assert '"/api/project/docker"' in handler and "armed(" in handler
     assert "pjDocker(d.docker)" in SRC
+
+
+def test_services_from_another_folder_are_shown_without_buttons():
+    v = view({**dk(running=0, available=False, error="Docker did not answer: x", total=0),
+              "elsewhere": [{"name": "fcporto-tracker", "folder": "/home/u/docker/fcporto-tracker", "state": "running"}]})
+    assert v["state"] == "elsewhere" and not v["canUp"] and not v["canStop"]
+
+
+def test_a_long_error_wraps_inside_the_column():
+    assert "white-space:normal" in SRC[SRC.index(".pjdk .pstt"):SRC.index(".pjdk .pstt") + 120]
+    body = SRC[SRC.index("function pjDocker"):SRC.index("function pjInstall")]
+    assert "pjerr" in body                    # the error is a wrapped paragraph, not a one-line pill

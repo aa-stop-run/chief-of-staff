@@ -484,7 +484,8 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
 .pjkv li span:last-child{flex:none;font-variant-numeric:tabular-nums}
 .pjnote{margin:10px 0 0;font-size:11.5px;line-height:1.5;color:var(--mute)}
 .pjws{list-style:none;margin:0;padding:0;display:grid;gap:10px}
-.pjdk{margin:0 0 10px}.pjdkout{margin:8px 0 0;max-height:220px;overflow:auto;white-space:pre-wrap;font-size:11.5px;color:var(--mute)}
+.pjdk{margin:0 0 10px}.pjdk .pstt{white-space:normal;overflow-wrap:anywhere;display:inline-block;max-width:100%}
+.pjerr{overflow-wrap:anywhere;margin:0 0 10px}.pjside code{overflow-wrap:anywhere}.pjdkout{margin:8px 0 0;max-height:220px;overflow:auto;white-space:pre-wrap;font-size:11.5px;color:var(--mute)}
 .pjw{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center;font-size:12.5px}
 .pjw b{font:500 12.5px var(--font-mono);overflow-wrap:anywhere}.pjw .pmute{grid-column:1/-1}
 .pjtodo{display:grid;gap:3px}.pjtodo .ptop{gap:8px}.pjtodo strong{font:600 13px/1.35 var(--font-display);flex:1;min-width:0}
@@ -804,7 +805,10 @@ const PT = {
   "Docker services":"Serviços Docker","Start":"Ligar","Stop":"Desligar","Starting…":"A ligar…","Stopping…":"A desligar…",
   "{n} of {total} running":"{n} de {total} a correr","Not running":"Desligado","not created":"não criado","Last action":"Última ação","done":"feito",
   "Start the services of this project with docker compose up -d? It may build images and recreate containers whose configuration changed; volumes are kept.":"Ligar os serviços deste projeto com docker compose up -d? Pode construir imagens e recriar contentores cuja configuração mudou; os volumes mantêm-se.",
-  "Checking Docker…":"A verificar o Docker…",
+  "Checking Docker…":"A verificar o Docker…","Docker could not read this project":"O Docker não conseguiu ler este projeto",
+  "This project runs from another folder: {f}":"Este projeto corre a partir de outra pasta: {f}",
+  "This project's containers were started outside docker compose.":"Os contentores deste projeto foram arrancados fora do docker compose.",
+  "Start and Stop are not offered here, so nothing collides with it. Install it with its own install command in projects.json.":"Ligar e Desligar não aparecem aqui, para nada chocar com ele. Instala-o com o seu comando de instalação no projects.json.",
   "Install on this server":"Instalar neste servidor","Install on this server…":"Instalar neste servidor…","Confirm and install":"Confirmar e instalar",
   "Installing…":"A instalar…","Last install":"Última instalação","on the machine where this Chief runs":"na máquina onde este Chief corre",
   "Rebuilds and restarts it with docker compose up -d --build.":"Reconstrói e reinicia-o com docker compose up -d --build.",
@@ -1567,8 +1571,8 @@ function daysAgo(date,now,t){
 // «Docker services» on a project page: what the block says and which of «Start» / «Stop» it offers (null: no compose file)
 function dockerView(dk){
   if(!dk)return null;
-  const running=+dk.running||0,total=+dk.total||0,busy=dk.busy||null,ok=!!dk.available&&!busy;
-  const state=busy?"busy":dk.checking?"checking":!dk.available?"error":running===0?"stopped":running<total?"partial":"running";
+  const running=+dk.running||0,total=+dk.total||0,busy=dk.busy||null,away=(dk.elsewhere||[]).length>0,ok=!!dk.available&&!busy&&!away;
+  const state=busy?"busy":away?"elsewhere":dk.checking?"checking":!dk.available?"error":running===0?"stopped":running<total?"partial":"running";
   return {state,running,total,busy,canUp:ok&&total>0&&running<total,canStop:ok&&running>0};
 }
 // «Install on this server» on a project page (null: not a git project, or the demo). how: the sentence key for its method.
@@ -1999,13 +2003,22 @@ function pjWork(ws,todos){
 }
 function pjDocker(dk){
   const v=dockerView(dk);if(!v)return "";
-  const head=v.state==="busy"?tt(v.busy==="up"?"Starting…":"Stopping…"):v.state==="checking"?tt("Checking Docker…"):v.state==="error"?esc(dk.error||""):
+  if(v.state==="elsewhere"){
+    const ew=dk.elsewhere,folder=(ew.find(c=>c.folder)||{}).folder||"";
+    const rows=ew.map(c=>`<li class="pjw"><b>${esc(c.name)}</b><span class="pstt ${c.state==="running"?"ok":""}">${esc(c.state||"?")}</span></li>`).join("");
+    const on=ew.filter(c=>c.state==="running").length;
+    return pjBlock("docker",tt("Docker services"),`<p class="pjnote pjerr">${esc(folder?tt("This project runs from another folder: {f}",{f:folder}):tt("This project's containers were started outside docker compose."))}</p>`
+      +`<ul class="pjws">${rows}</ul><p class="pjnote">${esc(tt("Start and Stop are not offered here, so nothing collides with it. Install it with its own install command in projects.json."))}</p>`,
+      tt("from docker compose in the project folder"),"",`${on}/${ew.length}`);
+  }
+  const head=v.state==="busy"?tt(v.busy==="up"?"Starting…":"Stopping…"):v.state==="checking"?tt("Checking Docker…"):v.state==="error"?tt("Docker could not read this project"):
     v.running?tt("{n} of {total} running",{n:v.running,total:v.total}):tt("Not running");
   const cls={running:"ok",partial:"acc",busy:"acc"}[v.state]||"";
+  const err=v.state==="error"&&dk.error?`<p class="pjnote pjerr">${esc(dk.error)}</p>`:"";
   const svc=(dk.services||[]).map(s=>`<li class="pjw"><b>${esc(s.name)}</b><span class="pstt ${s.state==="running"?"ok":""}">${esc(s.state==="not created"?tt("not created"):s.state)}</span>${s.status?`<span class="pmute">${esc(s.status)}</span>`:""}</li>`).join("");
   const btns=`<div class="acts">${v.canUp?`<button class="btn pri" type="button" data-dkact="up">${esc(tt("Start"))}</button>`:""}${v.canStop?`<button class="btn" type="button" data-dkact="stop">${esc(tt("Stop"))}</button>`:""}</div>`;
   const l=dk.last,last=l?`<details class="pjhist"><summary>${esc(tt("Last action"))}: docker compose ${esc(l.action==="up"?"up -d":l.action)} · ${esc(tt(l.ok?"done":"failed"))}${l.at?" · "+esc(agoS(Math.max(0,Date.now()/1000-l.at))):""}</summary><pre class="pjdkout">${esc(l.output||"")}</pre></details>`:"";
-  return pjBlock("docker",tt("Docker services"),`<p class="pjdk"><span class="pstt ${cls}">${head}</span></p>${svc?`<ul class="pjws">${svc}</ul>`:""}${btns}${last}`,
+  return pjBlock("docker",tt("Docker services"),`<p class="pjdk"><span class="pstt ${cls}">${head}</span></p>${err}${svc?`<ul class="pjws">${svc}</ul>`:""}${btns}${last}`,
     tt("from docker compose in the project folder"),"",v.total?`${v.running}/${v.total}`:"");
 }
 function pjInstall(ins){

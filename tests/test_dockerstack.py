@@ -18,16 +18,22 @@ class R:
 class FakeDocker:
     """Answers `docker compose ...` like docker does; records every command."""
 
-    def __init__(self, services=("db", "web"), running=(), daemon=True, action_rc=0, action_err=""):
+    def __init__(self, services=("db", "web"), running=(), daemon=True, action_rc=0, action_err="", elsewhere=()):
         self.services, self.running, self.daemon = list(services), set(running), daemon
         self.action_rc, self.action_err, self.calls = action_rc, action_err, []
+        self.elsewhere = list(elsewhere)      # rows of `docker ps -a`: containers of this project started from another folder
 
     def __call__(self, cmd, **kw):
         self.calls.append((cmd, kw))
-        assert cmd[0] == "docker" and cmd[1] == "compose" and kw.get("cwd") and kw.get("timeout")
+        assert cmd[0] == "docker" and kw.get("cwd") and kw.get("timeout")
         if not self.daemon:
             return R(1, "", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n")
+        if cmd[1] == "ps":                     # plain `docker ps -a`, for containers started from another folder
+            return R(0, "\n".join(json.dumps(r) for r in self.elsewhere) + "\n")
+        assert cmd[1] == "compose"
         sub = cmd[2:]
+        if sub[:2] == ["config", "--no-interpolate"]:
+            return R(0, json.dumps({"name": "lexia", "services": {s: {} for s in self.services}}))
         if sub == ["config", "--services"]:
             return R(0, "\n".join(self.services) + "\n")
         if sub[:2] == ["ps", "-a"]:
@@ -130,7 +136,7 @@ def test_stop_never_removes_containers_or_volumes(proj):
     fake = FakeDocker(running=["db", "web"])
     s = stacks(fake)
     s.start(str(proj), "stop")
-    actions = [c[2:] for c, _ in fake.calls if c[2] not in ("config", "ps")]
+    actions = [c[2:] for c, _ in fake.calls if c[1] == "compose" and c[2] not in ("config", "ps")]
     assert actions == [["stop"]]
     assert s.status(str(proj))["running"] == 0
 
@@ -196,7 +202,7 @@ def test_a_hung_docker_is_asked_once_while_other_polls_get_the_last_known_state(
 
     def hung(cmd, **kw):
         calls.append(cmd)
-        if len(calls) > 2:                               # the first read answers; the next one hangs
+        if len(calls) > 4:                               # the first read (4 docker calls) answers; the next one hangs
             gate.wait(5)
         return fake(cmd, **kw)
 
@@ -207,7 +213,7 @@ def test_a_hung_docker_is_asked_once_while_other_polls_get_the_last_known_state(
     t = threading.Thread(target=s.status, args=(str(proj),))
     t.start()
     for _ in range(100):
-        if len(calls) > 2:
+        if len(calls) > 4:
             break
         threading.Event().wait(0.01)
     n = len(calls)
@@ -321,3 +327,36 @@ def test_when_docker_cannot_tell_there_is_no_conflict_reported(proj):
     run, _ = _fake({}, [], config_rc=1)
     assert dockerstack.foreign_containers(proj, run=run, docker=lambda: "docker") == []
     assert dockerstack.foreign_containers(proj, run=run, docker=lambda: None) == []
+
+
+# ---- a project whose services run from another folder (a copy deployed by hand): shown, never started or stopped here
+ELSEWHERE = [{"Names": "lexia-web-1", "State": "running", "Status": "Up 2 days",
+              "Labels": "com.docker.compose.project.working_dir=/home/u/docker/lexia,com.docker.compose.project=lexia"}]
+
+
+def test_services_running_from_another_folder_are_shown_with_that_folder(proj):
+    st = stacks(FakeDocker(elsewhere=ELSEWHERE)).status(str(proj))
+    assert st["elsewhere"] == [{"name": "lexia-web-1", "folder": "/home/u/docker/lexia", "state": "running"}]
+
+
+def test_even_when_this_folder_cannot_be_read_the_other_folder_explains_it(proj):
+    fake = FakeDocker(elsewhere=ELSEWHERE)
+
+    def run(cmd, **kw):                      # this folder has no .env: compose fails here, like FCPorto on the server
+        if cmd[1] == "compose" and (cmd[2:] == ["config", "--services"] or cmd[2:4] == ["ps", "-a"]):
+            return R(1, "", "required variable TAILSCALE_IP is missing a value\n")
+        return fake(cmd, **kw)
+    st = stacks(run).status(str(proj))
+    assert st["elsewhere"] and st["elsewhere"][0]["folder"] == "/home/u/docker/lexia"
+
+
+def test_start_and_stop_are_refused_when_the_services_run_from_another_folder(proj):
+    fake = FakeDocker(elsewhere=ELSEWHERE)
+    for action in ("up", "stop"):
+        with pytest.raises(ValueError, match="another folder"):
+            stacks(fake).start(str(proj), action)
+    assert not [c for c, _ in fake.calls if c[2:3] in (["up"], ["stop"])]
+
+
+def test_no_other_folder_means_no_elsewhere(proj):
+    assert stacks(FakeDocker()).status(str(proj))["elsewhere"] == []

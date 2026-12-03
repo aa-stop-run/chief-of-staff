@@ -79,6 +79,8 @@ def foreign_containers(path: str, run=subprocess.run, docker=docker_bin) -> list
         if cfg.returncode != 0:
             return []
         conf = json.loads(cfg.stdout or "{}")
+        if not isinstance(conf, dict):
+            return []
         ps = run([d, "ps", "-a", "--format", "{{json .}}"], **kw)
         rows = _ps_rows(ps.stdout) if ps.returncode == 0 else []
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -135,19 +137,25 @@ class Stacks:
                 self._reading.add(key)
                 gen = self._gen.get(key, 0)
         if mine:
-            base = {"file": name, "available": False, "services": [], "running": 0, "total": 0, "error": "could not run docker: unexpected error"}
+            base = {"file": name, "available": False, "services": [], "running": 0, "total": 0, "error": "could not run docker: unexpected error",
+                    "elsewhere": []}
             try:
-                base = {"file": name, **self._read(path)}
+                base = {"file": name, **self._read(path), "elsewhere": self._elsewhere(path)}
             finally:
                 with self._lock:
                     self._reading.discard(key)
                     if self._gen.get(key, 0) == gen:
                         self._cache[key] = (self._clock(), base)
         else:                       # fresh, or another request is asking docker: the last known state (or «checking»)
-            base = hit[1] if hit else {"file": name, "available": False, "services": [], "running": 0, "total": 0, "error": "", "checking": True}
+            base = hit[1] if hit else {"file": name, "available": False, "services": [], "running": 0, "total": 0, "error": "", "checking": True,
+                                       "elsewhere": []}
         with self._lock:
             busy, last = self._busy.get(key), self._last.get(key)
         return {**base, "busy": busy, "last": last}
+
+    def _elsewhere(self, path: str) -> list:
+        """This project's containers that were started from another folder (a copy deployed by hand)."""
+        return foreign_containers(path, run=self._run, docker=self._docker) if self._docker() else []
 
     def _compose(self, path: str, args: list, timeout: int):
         return self._run([self._docker() or "docker", "compose", *args], cwd=str(path), capture_output=True, text=True,
@@ -183,6 +191,10 @@ class Stacks:
             raise ValueError("this project has no Docker Compose file")
         if not self._docker():
             raise ValueError("Docker is not installed on this machine")
+        other = self._elsewhere(path)
+        if other:                          # Start here would collide with them, Stop here would not reach them
+            raise ValueError(f"this project's services run from another folder ({other[0]['folder'] or other[0]['name']}): "
+                             "start and stop them there")
         key = str(Path(path))
         with self._lock:
             if key in self._busy:

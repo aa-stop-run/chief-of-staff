@@ -110,6 +110,8 @@ PAIRS = [
     ("could not start docker compose {0}: {1}", "não consegui arrancar o docker compose {0}: {1}"),
     ("Docker did not answer: {0}", "o Docker não respondeu: {0}"),
     ("Docker gave an answer the Chief cannot read", "o Docker deu uma resposta que o Chief não consegue ler"),
+    ("this project's services run from another folder ({0}): start and stop them there",
+     "os serviços deste projeto correm a partir de outra pasta ({0}): liga-os e desliga-os lá"),
     # «Install on this server»
     ("installing is disabled in the demo", "a instalação está desativada na demo"),
     ("the project is being installed: wait for it to end", "o projeto está a ser instalado: espera que acabe"),
