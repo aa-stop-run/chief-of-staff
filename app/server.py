@@ -66,6 +66,7 @@ from i18n import request_lang, translate  # noqa: E402
 from onboarding import Onboarding  # noqa: E402
 from pending import Pending, PendingError  # noqa: E402
 from proposals import ProposalError, Proposals  # noqa: E402
+import dockerstack  # noqa: E402
 import planusage  # noqa: E402
 import projectpage  # noqa: E402
 import projectview  # noqa: E402
@@ -280,6 +281,17 @@ def _costs_report() -> dict:
 
 
 GIT_CACHE = projectpage.GitCache()   # git is never run per row per refresh: 60 s per project
+STACKS = dockerstack.Stacks()        # «Docker services»: compose state (10 s cache) and Start/Stop, run by the server
+
+
+def docker_block(p: dict, lang: str) -> dict | None:
+    """The project's compose stack for its page, or None (no compose file, no folder, or the demo, which never touches Docker)."""
+    if DEMO or not p.get("path") or not Path(p["path"]).is_dir():
+        return None
+    st = STACKS.status(p["path"])
+    if st and st.get("error"):
+        st = {**st, "error": translate(st["error"], lang)}
+    return st
 _WORKER_KEYS = ("id", "name", "state", "model", "started", "phase", "request")
 
 
@@ -565,7 +577,7 @@ class Handler(BaseHTTPRequestHandler):
             if p is None:
                 return self._err(404, "document not found" if path == "/api/project/doc" else "project not found")
             if path == "/api/project":
-                return self._json(200, project_page(p))
+                return self._json(200, {**project_page(p), "docker": docker_block(p, self._lang)})
             try:
                 root, rel = Path(p["path"]), q.get("path", [""])[0].replace("\\", "/")
                 if rel in {d["path"] for d in projectview.list_docs(root)}:     # only what the page lists
@@ -688,6 +700,17 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 raise FeatureError(str(e)) from e
             return {"ok": True, "name": p["name"], "extraction": translate(_onboard(p), self._lang)}
+        if parts == ["api", "project", "docker"]:          # «Start» / «Stop» of the project's compose stack (only up -d and stop)
+            if DEMO:
+                raise FeatureError("Docker services are disabled in the demo")
+            p = find_project(str(body.get("name", "")))
+            if p is None or not p.get("path"):
+                raise FeatureError("project not found")
+            try:
+                STACKS.start(p["path"], body.get("action"))
+            except ValueError as e:
+                raise FeatureError(str(e)) from e
+            return {"ok": True, "docker": docker_block(p, self._lang)}
         if parts == ["api", "projects", "new"]:          # a new, empty repo: nothing to extract, the inbox draft asks for the hub
             try:
                 p = chief.create_project(body.get("name"), body.get("domain"))

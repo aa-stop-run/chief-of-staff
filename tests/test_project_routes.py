@@ -204,3 +204,17 @@ def test_two_projects_with_one_name_are_ambiguous_and_have_no_page(tmp_path):
         assert project(s, "Storefront")[0] == 200
     finally:
         s.stop()
+
+
+# ---- «Docker services»: the demo never touches the real Docker
+def test_the_demo_shows_no_docker_block_and_refuses_docker_actions(srv):
+    status, out = project(srv, "Storefront")
+    assert status == 200 and out.get("docker") is None
+    status, out = srv.post("/api/project/docker", {"name": "Storefront", "action": "up"})
+    assert status == 400 and "demo" in out["error"]
+
+
+def test_docker_actions_need_the_token_and_a_known_project(srv):
+    assert srv.post("/api/project/docker", {"name": "Storefront", "action": "up"}, token=False)[0] == 403
+    status, out = srv.post("/api/project/docker", {"name": "No Such Project", "action": "up"})
+    assert status == 400 and out["error"]

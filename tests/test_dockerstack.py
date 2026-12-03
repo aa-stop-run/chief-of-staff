@@ -1,0 +1,199 @@
+"""«Docker services» on a project page: the state of the project's compose stack, and «Start» / «Stop» run by the server."""
+import json
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import dockerstack  # noqa: E402
+
+
+class R:
+    def __init__(self, rc=0, out="", err=""):
+        self.returncode, self.stdout, self.stderr = rc, out, err
+
+
+class FakeDocker:
+    """Answers `docker compose ...` like docker does; records every command."""
+
+    def __init__(self, services=("db", "web"), running=(), daemon=True, action_rc=0, action_err=""):
+        self.services, self.running, self.daemon = list(services), set(running), daemon
+        self.action_rc, self.action_err, self.calls = action_rc, action_err, []
+
+    def __call__(self, cmd, **kw):
+        self.calls.append((cmd, kw))
+        assert cmd[0] == "docker" and cmd[1] == "compose" and kw.get("cwd") and kw.get("timeout")
+        if not self.daemon:
+            return R(1, "", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n")
+        sub = cmd[2:]
+        if sub == ["config", "--services"]:
+            return R(0, "\n".join(self.services) + "\n")
+        if sub[:2] == ["ps", "-a"]:
+            rows = [{"Service": s, "State": "running" if s in self.running else "exited",
+                     "Status": "Up 2 minutes" if s in self.running else "Exited (0) 3 months ago"}
+                    for s in self.services if s in self.running or s != "never-created"]
+            return R(0, "\n".join(json.dumps(r) for r in rows) + "\n")
+        if sub == ["up", "-d"]:
+            self.running = set(self.services) if not self.action_rc else self.running
+            return R(self.action_rc, "", self.action_err or " Container x-db-1  Started\n")
+        if sub == ["stop"]:
+            self.running = set()
+            return R(0, "", " Container x-db-1  Stopped\n")
+        raise AssertionError(f"unexpected command {cmd}")
+
+
+def inline(target, daemon=True):
+    """A Thread stand-in that runs at once, so the tests need no waiting."""
+    class T:
+        def start(self):
+            target()
+    return T()
+
+
+@pytest.fixture
+def proj(tmp_path):
+    p = tmp_path / "lexia"
+    p.mkdir()
+    (p / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+    return p
+
+
+def stacks(fake, **kw):
+    return dockerstack.Stacks(run=fake, docker=lambda: "docker", spawn=lambda target, daemon=True: inline(target), **kw)
+
+
+def test_a_project_without_a_compose_file_has_no_docker_block(tmp_path):
+    assert stacks(FakeDocker()).status(str(tmp_path)) is None
+
+
+@pytest.mark.parametrize("name", ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"])
+def test_every_standard_compose_file_name_is_found(tmp_path, name):
+    (tmp_path / name).write_text("services: {}\n", encoding="utf-8")
+    assert dockerstack.compose_file(str(tmp_path)) == name
+
+
+def test_status_counts_running_services_out_of_all(proj):
+    st = stacks(FakeDocker(services=["db", "web", "cache"], running=["db"])).status(str(proj))
+    assert st["available"] is True and st["file"] == "docker-compose.yml"
+    assert (st["running"], st["total"]) == (1, 3)
+    assert [(s["name"], s["state"]) for s in st["services"]] == [("cache", "exited"), ("db", "running"), ("web", "exited")]
+    assert st["busy"] is None and st["last"] is None
+
+
+def test_a_service_that_was_never_created_counts_as_stopped(proj):
+    st = stacks(FakeDocker(services=["db", "never-created"], running=["db"])).status(str(proj))
+    assert (st["running"], st["total"]) == (1, 2)
+    assert {"name": "never-created", "state": "not created", "status": ""} in st["services"]
+
+
+def test_docker_compose_ps_as_a_json_array_is_read_too(proj):
+    def run(cmd, **kw):
+        if cmd[2:] == ["config", "--services"]:
+            return R(0, "db\n")
+        return R(0, json.dumps([{"Service": "db", "State": "running", "Status": "Up"}]))
+    assert stacks(run).status(str(proj))["running"] == 1
+
+
+def test_no_docker_or_a_stopped_daemon_is_reported_not_raised(proj):
+    st = dockerstack.Stacks(run=FakeDocker(), docker=lambda: None).status(str(proj))
+    assert st["available"] is False and "not installed" in st["error"]
+    st = stacks(FakeDocker(daemon=False)).status(str(proj))
+    assert st["available"] is False and "Docker" in st["error"]
+
+
+def test_status_is_cached_for_a_few_seconds(proj):
+    fake, now = FakeDocker(), [100.0]
+    s = stacks(fake, clock=lambda: now[0])
+    s.status(str(proj))
+    n = len(fake.calls)
+    s.status(str(proj))
+    assert len(fake.calls) == n                        # from the cache
+    now[0] += dockerstack.CACHE_S + 1
+    s.status(str(proj))
+    assert len(fake.calls) > n
+
+
+def test_start_runs_compose_up_detached_in_the_project_folder(proj):
+    fake = FakeDocker(services=["db", "web"])
+    s = stacks(fake)
+    s.start(str(proj), "up")
+    cmd, kw = next((c, k) for c, k in fake.calls if c[2:] == ["up", "-d"])
+    assert Path(kw["cwd"]) == proj and kw["timeout"] == dockerstack.TIMEOUTS["up"]
+    st = s.status(str(proj))
+    assert (st["running"], st["total"]) == (2, 2) and st["busy"] is None
+    assert st["last"]["action"] == "up" and st["last"]["ok"] is True and "Started" in st["last"]["output"]
+
+
+def test_stop_never_removes_containers_or_volumes(proj):
+    fake = FakeDocker(running=["db", "web"])
+    s = stacks(fake)
+    s.start(str(proj), "stop")
+    actions = [c[2:] for c, _ in fake.calls if c[2] not in ("config", "ps")]
+    assert actions == [["stop"]]
+    assert s.status(str(proj))["running"] == 0
+
+
+@pytest.mark.parametrize("bad", ["down", "rm", "up -d", "", None, "restart", ["up"]])
+def test_only_up_and_stop_are_accepted(proj, bad):
+    fake = FakeDocker()
+    with pytest.raises(ValueError):
+        stacks(fake).start(str(proj), bad)
+    assert not fake.calls
+
+
+def test_start_refuses_a_folder_without_compose_and_a_missing_docker(tmp_path, proj):
+    with pytest.raises(ValueError, match="Compose file"):
+        stacks(FakeDocker()).start(str(tmp_path), "up")
+    with pytest.raises(ValueError, match="not installed"):
+        dockerstack.Stacks(run=FakeDocker(), docker=lambda: None).start(str(proj), "up")
+
+
+def test_one_action_at_a_time_per_project(proj):
+    gate, fake = threading.Event(), FakeDocker()
+
+    def slow(cmd, **kw):
+        if cmd[2:] == ["up", "-d"]:
+            gate.wait(5)
+        return fake(cmd, **kw)
+
+    s = dockerstack.Stacks(run=slow, docker=lambda: "docker")         # a real thread this time
+    s.start(str(proj), "up")
+    assert s.status(str(proj))["busy"] == "up"
+    with pytest.raises(ValueError, match="already"):
+        s.start(str(proj), "stop")
+    gate.set()
+    s.wait(str(proj), 5)
+    assert s.status(str(proj))["busy"] is None
+
+
+def test_a_failed_action_keeps_the_error_without_secrets(proj):
+    fake = FakeDocker(action_rc=1, action_err="Error: password=hunter2 rejected by 10.0.0.12\nno space left on device\n")
+    s = stacks(fake)
+    s.start(str(proj), "up")
+    last = s.status(str(proj))["last"]
+    assert last["ok"] is False and "no space left on device" in last["output"]
+    assert "hunter2" not in last["output"] and "10.0.0.12" not in last["output"]
+
+
+def test_a_timeout_or_crash_of_docker_is_a_failed_action_not_a_dead_thread(proj):
+    import subprocess
+
+    def run(cmd, **kw):
+        if cmd[2:] == ["up", "-d"]:
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        return FakeDocker()(cmd, **kw)
+
+    s = stacks(run)
+    s.start(str(proj), "up")
+    last = s.status(str(proj))["last"]
+    assert last["ok"] is False and "too long" in last["output"] and s.status(str(proj))["busy"] is None
+
+
+def test_the_output_kept_is_short(proj):
+    fake = FakeDocker(action_err="".join(f"line {i}\n" for i in range(500)))
+    s = stacks(fake)
+    s.start(str(proj), "up")
+    out = s.status(str(proj))["last"]["output"]
+    assert len(out) <= dockerstack.MAX_OUTPUT and "line 499" in out

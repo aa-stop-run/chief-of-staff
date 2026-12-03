@@ -484,6 +484,7 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
 .pjkv li span:last-child{flex:none;font-variant-numeric:tabular-nums}
 .pjnote{margin:10px 0 0;font-size:11.5px;line-height:1.5;color:var(--mute)}
 .pjws{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.pjdk{margin:0 0 10px}.pjdkout{margin:8px 0 0;max-height:220px;overflow:auto;white-space:pre-wrap;font-size:11.5px;color:var(--mute)}
 .pjw{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center;font-size:12.5px}
 .pjw b{font:500 12.5px var(--font-mono);overflow-wrap:anywhere}.pjw .pmute{grid-column:1/-1}
 .pjtodo{display:grid;gap:3px}.pjtodo .ptop{gap:8px}.pjtodo strong{font:600 13px/1.35 var(--font-display);flex:1;min-width:0}
@@ -800,6 +801,12 @@ const PT = {
   "Estimated AI cost: tokens at list prices, not your bill.":"Custo estimado de IA: tokens ao preço de tabela, não é a tua fatura.",
   "No projects for this filter.":"Nenhum projeto para este filtro.","No projects.":"Nenhum projeto.",
   "Back to projects":"Voltar aos projetos","Overview and architecture":"Visão geral e arquitetura","Documents":"Documentos","Tools":"Ferramentas",
+  "Docker services":"Serviços Docker","Start":"Ligar","Stop":"Desligar","Starting…":"A ligar…","Stopping…":"A desligar…",
+  "{n} of {total} running":"{n} de {total} a correr","Not running":"Desligado","not created":"não criado","Last action":"Última ação","done":"feito",
+  "Start every service of this project with docker compose up -d?":"Ligar todos os serviços deste projeto com docker compose up -d?",
+  "Stop every service of this project? The data is kept.":"Desligar todos os serviços deste projeto? Os dados mantêm-se.",
+  "from docker compose in the project folder":"do docker compose na pasta do projeto",
+  "Starting the Docker services…":"A ligar os serviços Docker…","Stopping the Docker services…":"A desligar os serviços Docker…",
   "Costs":"Custos","Workers and to-dos":"Workers e pendentes","Create fix request":"Criar pedido de correção","Awaiting your decision":"À espera da tua decisão",
   "Decide on Today":"Decidir em Hoje","Closed":"Fechados","By request":"Por pedido","Changes":"Alterações","None uncommitted":"Nada por comitar",
   "Not pushed":"Por enviar","{n} commits ahead":"{n} commits à frente","Last commit":"Último commit","today":"hoje","yesterday":"ontem",
@@ -1548,6 +1555,13 @@ function daysAgo(date,now,t){
   const n=new Date(now==null?Date.now():now),d=Math.round((Date.UTC(n.getFullYear(),n.getMonth(),n.getDate())-Date.UTC(+m[1],+m[2]-1,+m[3]))/864e5);
   return d<=0?t("today",{}):d===1?t("yesterday",{}):t("{n} days ago",{n:d});
 }
+// «Docker services» on a project page: what the block says and which of «Start» / «Stop» it offers (null: no compose file)
+function dockerView(dk){
+  if(!dk)return null;
+  const running=+dk.running||0,total=+dk.total||0,busy=dk.busy||null,ok=!!dk.available&&!busy;
+  const state=busy?"busy":!dk.available?"error":running===0?"stopped":running<total?"partial":"running";
+  return {state,running,total,busy,canUp:ok&&total>0&&running<total,canStop:ok&&running>0};
+}
 // </routes>
 // <pipelines>
 // the Pipelines page: pure helpers. Editing never mutates: every helper returns a new definition and the page keeps that one.
@@ -1964,13 +1978,34 @@ function pjWork(ws,todos){
   const tl=todos.length?`<h3 class="pjsep">${esc(tt("Session to-dos"))}</h3><ul class="pjws">${todos.map(x=>`<li class="pjtodo"><div class="ptop"><strong>${esc(x.title)}</strong><span class="pst ${esc(x.status)}">${esc(PEND_LABEL[x.status]||cap(x.status||""))}</span></div>${x.summary?`<p>${esc(x.summary)}</p>`:""}</li>`).join("")}</ul>`:"";
   return pjBlock("work",tt("Workers and to-dos"),wl+tl,tt("from the Chief's workers and your Claude Code sessions"));
 }
+function pjDocker(dk){
+  const v=dockerView(dk);if(!v)return "";
+  const head=v.state==="busy"?tt(v.busy==="up"?"Starting…":"Stopping…"):v.state==="error"?esc(dk.error||""):
+    v.running?tt("{n} of {total} running",{n:v.running,total:v.total}):tt("Not running");
+  const cls={running:"ok",partial:"acc",busy:"acc"}[v.state]||"";
+  const svc=(dk.services||[]).map(s=>`<li class="pjw"><b>${esc(s.name)}</b><span class="pstt ${s.state==="running"?"ok":""}">${esc(s.state==="not created"?tt("not created"):s.state)}</span>${s.status?`<span class="pmute">${esc(s.status)}</span>`:""}</li>`).join("");
+  const btns=`<div class="acts">${v.canUp?`<button class="btn pri" type="button" data-dkact="up">${esc(tt("Start"))}</button>`:""}${v.canStop?`<button class="btn" type="button" data-dkact="stop">${esc(tt("Stop"))}</button>`:""}</div>`;
+  const l=dk.last,last=l?`<details class="pjhist"><summary>${esc(tt("Last action"))}: docker compose ${esc(l.action==="up"?"up -d":l.action)} · ${esc(tt(l.ok?"done":"failed"))}${l.at?" · "+esc(agoS(Math.max(0,Date.now()/1000-l.at))):""}</summary><pre class="pjdkout">${esc(l.output||"")}</pre></details>`:"";
+  return pjBlock("docker",tt("Docker services"),`<p class="pjdk"><span class="pstt ${cls}">${head}</span></p>${svc?`<ul class="pjws">${svc}</ul>`:""}${btns}${last}`,
+    tt("from docker compose in the project folder"),"",v.total?`${v.running}/${v.total}`:"");
+}
+async function dockerAction(action){
+  const b=$("projectView").querySelector(`[data-dkact="${action}"]`),name=PJ.data&&PJ.data.header.name;
+  if(!b||!name||!["up","stop"].includes(action))return;
+  if(!armed(b,tt(action==="up"?"Start every service of this project with docker compose up -d?":"Stop every service of this project? The data is kept.")))return;
+  b.disabled=true;
+  try{const r=await api("/api/project/docker",{name,action});
+    if(PJ.data&&PJ.data.header.name===name){PJ.data.docker=r.docker;paintProject();}
+    toast(tt(action==="up"?"Starting the Docker services…":"Stopping the Docker services…"));
+  }catch(err){toast(err.message,true);b.disabled=false;}
+}
 function projectHtml(){
   const back=`<a class="pjback" href="#/projects"><span aria-hidden="true">←</span> ${esc(tt("Back to projects"))}</a>`;
   if(PJ.state==="missing")return `<div class="pjmiss">${back}<h1>${esc(PJ.name)}</h1><p>${esc(tt("There is no project with this name, or it is hidden."))}</p></div>`;
   if(!PJ.data)return `<div class="pjmiss">${back}<h1>${esc(PJ.name)}</h1><p>${esc(PJ.failed?tt("Could not load the project."):tt("Loading project…"))}</p></div>`;
   const d=PJ.data,desc=firstParagraph(d.overview&&d.overview.text);
   const main=[pjAbout(d.header),pjAttention(d),pjRequests(d.requests||{}),pjOverview(d.overview,desc),pjDocs(d.docs)].join("");
-  const side=[pjTools(d.tools),pjCosts(d.costs),pjWork(d.workers,d.todos)].join("");
+  const side=[pjDocker(d.docker),pjTools(d.tools),pjCosts(d.costs),pjWork(d.workers,d.todos)].join("");
   const none=!main&&!side?`<p class="pjquiet">${esc(tt("No requests, documents or tools for this project yet."))}</p>`:"";
   return `<div class="pj">${pjHeader(d.header,d.overview)}${none}<div class="pjgrid${side&&main?"":" one"}">${main?`<div class="pjmain">${main}</div>`:""}${side?`<aside class="pjside">${side}</aside>`:""}</div></div>`;
 }
@@ -2022,6 +2057,8 @@ $("projectView").addEventListener("click",e=>{
   if(db)openDoc(db.dataset.doc);
   const ab=e.target.closest("[data-pjact]");
   if(ab&&PJ.data)saveAbout(PJ.data.header.name,ab.dataset.pjact);
+  const dkb=e.target.closest("[data-dkact]");
+  if(dkb)dockerAction(dkb.dataset.dkact);
 });
 $("projectView").addEventListener("toggle",e=>{const k=e.target.dataset&&e.target.dataset.pjopen;if(k)PJ.open[k]=e.target.open;},true);
 async function saveAbout(name,what){
