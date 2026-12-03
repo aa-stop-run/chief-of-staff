@@ -109,6 +109,8 @@ PAIRS = [
     ("the folder {0} already exists: use «Add project» if it is the one you want", "já existe a pasta {0}: usa «Adicionar projeto» se é essa que queres"),
     ("git init failed: {0}", "o git init falhou: {0}"),
     ("could not create the repository: {0}", "não consegui criar o repositório: {0}"),
+    ("could not create the repository: {0} was created but is not listed as a project",
+     "não consegui criar o repositório: {0} foi criado mas não aparece como projeto"),
     ("could not run git: {0}", "não consegui correr o git: {0}"),
     ("the clone failed (private repo without login, missing repo, or no network; for private repos log in once with “gh auth login”): {0}", "o clone falhou (repo privado sem login, inexistente ou sem rede; nos privados faz login uma vez com «gh auth login»): {0}"),
     ("invalid category: use letters, numbers, spaces or hyphens (max. 30)", "categoria inválida: usa letras, números, espaços ou hífenes (máx. 30)"),

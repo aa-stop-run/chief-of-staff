@@ -267,7 +267,7 @@ def test_create_never_sets_a_remote_or_commits(env):
 
 @pytest.mark.parametrize("bad", [
     "", "   ", None, 42, ".hidden", "-flag", "a/b", "a\\b", "..", "x" * 65, "with space", "repo.git", "CON", "nul", "com1.txt",
-    "D:/Projects/x", "ação",
+    "D:/Projects/x", "ação", "proj.", "proj..", "already-there.",
 ])
 def test_create_rejects_bad_names(env, bad):
     _, _, _, proj_root = env
@@ -284,6 +284,8 @@ def test_create_refuses_existing_ignored_and_sensitive_names(env, monkeypatch):
         chief.create_project("ALREADY-THERE")                                  # case-insensitive disks
     with pytest.raises(ValueError, match="ignore list"):
         chief.create_project("Babelstone")
+    with pytest.raises(ValueError, match="ignore list"):
+        chief.create_project("babelstone")                                     # ignore list compared without case
     monkeypatch.setattr(chief, "SENSITIVE_PARTS", ("secret",))
     with pytest.raises(ValueError, match="sensitive"):
         chief.create_project("my-secret-stuff")
@@ -303,6 +305,24 @@ def test_create_cleans_up_when_git_fails(env, monkeypatch):
     with pytest.raises(ValueError, match="git init failed"):
         chief.create_project("doomed")
     assert not (proj_root / "doomed").exists()
+
+
+def test_create_never_deletes_a_folder_it_did_not_make(env, monkeypatch):
+    _, _, _, proj_root = env
+    other = proj_root / "racer"
+    real_mkdir = Path.mkdir
+
+    def racing_mkdir(self, *a, **k):                                           # someone else creates it between check and mkdir
+        if self == other:
+            real_mkdir(self)
+            (self / "precious.txt").write_text("keep", encoding="utf-8")
+            raise FileExistsError(str(self))
+        return real_mkdir(self, *a, **k)
+
+    monkeypatch.setattr(Path, "mkdir", racing_mkdir)
+    with pytest.raises(ValueError, match="already exists"):
+        chief.create_project("racer")
+    assert (other / "precious.txt").read_text(encoding="utf-8") == "keep"
 
 
 def test_create_needs_an_existing_projects_folder(env):

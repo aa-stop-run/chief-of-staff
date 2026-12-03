@@ -455,7 +455,8 @@ def add_project(raw, domain=None, remote=None) -> dict:
     return p
 
 
-NEW_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+NEW_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?$")   # no trailing dot: Windows drops it
+_CREATE_LOCK = threading.Lock()
 WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 GIT_INIT_TIMEOUT = 30
 
@@ -465,7 +466,7 @@ def check_new_project_name(raw) -> str:
     name = raw.strip() if isinstance(raw, str) else ""
     if not NEW_NAME_RE.match(name) or name.lower().endswith(".git") or name.split(".")[0].lower() in WINDOWS_RESERVED:
         raise ValueError("invalid name: use letters, numbers, dots, hyphens or underscores (max. 64), starting with a letter or number")
-    if name in CFG["ignore"]:
+    if name.lower() in {str(x).lower() for x in CFG["ignore"]}:
         raise ValueError("that name is in the ignore list (projects.json)")
     if name.lower() in SENSITIVE_DIRS or any(x in name.lower() for x in SENSITIVE_PARTS):
         raise ValueError("sensitive name (keys, secrets or personal documents): not creating it")
@@ -482,11 +483,31 @@ def create_project(raw, domain=None) -> dict:
     if not roots or not Path(roots[0]).is_dir():
         raise ValueError("the first projects folder in Settings does not exist on this machine: fix it there first")
     root = Path(roots[0])
-    if any(d.name.lower() == name.lower() for d in root.iterdir()):
-        raise ValueError(f"the folder {(root / name).as_posix()} already exists: use «Add project» if it is the one you want")
     dest = root / name
+    exists = ValueError(f"the folder {dest.as_posix()} already exists: use «Add project» if it is the one you want")
+    with _CREATE_LOCK:
+        if any(d.name.lower() == name.lower() for d in root.iterdir()):
+            raise exists
+        try:
+            dest.mkdir()                     # outside the clean-up below: a folder that was already there is never removed
+        except FileExistsError:
+            raise exists from None
+        except OSError as e:
+            raise ValueError(f"could not create the repository: {e}") from e
+        _init_new_repo(dest, name)
+    _draft_note(dest, dest.as_posix(), DRAFT_TEXT["created"])
+    p = next((p for p in load_projects() if norm(p["path"]) == norm(dest)), None)
+    if p is None:
+        raise ValueError(f"could not create the repository: {dest.as_posix()} was created but is not listed as a project")
+    if domain:
+        _store_domain(p["name"], domain)
+        p = next(p for p in load_projects() if norm(p["path"]) == norm(dest))
+    return p
+
+
+def _init_new_repo(dest: Path, name: str) -> None:
+    """git init (branch main) and a README in a folder create_project has just made; on failure that folder is removed."""
     try:
-        dest.mkdir()
         r = subprocess.run(["git", "init", "-q", "--initial-branch=main", str(dest)], capture_output=True, text=True,
                            timeout=GIT_INIT_TIMEOUT, encoding="utf-8", errors="replace")
         if r.returncode != 0:
@@ -496,12 +517,6 @@ def create_project(raw, domain=None) -> dict:
     except (OSError, subprocess.SubprocessError, ValueError) as e:
         shutil.rmtree(dest, ignore_errors=True)
         raise e if isinstance(e, ValueError) else ValueError(f"could not create the repository: {e}") from e
-    _draft_note(dest, dest.as_posix(), DRAFT_TEXT["created"])
-    p = next(p for p in load_projects() if norm(p["path"]) == norm(dest))
-    if domain:
-        _store_domain(p["name"], domain)
-        p = next(p for p in load_projects() if norm(p["path"]) == norm(dest))
-    return p
 
 
 class ProjectNotFound(LookupError):
