@@ -39,6 +39,8 @@ const MEASURE = `window.__measure = (view, scope) => {
       const parentText = (e.parentElement?.textContent || "").trim().length, own = e.textContent.trim().length;
       if (s.display === "inline" || (s.display === "inline-block" && !e.classList.contains("btn") && parentText > own + 20)) continue;   // a link in a sentence
       let r = e.getBoundingClientRect();
+      const pa = getComputedStyle(e, "::after");     // a link whose ::after covers its whole row (the Projects list): the row is the target
+      if (pa.content !== "none" && pa.position === "absolute" && e.offsetParent && e.offsetParent !== document.body) r = e.offsetParent.getBoundingClientRect();
       const lab = e.matches("input,select") && e.closest("label");
       if (lab) { const lr = lab.getBoundingClientRect(); if (lr.height >= T && lr.width >= T) continue; }
       if (r.width < T - 0.5 || r.height < T - 0.5) out.push(view + ": small target " + name(e) + " (" + Math.round(r.width) + "×" + Math.round(r.height) + ")");
@@ -65,6 +67,42 @@ async function check(page) {
   await page.eval(`document.querySelectorAll("article.feat.collapsed .cardtg").forEach((b) => b.click())`);
   await sleep(300);
   await measure("today", ".top, main");
+
+  // the tabs can be seen and tapped (a header item that grows must not squeeze them to nothing), and nothing in the header row
+  // sticks out of the screen
+  for (const t of await page.eval(`[...document.querySelectorAll(".tabs a")].map((a) => { const r = a.getBoundingClientRect(), p = a.parentElement.getBoundingClientRect();
+      return { id: a.id, w: Math.round(Math.min(r.right, p.right, innerWidth) - Math.max(r.left, p.left, 0)) }; })`))
+    if (t.w < TARGET - 0.5) problems.push(`header: tab #${t.id} shows ${t.w} px of its width (at least ${TARGET})`);
+  for (const id of await page.eval(`[...document.querySelectorAll(".top-in > *, .stats > *")].filter((e) => { const r = e.getBoundingClientRect();
+      return r.width > 0 && r.right > innerWidth + 0.5; }).map((e) => e.id || e.className)`))
+    problems.push(`header: ${id} sticks out of the screen`);
+  // cards: the collapse toggle sits at the top of its card, not on a line of its own
+  for (const n of await page.eval(`[...document.querySelectorAll("article.feat")].filter((a) => { const b = a.querySelector(".cardtg");
+      return b && b.getBoundingClientRect().top - a.getBoundingClientRect().top > 24; }).length`) ? [1] : [])
+    problems.push("cards: the collapse toggle is on a line of its own, not in the card's corner");
+  // workers: no table wider than its box (the 5-column table does not fit a phone)
+  if (await page.eval(`[...document.querySelectorAll("#workers .wrap")].some((w) => w.scrollWidth > w.clientWidth + 1)`))
+    problems.push("workers: the table is wider than the screen");
+
+  // the other pages: Projects, one project, Pipelines
+  for (const [view, hash, ready] of [["projects", "#/projects", `document.querySelectorAll("#projectsView .prow").length >= 3`],
+                                     ["project", "#/project/Storefront", `!!document.querySelector("#projectView .pj")`],
+                                     ["pipelines", "#/pipelines", `document.querySelectorAll("#pipelinesView .prow").length >= 3`]]) {
+    await page.eval(`location.hash = ${JSON.stringify(hash)}`);
+    await page.waitFor(ready);
+    await sleep(400);
+    await measure(view, ".top, main");
+    const out = await page.eval(`[...document.querySelectorAll("main *")].filter((e) => { const r = e.getBoundingClientRect();
+        return r.width > 0 && r.right > innerWidth + 0.5 && !e.closest("pre,.wrap,.tw,.tabs"); }).slice(0, 3).map((e) => e.tagName.toLowerCase() + "." + String(e.className).trim().replace(/\\s+/g, "."))`);
+    for (const o of out) problems.push(`${view}: ${o} sticks out of the screen`);
+  }
+  // Pipelines: in each row the buttons are under the name, not squeezed beside it
+  if (await page.eval(`[...document.querySelectorAll("#pipelinesView .prow")].some((r) => { const a = r.querySelector(".pacts .btn"), n = r.querySelector(".pc");
+      return a && a.getBoundingClientRect().top < n.getBoundingClientRect().bottom - 1; })`))
+    problems.push("pipelines: a row's buttons sit beside the name instead of under it");
+  await page.eval(`location.hash = ""`);
+  await page.waitFor(`document.querySelectorAll("article.feat").length >= 5`);
+  await sleep(300);
 
   // header and the «⋯» menu
   const header = await page.eval(`Math.round(document.querySelector(".top").getBoundingClientRect().height)`);

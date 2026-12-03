@@ -219,9 +219,13 @@ dialog.wide{width:min(1040px,calc(100vw - 28px));max-height:calc(100vh - 40px);o
 #pipelinesView{padding:6px 0 40px}
 #pipelinesView a.btn{display:inline-flex;align-items:center;text-decoration:none}
 .pphead{display:flex;align-items:center;gap:12px;margin:14px 0 8px}.pphead h2{margin:0;font-family:var(--font-display);font-size:20px;flex:1}.pphead .btn{flex:none}
-.plist{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;margin-top:12px}
-.prow{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel)}.prow:last-child{border-bottom:0}
-.prow .pc{flex:1;min-width:0}.prow .pacts{flex:none;display:flex;gap:6px;flex-wrap:nowrap}.prow .pacts .btn{white-space:nowrap}
+/* scoped to the page: the Projects list uses the same class names (.plist, .prow) with a 5-column grid */
+#pipelinesView .plist{display:flex;flex-direction:column;gap:0;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;margin-top:12px}
+#pipelinesView .prow{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;min-height:0;padding:10px 14px;border:0;border-bottom:1px solid var(--line);
+  border-radius:0;background:var(--panel);grid-template-areas:none;transform:none}
+#pipelinesView .prow:last-child{border-bottom:0}#pipelinesView .prow::before{display:none}
+#pipelinesView .prow .pc{flex:1 1 12em;min-width:0}#pipelinesView .prow .pacts{flex:none;display:flex;gap:6px;flex-wrap:nowrap}
+#pipelinesView .prow .pacts .btn{white-space:nowrap}
 .pst.valid{color:var(--ok)}.pst.invalid{color:var(--warn)}
 .psteps{margin:10px 0;padding-left:0;list-style:none;display:flex;flex-direction:column;gap:8px}ol.psteps{list-style:decimal;padding-left:22px;gap:4px;font-family:var(--font-mono);font-size:12.5px}
 .pstep{border:1px solid var(--line);border-radius:var(--r);background:var(--panel);padding:10px 12px}
@@ -529,7 +533,14 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   input[type=checkbox],input[type=radio]{width:22px;height:22px}
   .qnote,.acts textarea{min-height:44px}
   /* a project name on a card: a 44 px tall hit area that the line does not grow by (the padding is taken back by the margin) */
-  a.fp.plink{display:inline-block;padding-top:15px;padding-bottom:15px;margin-top:-15px;margin-bottom:-15px}
+  a.fp.plink{display:inline-block;padding-top:15px;padding-bottom:15px;margin-top:-15px;margin-bottom:-15px;
+    position:relative;z-index:0;background:none}
+  /* a project's page and the Pipelines list: links and toggles 44 px tall */
+  .pjback,.pjgo{display:inline-flex;align-items:center;min-height:44px}
+  .pjclosed>summary,.pjhist>summary{display:flex;align-items:center;min-height:44px;padding-top:0;padding-bottom:0}
+  #pipelinesView a.plink{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
+  /* the pill is drawn only around the text: the 44 px hit area stays invisible */
+  a.fp.plink::before{content:"";position:absolute;inset:13px 0;border-radius:99px;background:var(--panel-2);z-index:-1}
 }
 @media (max-width:640px){
   /* header: one sticky row (logo, tabs, what needs you, «⋯»); the toolbar is the «⋯» menu */
@@ -540,9 +551,9 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   .tabs::-webkit-scrollbar{display:none}
   .tabs a{font-size:13.5px;white-space:nowrap}
   .stats{order:2;flex:none;flex-wrap:nowrap}
-  .stats>*:not(.need){display:none}
+  .stats>*:not(.need){display:none!important}   /* !important: the plan meters' buttons carry style="all:unset", which beat this */
   .stat.need span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-  .stat.need{padding:5px 10px}
+  .stat.need{display:inline-flex;align-items:center;justify-content:center;min-width:44px;height:44px;padding:0 12px;border-radius:22px}
   .stat.off strong{font-size:12px!important;white-space:nowrap}
   #moreBtn{display:inline-flex;align-items:center;justify-content:center;order:3;flex:none;padding:0 10px;font-size:20px;line-height:1}
   #moreBtn[aria-expanded=true]{border-color:var(--acc);color:var(--acc)}
@@ -569,7 +580,21 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   .grid,.pends{grid-template-columns:minmax(0,1fr)}
   .feat{padding:14px}
   .fst{margin-left:0}
-  .steps li+li::after{width:14px;margin:0 6px}
+  /* the collapse toggle sits in the card's corner instead of on a line of its own; the title leaves room for it */
+  .ftop h3{flex:1 1 100%;padding-right:48px}
+  .ftop .cardtg{position:absolute;top:8px;right:8px;margin:0}
+  /* the stepper wraps: no connector lines, so a line never starts with a dangling dash */
+  .steps{gap:8px 16px}.steps li+li::after{display:none}
+  /* workers: each worker is a block of lines, not a 5-column table squeezed into 360 px */
+  #workers thead{display:none}
+  #workers table,#workers tbody,#workers tr,#workers td{display:block;width:auto}
+  #workers tr{padding:10px 14px;border-bottom:1px solid var(--line)}#workers tr:last-child{border-bottom:0}
+  #workers td{padding:2px 0;border:0}
+  #workers td:first-child{font-weight:600}#workers td.m{color:var(--mute);font-size:12px}
+  /* Projects and a project's page: no text under 12 px */
+  .pl,.pjsrc,.pjfs,.pjsub,.pjdp,.pjnote,.pjpath,.pjfacts dt,.pjdg h3,.pjdg h3 em,.pjsep{font-size:12px}
+  /* Pipelines: the buttons go under the name, full width */
+  #pipelinesView .prow .pacts{flex:1 1 100%}#pipelinesView .prow .pacts .btn{flex:1;justify-content:center}
   .acts{flex-direction:column;align-items:stretch}
   .acts .btn,.acts textarea{width:100%;flex:none}
   .dfoot{flex-direction:column;align-items:stretch}
