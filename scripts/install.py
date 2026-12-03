@@ -82,7 +82,7 @@ def _empty() -> dict:
             "commits": [], "method": "", "commands": [], "expect": {}}
 
 
-def plan(repo, entry: dict, config_error: str = "") -> dict:
+def plan(repo, entry: dict, config_error: str = "", conflicts=lambda path: []) -> dict:
     """What installing would do. Fetches the upstream; changes nothing in the checkout."""
     out = _empty()
     repo = Path(repo)
@@ -120,9 +120,14 @@ def plan(repo, entry: dict, config_error: str = "") -> dict:
             commits = [{"sha": s, "subject": subj} for s, _, subj in (ln.partition("\t") for ln in log.splitlines() if ln.strip())]
             if _git(repo, "status", "--porcelain", "--untracked-files=no")[1]:
                 problems.append("the project's checkout has uncommitted changes (they are yours: commit or stash them first)")
-        if ahead and not behind:
-            notes.append(f"{ahead} local commit(s) not pushed to {upstream} are installed too")
     method = _method(repo, entry)
+    if upstream and ahead and not behind and method:
+        notes.append(f"{ahead} local commit(s) not pushed to {upstream} are installed too")
+    if method == "compose":
+        for c in conflicts(repo):
+            where = f"from another folder ({c['folder']})" if c.get("folder") else "outside docker compose"
+            problems.append(f"the container {c['name']} already exists, started {where}: installing here would collide with "
+                            "it. If the project runs from there, give it an install command in projects.json")
     if not method and not behind and not config_error:
         problems.append(f"nothing to install: the code is up to date with {upstream} and there is no way to install it "
                         "(no compose file and no install command in projects.json)" if upstream else

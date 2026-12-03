@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -56,6 +57,45 @@ def _ps_rows(out: str) -> list:
     else:
         rows = [json.loads(line) for line in out.splitlines() if line.strip()]
     return [r for r in rows if isinstance(r, dict)]
+
+
+def _label(labels: str, key: str) -> str:
+    """One label out of `docker ps`'s comma-joined «k=v,k=v» (a value may contain commas: it ends at the next «,key=»)."""
+    m = re.search(rf"(?:^|,){re.escape(key)}=(.*?)(?=,[\w.-]+=|$)", labels or "")
+    return m.group(1) if m else ""
+
+
+def foreign_containers(path: str, run=subprocess.run, docker=docker_bin) -> list:
+    """Containers that this folder's compose file would collide with but that were started from ANOTHER folder (a copy of
+    the project deployed by hand): the same fixed `container_name`, or the same compose project name. [{name, folder,
+    state}]; [] when Docker cannot tell. The compose file is read without interpolation, so a variable missing from this
+    folder's .env does not hide the check."""
+    d = docker()
+    if not d or compose_file(path) is None:
+        return []
+    kw = {"cwd": str(path), "capture_output": True, "text": True, "timeout": STATUS_TIMEOUT, "encoding": "utf-8", "errors": "replace"}
+    try:
+        cfg = run([d, "compose", "config", "--no-interpolate", "--format", "json"], **kw)
+        if cfg.returncode != 0:
+            return []
+        conf = json.loads(cfg.stdout or "{}")
+        ps = run([d, "ps", "-a", "--format", "{{json .}}"], **kw)
+        rows = _ps_rows(ps.stdout) if ps.returncode == 0 else []
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+    project = str(conf.get("name") or "")
+    names = {s.get("container_name") for s in (conf.get("services") or {}).values() if isinstance(s, dict) and s.get("container_name")}
+    here = os.path.normcase(os.path.abspath(str(path)))
+    out = []
+    for r in rows:
+        labels, name = str(r.get("Labels") or ""), str(r.get("Names") or "")
+        if name not in names and not (project and _label(labels, "com.docker.compose.project") == project):
+            continue
+        folder = _label(labels, "com.docker.compose.project.working_dir")
+        if folder and os.path.normcase(os.path.abspath(folder)) == here:
+            continue
+        out.append({"name": name, "folder": folder, "state": str(r.get("State") or "")})
+    return out
 
 
 class Stacks:

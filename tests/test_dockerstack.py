@@ -267,3 +267,57 @@ def test_the_output_kept_is_short(proj):
     s.start(str(proj), "up")
     out = s.status(str(proj))["last"]["output"]
     assert len(out) <= dockerstack.MAX_OUTPUT and "line 499" in out
+
+
+# ---- containers this compose file would collide with, started from another folder («Install on this server» checks it)
+def _labels(project, folder):
+    return (f"com.docker.compose.config-hash=abc,com.docker.compose.project.config_files={folder}/docker-compose.yml,"
+            f"com.docker.compose.project.working_dir={folder},com.docker.compose.project={project},com.docker.compose.service=web")
+
+
+def _fake(config, rows, config_rc=0):
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[1:3] == ["compose", "config"]:
+            assert "--no-interpolate" in cmd            # a missing .env variable must not hide the check
+            return R(config_rc, json.dumps(config), "error")
+        if cmd[1:3] == ["ps", "-a"]:
+            return R(0, "\n".join(json.dumps(r) for r in rows) + "\n")
+        raise AssertionError(cmd)
+    return run, calls
+
+
+def test_a_fixed_container_name_started_from_another_folder_is_found(proj):
+    config = {"name": "lexia", "services": {"tracker": {"container_name": "fcporto-tracker"}}}
+    rows = [{"Names": "fcporto-tracker", "State": "running", "Labels": _labels("fcporto-tracker", "/home/u/docker/fcporto-tracker")},
+            {"Names": "other-db-1", "State": "running", "Labels": _labels("other", "/x")}]
+    run, _ = _fake(config, rows)
+    assert dockerstack.foreign_containers(proj, run=run, docker=lambda: "docker") == [
+        {"name": "fcporto-tracker", "folder": "/home/u/docker/fcporto-tracker", "state": "running"}]
+
+
+def test_the_same_compose_project_from_another_folder_is_found(proj):
+    rows = [{"Names": "lexia-web-1", "State": "exited", "Labels": _labels("lexia", "/elsewhere/lexia")}]
+    run, _ = _fake({"name": "lexia", "services": {"web": {}}}, rows)
+    assert [c["name"] for c in dockerstack.foreign_containers(proj, run=run, docker=lambda: "docker")] == ["lexia-web-1"]
+
+
+def test_containers_of_this_folder_and_unrelated_ones_are_not_a_conflict(proj):
+    rows = [{"Names": "lexia-web-1", "State": "running", "Labels": _labels("lexia", str(proj))},
+            {"Names": "paperless", "State": "running", "Labels": ""}]
+    run, _ = _fake({"name": "lexia", "services": {"web": {}}}, rows)
+    assert dockerstack.foreign_containers(proj, run=run, docker=lambda: "docker") == []
+
+
+def test_a_container_with_the_name_not_made_by_compose_is_a_conflict(proj):
+    rows = [{"Names": "fixed", "State": "running", "Labels": ""}]
+    run, _ = _fake({"name": "lexia", "services": {"web": {"container_name": "fixed"}}}, rows)
+    assert dockerstack.foreign_containers(proj, run=run, docker=lambda: "docker") == [{"name": "fixed", "folder": "", "state": "running"}]
+
+
+def test_when_docker_cannot_tell_there_is_no_conflict_reported(proj):
+    run, _ = _fake({}, [], config_rc=1)
+    assert dockerstack.foreign_containers(proj, run=run, docker=lambda: "docker") == []
+    assert dockerstack.foreign_containers(proj, run=run, docker=lambda: None) == []

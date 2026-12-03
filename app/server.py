@@ -306,7 +306,7 @@ def install_block(p: dict, lang: str) -> dict | None:
 
 def install_plan(p: dict, lang: str) -> dict:
     entry, err = _install_entry(p)
-    pl = install.plan(p["path"], entry, config_error=err)
+    pl = install.plan(p["path"], entry, config_error=err, conflicts=dockerstack.foreign_containers)
     return {**pl, "problems": [translate(x, lang) for x in pl["problems"]], "notes": [translate(x, lang) for x in pl["notes"]]}
 
 
