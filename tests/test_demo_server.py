@@ -356,6 +356,16 @@ def test_adding_a_project_starts_the_simulated_extraction_in_this_session(fresh,
     assert w["phase"] == "extraction" and w["session"] == TODAY
 
 
+def test_creating_a_new_repo_registers_it_without_an_extraction(fresh):
+    status, out = fresh.post("/api/projects/new", {"name": "fresh-repo", "domain": "Tools"})
+    assert status == 200 and out["name"] == "fresh-repo" and out["ok"] is True
+    assert (Path(out["path"]) / ".git").is_dir()
+    assert not any(w["project"] == "fresh-repo" for w in fresh.state()["workers"])   # an empty repo has nothing to extract
+    status, out = fresh.post("/api/projects/new", {"name": "fresh-repo"})
+    assert status == 400 and "already exists" in out["error"]
+    assert fresh.post("/api/projects/new", {"name": "../escape"})[0] == 400
+
+
 def test_things_that_need_the_real_world_are_refused_politely(fresh):
     assert fresh.post("/api/projects/clone", {"url": "https://github.com/acme/x"})[1] == {"error": "cloning is disabled in the demo"}
     pending = fresh.state()["pending"][0]

@@ -77,6 +77,7 @@ DRAFT_TEXTS = {
            "title": "project added to Chief",
            "in_chief": "in the Chief's projects (cloned from {url})",
            "via_dashboard": "into the Chief's projects (dashboard: «+ Add project»)",
+           "created": "in the Chief's projects (a new empty repository created from the dashboard, no remote yet)",
            "archived": "{label} “{title}” (request `{fid}`); copy in the repo at `{where}`. Promote to the project hub: decision, scope and acceptance criteria.\n\n",
            "labels": {"concept": "Approved concept", "spec": "Approved spec", "plan": "Approved plan", "analysis": "Approved analysis"},
            "fallback": "project"},
@@ -84,6 +85,7 @@ DRAFT_TEXTS = {
            "title": "projeto adicionado ao Chief",
            "in_chief": "nos projetos do Chief (clonado de {url})",
            "via_dashboard": "aos projetos do Chief (dashboard: «+ Adicionar projeto»)",
+           "created": "nos projetos do Chief (repositório novo e vazio criado no dashboard, ainda sem remoto)",
            "archived": "{label} «{title}» (pedido `{fid}`); cópia no repo em `{where}`. Promover para o hub do projeto: decisão, âmbito e critérios de aceitação.\n\n",
            "labels": {"concept": "Conceito aprovado", "spec": "Spec aprovada", "plan": "Plano aprovado", "analysis": "Análise aprovada"},
            "fallback": "projeto"},
@@ -450,6 +452,55 @@ def add_project(raw, domain=None, remote=None) -> dict:
     if domain:
         _store_domain(p["name"], domain)
         p = next(p for p in load_projects() if norm(p["path"]) == norm(path))
+    return p
+
+
+NEW_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+GIT_INIT_TIMEOUT = 30
+
+
+def check_new_project_name(raw) -> str:
+    """Validate the folder name of a project to create; return it trimmed or raise ValueError (a user-facing message)."""
+    name = raw.strip() if isinstance(raw, str) else ""
+    if not NEW_NAME_RE.match(name) or name.lower().endswith(".git") or name.split(".")[0].lower() in WINDOWS_RESERVED:
+        raise ValueError("invalid name: use letters, numbers, dots, hyphens or underscores (max. 64), starting with a letter or number")
+    if name in CFG["ignore"]:
+        raise ValueError("that name is in the ignore list (projects.json)")
+    if name.lower() in SENSITIVE_DIRS or any(x in name.lower() for x in SENSITIVE_PARTS):
+        raise ValueError("sensitive name (keys, secrets or personal documents): not creating it")
+    return name
+
+
+def create_project(raw, domain=None) -> dict:
+    """Create a new, empty git repo (branch main, a one-line README, no commit, no remote) in the first projects root.
+
+    Inside a root it is listed by itself; a draft in the inbox asks for the project hub. Nothing is pushed or created elsewhere."""
+    name = check_new_project_name(raw)
+    domain = clean_domain(domain)
+    roots = CFG.get("roots") or []
+    if not roots or not Path(roots[0]).is_dir():
+        raise ValueError("the first projects folder in Settings does not exist on this machine: fix it there first")
+    root = Path(roots[0])
+    if any(d.name.lower() == name.lower() for d in root.iterdir()):
+        raise ValueError(f"the folder {(root / name).as_posix()} already exists: use «Add project» if it is the one you want")
+    dest = root / name
+    try:
+        dest.mkdir()
+        r = subprocess.run(["git", "init", "-q", "--initial-branch=main", str(dest)], capture_output=True, text=True,
+                           timeout=GIT_INIT_TIMEOUT, encoding="utf-8", errors="replace")
+        if r.returncode != 0:
+            detail = ((r.stderr or "").strip().splitlines() or ["no detail"])[-1][:200]
+            raise ValueError(f"git init failed: {detail}")
+        (dest / "README.md").write_text(f"# {name}\n", encoding="utf-8", newline="\n")
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise e if isinstance(e, ValueError) else ValueError(f"could not create the repository: {e}") from e
+    _draft_note(dest, dest.as_posix(), DRAFT_TEXT["created"])
+    p = next(p for p in load_projects() if norm(p["path"]) == norm(dest))
+    if domain:
+        _store_domain(p["name"], domain)
+        p = next(p for p in load_projects() if norm(p["path"]) == norm(dest))
     return p
 
 

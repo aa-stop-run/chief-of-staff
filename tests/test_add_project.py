@@ -237,3 +237,76 @@ def test_folders_the_user_marks_as_sensitive_are_refused(env, monkeypatch):
     other = tmp / "Home" / "ordinary"
     other.mkdir()
     assert chief.add_project(str(other))["name"] == "ordinary"
+
+
+# --- creating a new, empty repository --------------------------------------------
+
+def test_create_makes_an_empty_git_repo_in_the_first_root(env):
+    _, root, vault, proj_root = env
+    p = chief.create_project("  brand-new  ", domain=" Product ")
+    dest = proj_root / "brand-new"
+    assert p["name"] == "brand-new" and Path(p["path"]) == dest and p["domain"] == "product"
+    assert (dest / ".git").is_dir()
+    assert (dest / "README.md").read_text(encoding="utf-8") == "# brand-new\n"
+    head = (dest / ".git" / "HEAD").read_text(encoding="utf-8")
+    assert head.strip() == "ref: refs/heads/main"                               # main, whatever git's own default
+    assert "brand-new" in [x["name"] for x in chief.load_projects()]            # inside a root: listed by itself
+    saved = json.loads((root / "projects.json").read_text(encoding="utf-8"))
+    assert saved["extras"] == []                                                # not an extra
+    notes = list((vault / "inbox").glob("* brand-new - *.md"))
+    assert len(notes) == 1 and "new empty repository" in notes[0].read_text(encoding="utf-8")
+
+
+def test_create_never_sets_a_remote_or_commits(env):
+    _, _, _, proj_root = env
+    chief.create_project("solo")
+    git = proj_root / "solo" / ".git"
+    assert "[remote" not in (git / "config").read_text(encoding="utf-8")
+    assert not any((git / "refs" / "heads").iterdir())                          # no commit yet: the first one is the user's
+
+
+@pytest.mark.parametrize("bad", [
+    "", "   ", None, 42, ".hidden", "-flag", "a/b", "a\\b", "..", "x" * 65, "with space", "repo.git", "CON", "nul", "com1.txt",
+    "D:/Projects/x", "ação",
+])
+def test_create_rejects_bad_names(env, bad):
+    _, _, _, proj_root = env
+    before = sorted(x.name for x in proj_root.iterdir())
+    with pytest.raises(ValueError):
+        chief.create_project(bad)
+    assert sorted(x.name for x in proj_root.iterdir()) == before                # nothing was created
+
+
+def test_create_refuses_existing_ignored_and_sensitive_names(env, monkeypatch):
+    with pytest.raises(ValueError, match="already exists"):
+        chief.create_project("already-there")
+    with pytest.raises(ValueError, match="already exists"):
+        chief.create_project("ALREADY-THERE")                                  # case-insensitive disks
+    with pytest.raises(ValueError, match="ignore list"):
+        chief.create_project("Babelstone")
+    monkeypatch.setattr(chief, "SENSITIVE_PARTS", ("secret",))
+    with pytest.raises(ValueError, match="sensitive"):
+        chief.create_project("my-secret-stuff")
+
+
+def test_create_validates_the_category_before_touching_the_disk(env):
+    _, _, _, proj_root = env
+    with pytest.raises(ValueError, match="category"):
+        chief.create_project("fine-name", domain="not/allowed;here")
+    assert not (proj_root / "fine-name").exists()
+
+
+def test_create_cleans_up_when_git_fails(env, monkeypatch):
+    _, _, _, proj_root = env
+    monkeypatch.setattr(chief.subprocess, "run",
+                        lambda *a, **k: type("R", (), {"returncode": 1, "stderr": "fatal: boom\n"})())
+    with pytest.raises(ValueError, match="git init failed"):
+        chief.create_project("doomed")
+    assert not (proj_root / "doomed").exists()
+
+
+def test_create_needs_an_existing_projects_folder(env):
+    _, _, _, proj_root = env
+    chief.CFG = {**chief.CFG, "roots": [str(proj_root / "missing")]}
+    with pytest.raises(ValueError, match="projects folder"):
+        chief.create_project("anything")

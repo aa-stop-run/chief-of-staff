@@ -665,6 +665,10 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   <label>Or clone a public repo<input id="apUrl" maxlength="200" autocomplete="off" spellcheck="false" placeholder="https://github.com/owner/repo"></label>
   <p class="note" data-i18n>Https or SSH (git@github.com:owner/repo) from the hosts in Settings. Private repos: use the login your git already has (for example, gh auth login); the Chief never asks for or stores credentials. Clones into <b>your projects folder</b>, with no push and nothing from the repo is run.</p>
   <div class="end"><button class="btn pri" id="apClone" type="button">Clone</button></div>
+  <hr>
+  <label>Or create a new empty repo<input id="apName" maxlength="64" autocomplete="off" spellcheck="false" placeholder="my-new-repo"></label>
+  <p class="note" data-i18n>Creates the folder in <b>your projects folder</b> on the machine where this Chief runs, with git init (branch main) and a README. No commit, no remote and nothing on GitHub.</p>
+  <div class="end"><button class="btn pri" id="apCreate" type="button">Create</button></div>
 </form></dialog>
 <dialog id="setD" class="wide"><div class="sbody">
   <div class="shead"><h3>Settings</h3><button class="btn" id="setClose" type="button">Close</button></div>
@@ -850,6 +854,11 @@ const PT = {
   "The project is registered and a read-only worker studies the repo and creates its note in the vault right after.":"O projeto fica registado e um worker de leitura estuda o repo e cria a nota dele no vault, logo a seguir.",
   "Add":"Adicionar",
   "Or clone a public repo":"Ou clonar um repo público",
+  "Or create a new empty repo":"Ou criar um repo novo e vazio",
+  "my-new-repo":"o-meu-repo-novo",
+  "Creates the folder in <b>your projects folder</b> on the machine where this Chief runs, with git init (branch main) and a README. No commit, no remote and nothing on GitHub.":"Cria a pasta em <b>your projects folder</b> na máquina onde este Chief corre, com git init (ramo main) e um README. Sem commit, sem remoto e nada no GitHub.",
+  "Create":"Criar","Creating…":"A criar…",
+  "Project “{name}” created in {path}.":"Projeto «{name}» criado em {path}.",
   "https://github.com/owner/repo":"https://github.com/dono/repo",
   "Https or SSH (git@github.com:owner/repo) from the hosts in Settings. Private repos: use the login your git already has (for example, gh auth login); the Chief never asks for or stores credentials. Clones into <b>your projects folder</b>, with no push and nothing from the repo is run.":"Https ou SSH (git@github.com:dono/repo) dos anfitriões das Definições. Repos privados: usa o login que o teu git já tem (por exemplo, gh auth login); o Chief nunca pede nem guarda credenciais. Clona para <b>your projects folder</b>, sem push e sem correr nada do repo.",
   "⚙ Settings":"⚙ Definições",
@@ -3304,6 +3313,14 @@ $("apClone").addEventListener("click",async()=>{
     $("addP").close();$("addPForm").reset();toast(tt("Project “{name}” cloned and added: {x}.",{name:r.name,x:r.extraction}));await load();
   }catch(err){toast(err.message,true);}
   b.disabled=false;b.textContent=tt("Clone");
+});
+$("apCreate").addEventListener("click",async()=>{
+  const b=$("apCreate");if(!$("apName").value.trim()){$("apName").focus();return;}
+  b.disabled=true;b.textContent=tt("Creating…");
+  try{const r=await api("/api/projects/new",{name:$("apName").value,domain:$("apDom").value});
+    $("addP").close();$("addPForm").reset();toast(tt("Project “{name}” created in {path}.",{name:r.name,path:r.path}));await load();
+  }catch(err){toast(err.message,true);}
+  b.disabled=false;b.textContent=tt("Create");
 });
 const NF={
   feature:["This launches a worker that analyses the <b>solution</b> first (a concept: approaches and their trade-offs, what already exists, what could break). Nothing moves forward (spec, plan, code) without your “approve” here.","Launch concept"],

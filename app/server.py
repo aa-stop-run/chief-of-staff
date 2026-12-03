@@ -688,6 +688,12 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 raise FeatureError(str(e)) from e
             return {"ok": True, "name": p["name"], "extraction": translate(_onboard(p), self._lang)}
+        if parts == ["api", "projects", "new"]:          # a new, empty repo: nothing to extract, the inbox draft asks for the hub
+            try:
+                p = chief.create_project(body.get("name"), body.get("domain"))
+            except ValueError as e:
+                raise FeatureError(str(e)) from e
+            return {"ok": True, "name": p["name"], "path": p["path"]}
         if parts == ["api", "projects"]:
             try:
                 p = chief.add_project(body.get("path"), body.get("domain"), body.get("remote"))
