@@ -1,7 +1,7 @@
 """scripts/vaultcheck.py: the checks that need no worker, the ledger, what a worker's findings must satisfy, and the one way a note changes."""
 import json
 import sys
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -80,9 +80,10 @@ def test_a_secret_or_a_private_ip_or_an_email_in_a_note_is_high_and_never_quoted
 
 
 def test_the_inbox_backlog_is_a_health_finding(vault):
-    out = vc.structure_findings(vault, SCHEMA, drafts=17, oldest_draft_s=10 * 86400)
+    day_after = datetime(2026, 11, 14)          # the fixture's hot.md is dated 2026-11-13: fixed clock, the test must not age
+    out = vc.structure_findings(vault, SCHEMA, drafts=17, oldest_draft_s=10 * 86400, now=day_after)
     assert kinds(out) == ["backlog"] and "17 draft(s)" in out[0]["evidence"][0] and "2026-11-13" in out[0]["evidence"][1]
-    assert vc.structure_findings(vault, SCHEMA, drafts=2, oldest_draft_s=3600) == []
+    assert vc.structure_findings(vault, SCHEMA, drafts=2, oldest_draft_s=3600, now=day_after) == []
 
 
 def test_the_plugin_linter_is_normalised_and_optional(vault):
