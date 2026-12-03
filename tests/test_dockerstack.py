@@ -191,6 +191,76 @@ def test_a_timeout_or_crash_of_docker_is_a_failed_action_not_a_dead_thread(proj)
     assert last["ok"] is False and "too long" in last["output"] and s.status(str(proj))["busy"] is None
 
 
+def test_a_hung_docker_is_asked_once_while_other_polls_get_the_last_known_state(proj):
+    gate, calls, fake = threading.Event(), [], FakeDocker(running=["db"])
+
+    def hung(cmd, **kw):
+        calls.append(cmd)
+        if len(calls) > 2:                               # the first read answers; the next one hangs
+            gate.wait(5)
+        return fake(cmd, **kw)
+
+    now = [0.0]
+    s = dockerstack.Stacks(run=hung, docker=lambda: "docker", clock=lambda: now[0])
+    assert s.status(str(proj))["running"] == 1
+    now[0] += dockerstack.CACHE_S + 1
+    t = threading.Thread(target=s.status, args=(str(proj),))
+    t.start()
+    for _ in range(100):
+        if len(calls) > 2:
+            break
+        threading.Event().wait(0.01)
+    n = len(calls)
+    for _ in range(5):                                   # more polls while docker hangs: no new docker processes
+        assert s.status(str(proj))["running"] == 1
+    assert len(calls) == n
+    gate.set()
+    t.join(5)
+
+
+def test_a_read_that_started_before_an_action_ended_does_not_overwrite_the_new_state(proj):
+    fake = FakeDocker(services=["db"])
+    started, release = threading.Event(), threading.Event()
+
+    def run(cmd, **kw):
+        if cmd[2:3] == ["ps"] and not release.is_set():
+            started.set()
+            release.wait(5)                               # an old read, stuck until the action is over
+            return R(0, json.dumps({"Service": "db", "State": "exited", "Status": "Exited"}) + "\n")
+        return fake(cmd, **kw)
+
+    s = stacks(run)
+    old = threading.Thread(target=s.status, args=(str(proj),))
+    old.start()
+    started.wait(5)
+    s.start(str(proj), "up")                              # runs inline: db is now running
+    release.set()
+    old.join(5)
+    assert s.status(str(proj))["running"] == 1
+
+
+def test_an_unexpected_error_never_leaves_the_project_busy(proj, monkeypatch):
+    monkeypatch.setattr(dockerstack, "_tail", lambda text: 1 / 0)
+    s = stacks(FakeDocker())
+    s.start(str(proj), "up")
+    st = s.status(str(proj))
+    assert st["busy"] is None and st["last"]["ok"] is False
+    s.start(str(proj), "stop")                            # not refused as «already being changed»
+
+
+def test_a_thread_that_cannot_start_releases_the_project(proj):
+    def broken(target, daemon=True):
+        class T:
+            def start(self):
+                raise RuntimeError("can't start new thread")
+        return T()
+
+    s = dockerstack.Stacks(run=FakeDocker(), docker=lambda: "docker", spawn=broken)
+    with pytest.raises(ValueError, match="could not start"):
+        s.start(str(proj), "up")
+    assert s.status(str(proj))["busy"] is None
+
+
 def test_the_output_kept_is_short(proj):
     fake = FakeDocker(action_err="".join(f"line {i}\n" for i in range(500)))
     s = stacks(fake)

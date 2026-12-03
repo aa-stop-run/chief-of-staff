@@ -66,6 +66,8 @@ class Stacks:
         self._last: dict = {}       # path -> {action, ok, output, at}
         self._cache: dict = {}      # path -> (time, status without busy/last)
         self._done: dict = {}       # path -> Event, set when the running action ends
+        self._reading: set = set()  # paths docker is being asked about now: one read at a time (a hung docker is asked once)
+        self._gen: dict = {}        # path -> generation, bumped when an action ends: an older read never overwrites the newer state
 
     # ---- reading
     def status(self, path: str) -> dict | None:
@@ -75,13 +77,24 @@ class Stacks:
         key = str(Path(path))
         with self._lock:
             hit = self._cache.get(key)
+            stale = not hit or self._clock() - hit[0] >= CACHE_S
+            mine = stale and key not in self._reading
+            if mine:
+                self._reading.add(key)
+                gen = self._gen.get(key, 0)
+        if mine:
+            base = {"file": name, "available": False, "services": [], "running": 0, "total": 0, "error": "could not run docker: unexpected error"}
+            try:
+                base = {"file": name, **self._read(path)}
+            finally:
+                with self._lock:
+                    self._reading.discard(key)
+                    if self._gen.get(key, 0) == gen:
+                        self._cache[key] = (self._clock(), base)
+        else:                       # fresh, or another request is asking docker: the last known state (or «checking»)
+            base = hit[1] if hit else {"file": name, "available": False, "services": [], "running": 0, "total": 0, "error": "", "checking": True}
+        with self._lock:
             busy, last = self._busy.get(key), self._last.get(key)
-        if hit and self._clock() - hit[0] < CACHE_S:
-            base = hit[1]
-        else:
-            base = {"file": name, **self._read(path)}
-            with self._lock:
-                self._cache[key] = (self._clock(), base)
         return {**base, "busy": busy, "last": last}
 
     def _compose(self, path: str, args: list, timeout: int):
@@ -124,10 +137,15 @@ class Stacks:
                 raise ValueError(f"the Docker services are already being changed ({self._busy[key]})")
             self._busy[key] = action
             self._done[key] = threading.Event()
-        self._spawn(target=lambda: self._act(path, key, action), daemon=True).start()
+        try:
+            self._spawn(target=lambda: self._act(path, key, action), daemon=True).start()
+        except Exception as e:  # noqa: BLE001  (no thread: release the project, say why)
+            self._finish(key, action, {"ok": False, "output": f"could not start: {e}"})
+            raise ValueError(f"could not start docker compose {action}: {e}") from e
         return self.status(path)
 
     def _act(self, path: str, key: str, action: str) -> None:
+        result = {"ok": False, "output": "could not run docker: unexpected error"}
         try:
             r = self._compose(path, ACTIONS[action], TIMEOUTS[action])
             result = {"ok": r.returncode == 0, "output": _tail((r.stdout or "") + "\n" + (r.stderr or ""))}
@@ -135,10 +153,17 @@ class Stacks:
             result = {"ok": False, "output": f"docker compose {action} took too long and was left running in Docker"}
         except (OSError, subprocess.SubprocessError) as e:
             result = {"ok": False, "output": f"could not run docker: {_last_line(str(e))}"}
+        except Exception as e:  # noqa: BLE001  (never leave the project «busy» for ever)
+            result = {"ok": False, "output": f"could not run docker: {type(e).__name__}"}
+        finally:
+            self._finish(key, action, result)
+
+    def _finish(self, key: str, action: str, result: dict) -> None:
         with self._lock:
             self._last[key] = {"action": action, **result, "at": time.time()}
             self._busy.pop(key, None)
             self._cache.pop(key, None)
+            self._gen[key] = self._gen.get(key, 0) + 1
             done = self._done.pop(key, None)
         if done:
             done.set()

@@ -32,6 +32,11 @@ def test_while_an_action_runs_no_button_is_offered():
     assert v["state"] == "busy" and not v["canUp"] and not v["canStop"]
 
 
+def test_while_docker_is_being_asked_no_button_is_offered():
+    v = view({**dk(available=False, total=0), "checking": True})
+    assert v["state"] == "checking" and not v["canUp"] and not v["canStop"]
+
+
 def test_without_docker_the_block_explains_and_offers_nothing():
     v = view(dk(available=False, error="Docker is not installed on this machine", total=0))
     assert v["state"] == "error" and not v["canUp"] and not v["canStop"]
@@ -43,8 +48,9 @@ def test_an_empty_compose_file_offers_nothing():
 
 
 def test_every_word_of_the_block_has_a_portuguese_translation():
-    for text in ("Docker services", "Start", "Stop", "Starting…", "Stopping…", "{n} of {total} running", "Not running",
-                 "Start every service of this project with docker compose up -d?", "Stop every service of this project? The data is kept.",
+    for text in ("Docker services", "Start", "Stop", "Starting…", "Stopping…", "{n} of {total} running", "Not running", "Checking Docker…",
+                 "Start the services of this project with docker compose up -d? It may build images and recreate containers whose configuration changed; volumes are kept.",
+                 "Stop every service of this project? The data is kept.",
                  "Last action", "failed", "done", "from docker compose in the project folder", "Starting the Docker services…",
                  "Stopping the Docker services…", "not created"):
         assert f"{json.dumps(text, ensure_ascii=False)}:" in SRC, text

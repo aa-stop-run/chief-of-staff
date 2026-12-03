@@ -803,7 +803,8 @@ const PT = {
   "Back to projects":"Voltar aos projetos","Overview and architecture":"Visão geral e arquitetura","Documents":"Documentos","Tools":"Ferramentas",
   "Docker services":"Serviços Docker","Start":"Ligar","Stop":"Desligar","Starting…":"A ligar…","Stopping…":"A desligar…",
   "{n} of {total} running":"{n} de {total} a correr","Not running":"Desligado","not created":"não criado","Last action":"Última ação","done":"feito",
-  "Start every service of this project with docker compose up -d?":"Ligar todos os serviços deste projeto com docker compose up -d?",
+  "Start the services of this project with docker compose up -d? It may build images and recreate containers whose configuration changed; volumes are kept.":"Ligar os serviços deste projeto com docker compose up -d? Pode construir imagens e recriar contentores cuja configuração mudou; os volumes mantêm-se.",
+  "Checking Docker…":"A verificar o Docker…",
   "Stop every service of this project? The data is kept.":"Desligar todos os serviços deste projeto? Os dados mantêm-se.",
   "from docker compose in the project folder":"do docker compose na pasta do projeto",
   "Starting the Docker services…":"A ligar os serviços Docker…","Stopping the Docker services…":"A desligar os serviços Docker…",
@@ -1559,7 +1560,7 @@ function daysAgo(date,now,t){
 function dockerView(dk){
   if(!dk)return null;
   const running=+dk.running||0,total=+dk.total||0,busy=dk.busy||null,ok=!!dk.available&&!busy;
-  const state=busy?"busy":!dk.available?"error":running===0?"stopped":running<total?"partial":"running";
+  const state=busy?"busy":dk.checking?"checking":!dk.available?"error":running===0?"stopped":running<total?"partial":"running";
   return {state,running,total,busy,canUp:ok&&total>0&&running<total,canStop:ok&&running>0};
 }
 // </routes>
@@ -1980,7 +1981,7 @@ function pjWork(ws,todos){
 }
 function pjDocker(dk){
   const v=dockerView(dk);if(!v)return "";
-  const head=v.state==="busy"?tt(v.busy==="up"?"Starting…":"Stopping…"):v.state==="error"?esc(dk.error||""):
+  const head=v.state==="busy"?tt(v.busy==="up"?"Starting…":"Stopping…"):v.state==="checking"?tt("Checking Docker…"):v.state==="error"?esc(dk.error||""):
     v.running?tt("{n} of {total} running",{n:v.running,total:v.total}):tt("Not running");
   const cls={running:"ok",partial:"acc",busy:"acc"}[v.state]||"";
   const svc=(dk.services||[]).map(s=>`<li class="pjw"><b>${esc(s.name)}</b><span class="pstt ${s.state==="running"?"ok":""}">${esc(s.state==="not created"?tt("not created"):s.state)}</span>${s.status?`<span class="pmute">${esc(s.status)}</span>`:""}</li>`).join("");
@@ -1992,7 +1993,7 @@ function pjDocker(dk){
 async function dockerAction(action){
   const b=$("projectView").querySelector(`[data-dkact="${action}"]`),name=PJ.data&&PJ.data.header.name;
   if(!b||!name||!["up","stop"].includes(action))return;
-  if(!armed(b,tt(action==="up"?"Start every service of this project with docker compose up -d?":"Stop every service of this project? The data is kept.")))return;
+  if(!armed(b,tt(action==="up"?"Start the services of this project with docker compose up -d? It may build images and recreate containers whose configuration changed; volumes are kept.":"Stop every service of this project? The data is kept.")))return;
   b.disabled=true;
   try{const r=await api("/api/project/docker",{name,action});
     if(PJ.data&&PJ.data.header.name===name){PJ.data.docker=r.docker;paintProject();}

@@ -107,6 +107,7 @@ PAIRS = [
     ("Docker is not installed on this machine", "o Docker não está instalado nesta máquina"),
     ("the Docker services are already being changed ({0})", "os serviços Docker já estão a ser alterados ({0})"),
     ("could not run docker: {0}", "não consegui correr o docker: {0}"),
+    ("could not start docker compose {0}: {1}", "não consegui arrancar o docker compose {0}: {1}"),
     ("Docker did not answer: {0}", "o Docker não respondeu: {0}"),
     ("Docker gave an answer the Chief cannot read", "o Docker deu uma resposta que o Chief não consegue ler"),
     ("invalid name: use letters, numbers, dots, hyphens or underscores (max. 64), starting with a letter or number",
