@@ -143,7 +143,7 @@ class Features(CheckFlow):
     def __init__(self, root, launcher, is_active, grace_s: int = 0, is_busy=None, on_release=None,
                  auto_review: bool = False, committer=None, publisher=None, note_lang: str = "English", has_vault: bool = True,
                  session=None, on_launch=None, limit=None, route=None, tools=None, route_step=None, tools_for_step=None,
-                 live_known=None, cleaner=None, pipeline_home=None, integrator=None):
+                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None):
         """is_active: the worker session exists; is_busy: it is really working (defaults to is_active).
 
         A worker may finish the phase and keep the session open waiting for input: active, but not busy."""
@@ -161,7 +161,8 @@ class Features(CheckFlow):
         self._session_id = session or (lambda: "")    # id of the open work session (what "Done" and the history are scoped to)
         self._tools = tools              # tools(kind, stage) -> (allow, deny): narrow permission rules for the phases that run git commands
         self._route = route              # route(phase, request_model) -> (model, effort): which model and effort a phase runs with
-        self._route_step = route_step    # route_step(step, request_model) -> (model, effort); wins over `route` when given
+        self._route_step = route_step    # route_step(step, request_model, kind) -> (model, effort); wins over `route` when given
+        self._slots = slots              # slots(model) -> how many workers of that model may run at once (a model profile), or None
         self._tools_for_step = tools_for_step  # tools_for_step(step, kind) -> (allow, deny); wins over `tools` when given
         self._pipes = {}                 # request id -> (Pipeline, Engine)
         self._pipeline_home = pipeline_home   # the Chief's home: where the user's own pipelines are (`<home>/pipelines`)
@@ -220,7 +221,7 @@ class Features(CheckFlow):
         for f in fs:
             if self._settle_qa(f):
                 changed = True
-            if f["status"] not in (WORKING, FAILED) or (f["status"] == WORKING and self._recent(f)):
+            if f["status"] not in (WORKING, FAILED) or (f["status"] == WORKING and (self._recent(f) or f.get("queued"))):
                 continue
             if f["status"] == FAILED and not self._live_known():
                 continue            # the sessions cannot be listed right now: «active» would be a guess, and the request would flip
@@ -240,7 +241,7 @@ class Features(CheckFlow):
             return False
         changed = False
         for f in fs:
-            if f["status"] not in (WORKING, FAILED):
+            if f["status"] not in (WORKING, FAILED) or f.get("queued"):     # a waiting request has no worker of its own yet
                 if f.pop("paused", None):
                     changed = True
                 continue
@@ -978,6 +979,7 @@ class Features(CheckFlow):
                 return f
             f["status"] = CANCELLED
             f.pop("held", None)
+            f.pop("queued", None)
             f["closed"] = self._closed()
             self._log(f, "cancelled", f["stage"])
             for e in f.get("qa", []):             # a question still being answered stops with its request
@@ -1152,6 +1154,10 @@ class Features(CheckFlow):
         d = self._dir(f["id"])
         d.mkdir(parents=True, exist_ok=True)
         stage = f["stage"]
+        model = self._route_for(f, stage)[0] if self._slots else None      # only a host with model profiles needs it here
+        if self._slot_taken(fs, f, model):
+            self._wait_for(f, stage, model, feedback)
+            return
         old = d / ARTIFACT[stage]
         moved = None
         if old.is_file():
@@ -1180,6 +1186,7 @@ class Features(CheckFlow):
                 moved.replace(old)
             raise FeatureError(f"could not launch the worker: {e}") from e
         self._tag(w, f, stage)
+        f.pop("queued", None)
         previous = f["worker_id"]
         f.update(status=WORKING, worker_id=w["id"], worker_name=w.get("name", ""))
         f["feedback"] = {"stage": stage, "text": feedback}     # what this run was told to change: a retry or a resume repeats it
@@ -1194,14 +1201,66 @@ class Features(CheckFlow):
         """When and in which work session a request was closed (finished or cancelled)."""
         return {"at": _now(), "session": self._session_id()}
 
-    def _spawn(self, f: dict, phase: str, task: str, extra_dirs: list, label: str) -> dict:
-        """Launch the worker for one phase of a request with the model and effort the routing gives that phase (by default the
-        request's own model and Claude Code's default effort, which is what every phase used before)."""
+    def _route_for(self, f: dict, phase: str) -> tuple:
+        """(model, effort) the routing gives one phase of a request (by default the request's own model and Claude Code's
+        default effort, which is what every phase used before)."""
         step = None if phase == "qa" else self._step_by_phase(f, phase)
         if self._route_step and step:
-            model, effort = self._route_step(step, f["model"] or "")
-        else:
-            model, effort = self._route(phase, f["model"] or "") if self._route else (f["model"] or None, None)
+            return self._route_step(step, f["model"] or "", f.get("kind", "feature"))
+        return self._route(phase, f["model"] or "") if self._route else (f["model"] or None, None)
+
+    # ---- a model with few slots (a local model profile): its phases wait for a free one ----
+    def _slot_taken(self, fs: list, f: dict, model) -> bool:
+        cap = self._slots(model) if self._slots and model else None
+        if not cap:
+            return False
+        busy = sum(1 for g in fs if g is not f and g["status"] == WORKING and not g.get("queued") and g.get("profile") == model)
+        return busy >= cap
+
+    def _wait_for(self, f: dict, stage: str, model: str, feedback: str) -> None:
+        """The phase waits for a free slot of `model`; the ticker (start_queued) starts it. Nothing is launched or moved."""
+        if not (f.get("queued") or {}).get("model") == model:
+            self._log(f, f"waiting for {model}", stage)
+        f["queued"] = {"stage": stage, "model": model, "feedback": feedback, "since": (f.get("queued") or {}).get("since") or _now()}
+        f["feedback"] = {"stage": stage, "text": feedback}     # «Try again» repeats it even if the wait ends in a failure
+        f["status"] = WORKING
+        f.pop("profile", None)
+
+    def start_queued(self) -> list:
+        """Start the phases that were waiting for a model's slot, oldest first, while slots are free. Returns the ids started."""
+        started = []
+        with self._lock:
+            fs = self._load()
+            if not any(f.get("queued") for f in fs):
+                return started                            # nothing waits: leave the refresh (and its saving) to list()
+            dirty = self._refresh(fs)                     # it may advance requests: whatever it changed is saved below
+            waiting = sorted((f for f in fs if f.get("queued")), key=lambda f: f["queued"].get("since", ""))
+            for f in waiting:
+                if f["status"] != WORKING:
+                    f.pop("queued")                       # cancelled or closed while it waited
+                    dirty = True
+                    continue
+                q = f["queued"]
+                if self._slot_taken(fs, f, q.get("model")):
+                    continue
+                dirty = True
+                try:
+                    self._start(fs, f, q.get("feedback") or "")
+                except FeatureError as e:
+                    f.pop("queued", None)
+                    f["status"] = FAILED
+                    self._log(f, "could not start after waiting", f["stage"], str(e))
+                    continue
+                if not f.get("queued"):
+                    started.append(f["id"])
+            if dirty:
+                self._save(fs)
+        return started
+
+    def _spawn(self, f: dict, phase: str, task: str, extra_dirs: list, label: str) -> dict:
+        """Launch the worker for one phase of a request with the model and effort the routing gives that phase."""
+        step = None if phase == "qa" else self._step_by_phase(f, phase)
+        model, effort = self._route_for(f, phase)
         extra = {"effort": effort} if effort else {}
         kind = f.get("kind", "feature")
         if self._tools_for_step and step:
@@ -1213,9 +1272,15 @@ class Features(CheckFlow):
         if deny:
             extra["deny"] = list(deny)
         try:
-            return self._launch(f["project"], task, model or None, extra_dirs, label=label, **extra)
+            w = self._launch(f["project"], task, model or None, extra_dirs, label=label, **extra)
         except SystemExit as e:           # a launcher must never end the server's thread: it is a failed launch like any other
             raise RuntimeError(str(e) or "the launcher exited") from e
+        if phase != "qa":                     # the request's own worker (any start path) holds the profile's slot, or none
+            if self._slots and model and self._slots(model):
+                f["profile"] = model
+            else:
+                f.pop("profile", None)
+        return w
 
     def _tag(self, w: dict, f: dict, phase: str) -> None:
         """Tell the host which request and phase a freshly launched worker is for. Never fails the feature."""

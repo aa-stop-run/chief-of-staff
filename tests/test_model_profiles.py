@@ -1,0 +1,287 @@
+"""Model profiles: a model the Chief reaches through another endpoint (e.g. a local Qwen behind LiteLLM), chosen like any model.
+
+A profile is `model_profiles` in projects.json: {"qwen": {"settings": "<path>", "local": true, "max_running": 1}}. Its worker is
+started with `claude --settings <path>` instead of `--model`, the Chief never reads that file, at most `max_running` of its workers
+run at once (the others wait), and a `local` profile costs nothing (its tokens are still counted)."""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import chief  # noqa: E402
+import usage  # noqa: E402
+from features import WORKING, Features  # noqa: E402
+from test_auto_review import REVIEW_OK, Fake, finish_stage  # noqa: E402
+
+P = {"slug": "a", "name": "A", "path": ".", "hub": ""}
+
+
+@pytest.fixture
+def profiles(monkeypatch, tmp_path):
+    settings = tmp_path / "qwen.settings.json"
+    settings.write_text("{}", encoding="utf-8")
+
+    def set_(value=None, models=None, phase_models=None):
+        monkeypatch.setitem(chief.CFG, "model_profiles", value if value is not None else
+                            {"qwen": {"settings": str(settings), "local": True, "max_running": 1}})
+        monkeypatch.setitem(chief.CFG, "models", models or ["opus", "sonnet"])
+        monkeypatch.setitem(chief.CFG, "phase_models", phase_models or {})
+        monkeypatch.setitem(chief.CFG, "phase_efforts", {})
+    set_()
+    return set_, settings
+
+
+# ---------------------------------------------------------------- configuration
+def test_profiles_are_validated_and_invalid_entries_dropped(profiles):
+    set_, settings = profiles
+    set_({"qwen": {"settings": str(settings), "local": True, "max_running": 1}, "bad name; rm": {"settings": "x"},
+          "nosettings": {"local": True}, "list": ["x"], "big": {"settings": str(settings), "max_running": 0},
+          "relative": {"settings": "qwen.json"}, "opus": {"settings": str(settings)}})
+    got = chief.model_profiles()
+    assert set(got) == {"qwen", "big"}                       # a relative path and a real model's name are refused
+    assert got["qwen"] == {"settings": str(settings), "local": True, "max_running": 1}
+    assert got["big"] == {"settings": str(settings), "local": False, "max_running": None}       # 0 or junk: no limit
+
+
+def test_a_home_relative_path_is_expanded_once_for_the_check_and_the_launch(profiles, monkeypatch, tmp_path):
+    set_, _ = profiles
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    set_({"qwen": {"settings": "~/qwen.settings.json"}})
+    _, cmd, _ = chief.build_command(P, "task", "auto", "qwen", (), "x")
+    assert cmd[cmd.index("--settings") + 1] == str(tmp_path / "qwen.settings.json")
+
+
+def test_a_kind_specific_empty_entry_follows_the_request(profiles):
+    set_, _ = profiles
+    set_(phase_models={"build": "qwen", "ship:build": ""})
+    assert chief.route("build", "sonnet", kind="ship") == ("sonnet", None)
+    assert chief.route("build", "", kind="ship") == (None, None)
+    assert chief.route("build", "", kind="feature") == ("qwen", None)
+
+
+def test_malformed_section_means_no_profiles(monkeypatch):
+    monkeypatch.setitem(chief.CFG, "model_profiles", ["qwen"])
+    assert chief.model_profiles() == {} and chief.profile_slots("qwen") is None
+
+
+def test_profiles_appear_in_the_model_menu_once(profiles):
+    set_, _ = profiles
+    assert chief.models() == ["opus", "sonnet", "qwen"]
+    set_(models=["qwen", "opus"])
+    assert chief.models() == ["qwen", "opus"]
+
+
+def test_profile_slots(profiles):
+    assert chief.profile_slots("qwen") == 1
+    assert chief.profile_slots("opus") is None and chief.profile_slots(None) is None
+
+
+# ---------------------------------------------------------------- the command line
+def test_a_profile_launches_with_its_settings_file_and_no_model_flag(profiles):
+    _, settings = profiles
+    _, cmd, _ = chief.build_command(P, "task", "auto", "qwen", (), "x")
+    assert cmd[cmd.index("--settings") + 1] == str(settings) and "--model" not in cmd
+    assert cmd.index("--settings") < cmd.index("--")                      # never after the prompt separator
+
+
+def test_any_other_model_is_unchanged(profiles):
+    _, cmd, _ = chief.build_command(P, "task", "auto", "opus", (), "x")
+    assert cmd[cmd.index("--model") + 1] == "opus" and "--settings" not in cmd
+
+
+def test_launch_refuses_a_profile_whose_settings_file_is_missing(profiles, monkeypatch, tmp_path):
+    set_, _ = profiles
+    set_({"qwen": {"settings": str(tmp_path / "missing.json")}})
+    monkeypatch.setattr(chief, "lookup", lambda *_: P)
+    monkeypatch.setattr(chief, "load_projects", lambda: [P])
+    ran = []
+    monkeypatch.setattr(chief.subprocess, "run", lambda *a, **k: ran.append(a))
+    with pytest.raises(RuntimeError, match="settings file"):
+        chief.launch_worker("A", "task", "qwen")
+    assert ran == []
+
+
+def test_a_launched_profile_worker_is_recorded_with_its_profile(profiles, monkeypatch):
+    monkeypatch.setattr(chief, "lookup", lambda *_: P)
+    monkeypatch.setattr(chief, "load_projects", lambda: [P])
+    monkeypatch.setattr(chief, "load_workers", lambda: [])
+    recorded = []
+    monkeypatch.setattr(chief, "record_worker", recorded.append)
+
+    class R:
+        stdout, stderr = "backgrounded · abcdef12", ""
+    monkeypatch.setattr(chief.subprocess, "run", lambda *a, **k: R())
+    w = chief.launch_worker("A", "task", "qwen")
+    assert w["profile"] == "qwen" and w["model"] == "qwen" and recorded[0]["profile"] == "qwen"
+    w = chief.launch_worker("A", "task", "opus")
+    assert "profile" not in w
+
+
+# ---------------------------------------------------------------- routing per kind and phase
+def test_a_kind_specific_phase_wins_over_the_plain_phase(profiles):
+    set_, _ = profiles
+    set_(phase_models={"feature:build": "qwen", "fix:build": "qwen", "review": "opus"})
+    assert chief.route("build", "", kind="feature") == ("qwen", None)
+    assert chief.route("build", "sonnet", kind="ship") == ("sonnet", None)       # the commit phase of «ship» is not an implementation
+    assert chief.route("build", "") == (None, None)
+    assert chief.route("review", "", kind="feature") == ("opus", None)
+    assert chief.route_step({"id": "build", "phase": "build"}, "", kind="fix") == ("qwen", None)
+    assert chief.route_step({"id": "build", "phase": "build"}, "", kind="release") == (None, None)
+
+
+# ---------------------------------------------------------------- one Qwen worker at a time
+def _world(tmp_path):
+    calls, fake = [], Fake()
+
+    def launch(project, task, model, extra_dirs, label=None, **kw):
+        calls.append((label, model))
+        return fake.launch(project, task, model, extra_dirs, label=label)
+
+    route_step = lambda step, m="", kind="": ("qwen" if step.get("phase") == "build" else (m or None), None)  # noqa: E731
+    fs = Features(tmp_path, launch, fake.is_active, auto_review=True, route_step=route_step,
+                  slots=lambda model: 1 if model == "qwen" else None)
+    return fs, fake, calls
+
+
+def _end_build(fake, root, f):
+    """The build worker of `f` stops with its report written (Fake.finish would stop the last worker launched instead)."""
+    fake.active.discard(f["worker_id"])
+    (Path(root) / "features" / f["id"] / "report.md").write_text("# report", encoding="utf-8")
+
+
+def _to_build(fs, fake, root, title):
+    f = fs.create("Alfa", title, "x", None, kind="maintenance")
+    finish_stage(fs, fake, root, f["id"], "plan.md")
+    finish_stage(fs, fake, root, f["id"], "plan-review.md", REVIEW_OK)
+    fs.approve(f["id"])
+    return next(x for x in fs.list() if x["id"] == f["id"])
+
+
+def test_a_second_build_on_the_profile_waits_and_starts_when_the_first_ends(tmp_path):
+    fs, fake, calls = _world(tmp_path)
+    a = _to_build(fs, fake, tmp_path, "One")
+    assert a["status"] == WORKING and a["profile"] == "qwen" and calls[-1][1] == "qwen"
+    b = _to_build(fs, fake, tmp_path, "Two")
+    assert not any(label == "two-build" for label, _ in calls)                      # its plan ran; its build did not start
+    assert b["status"] == WORKING and b["queued"]["model"] == "qwen"
+    assert any(h["event"] == "waiting for qwen" for h in b["history"])
+    fs.list()
+    assert next(x for x in fs.list() if x["id"] == b["id"])["status"] == WORKING        # waiting is not a failure
+    assert fs.start_queued() == []                                                    # the first still runs
+    _end_build(fake, tmp_path, a)                            # first build ends; its review is Claude's
+    fs.list()
+    assert fs.start_queued() == [b["id"]]
+    b = next(x for x in fs.list() if x["id"] == b["id"])
+    assert "queued" not in b and b["profile"] == "qwen" and calls[-1] == ("two-build", "qwen")
+
+
+def test_phases_off_the_profile_are_never_held(tmp_path):
+    fs, fake, calls = _world(tmp_path)
+    _to_build(fs, fake, tmp_path, "One")
+    f = fs.create("Alfa", "Other", "x", None, kind="maintenance")           # its plan runs on Claude: no waiting
+    assert calls[-1][1] is None and "queued" not in next(x for x in fs.list() if x["id"] == f["id"])
+
+
+def test_a_waiting_request_can_be_cancelled_and_never_starts(tmp_path):
+    fs, fake, calls = _world(tmp_path)
+    a = _to_build(fs, fake, tmp_path, "One")
+    b = _to_build(fs, fake, tmp_path, "Two")
+    fs.cancel(b["id"])
+    _end_build(fake, tmp_path, a)
+    fs.list()
+    n = len(calls)
+    assert fs.start_queued() == [] and len(calls) == n
+    assert "queued" not in next(x for x in fs.list() if x["id"] == b["id"])
+
+
+def test_without_slots_nothing_ever_waits(tmp_path):
+    calls, fake = [], Fake()
+    fs = Features(tmp_path, fake.launch, fake.is_active, route_step=lambda step, m="", kind="": ("qwen", None))
+    a = _to_build(fs, fake, tmp_path, "One")
+    b = _to_build(fs, fake, tmp_path, "Two")
+    assert "queued" not in a and "queued" not in b and "profile" not in b
+
+
+# ---------------------------------------------------------------- cost
+def _line(model, inp, out):
+    return json.dumps({"type": "assistant", "timestamp": "2026-12-09T10:00:00Z", "requestId": "r1",
+                       "message": {"id": "m1", "model": model, "role": "assistant",
+                                   "usage": {"input_tokens": inp, "output_tokens": out}}})
+
+
+def test_a_local_profile_worker_is_filed_under_its_profile_and_costs_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    log = tmp_path / "claude" / "projects" / "p" / "aaaa1111-0000-0000-0000-000000000000.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text(_line("claude-opus-5-5", 1000, 500) + "\n", encoding="utf-8")      # the gateway's alias looks like Opus
+    ledger = usage.Ledger(tmp_path / "usage.json")
+    w = {"id": "aaaa1111", "project": "A", "cwd": "", "profile": "qwen"}
+    ledger.refresh([w], None, {"qwen": {"local": True}})
+    row = ledger.load()["aaaa1111"]["models"]
+    assert list(row) == ["qwen"] and row["qwen"]["cost_usd"] == 0 and row["qwen"]["unpriced_messages"] == 0
+    assert row["qwen"]["input"] == 1000 and row["qwen"]["output"] == 500
+
+
+def test_a_paid_profile_is_unpriced_unless_prices_name_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    log = tmp_path / "claude" / "projects" / "p" / "bbbb2222-0000-0000-0000-000000000000.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text(_line("claude-opus-5-5", 1000, 0) + "\n", encoding="utf-8")
+    ledger = usage.Ledger(tmp_path / "usage.json")
+    w = {"id": "bbbb2222", "project": "A", "cwd": "", "profile": "gw"}
+    ledger.refresh([w], None, {"gw": {"local": False}})
+    assert ledger.load()["bbbb2222"]["models"]["gw"]["unpriced_messages"] == 1
+    one = {"input": 1, "output": 0, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 0}
+    ledger.refresh([w], {"gw": one}, {"gw": {"local": False}})
+    assert ledger.load()["bbbb2222"]["models"]["gw"]["cost_usd"] == pytest.approx(0.001)
+
+
+def test_the_ticker_saves_what_its_refresh_advanced(tmp_path):
+    fs, fake, calls = _world(tmp_path)
+    a = _to_build(fs, fake, tmp_path, "One")
+    _to_build(fs, fake, tmp_path, "Two")                                  # waits
+    _end_build(fake, tmp_path, a)
+    fs.start_queued()                                                     # its refresh launches One's review: it must be kept
+    n = len(calls)
+    fs.list()
+    assert len(calls) == n                                                # no second reviewer from a state that was never saved
+    assert sum(1 for label, _ in calls if label == "one-review") == 1
+
+
+def test_a_later_phase_off_the_profile_frees_the_slot_whatever_path_starts_it(tmp_path):
+    calls, fake = [], Fake()
+
+    def launch(project, task, model, extra_dirs, label=None, **kw):
+        calls.append((label, model))
+        return fake.launch(project, task, model, extra_dirs, label=label)
+
+    route_step = lambda step, m="", kind="": ("qwen" if step.get("phase") == "plan" else None, None)  # noqa: E731
+    fs = Features(tmp_path, launch, fake.is_active, auto_review=True, route_step=route_step,
+                  slots=lambda model: 1 if model == "qwen" else None)
+    f = fs.create("Alfa", "One", "x", None, kind="maintenance")
+    assert next(x for x in fs.list() if x["id"] == f["id"])["profile"] == "qwen"
+    finish_stage(fs, fake, tmp_path, f["id"], "plan.md")                  # its validator (another start path) runs on Claude
+    assert "profile" not in next(x for x in fs.list() if x["id"] == f["id"])
+
+
+def test_feedback_survives_a_wait_that_ends_in_a_failure(tmp_path):
+    fs, fake, calls = _world(tmp_path)
+    _to_build(fs, fake, tmp_path, "One")
+    b = _to_build(fs, fake, tmp_path, "Two")
+    assert b["feedback"]["stage"] == "build"
+
+
+def test_switching_local_off_reprices_what_was_measured(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    log = tmp_path / "claude" / "projects" / "p" / "cccc3333-0000-0000-0000-000000000000.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text(_line("claude-opus-5-5", 1000, 0) + "\n", encoding="utf-8")
+    ledger = usage.Ledger(tmp_path / "usage.json")
+    w = {"id": "cccc3333", "project": "A", "cwd": "", "profile": "qwen"}
+    ledger.refresh([w], None, {"qwen": {"local": True}})
+    assert ledger.refresh([w], None, {"qwen": {"local": False}}) == 1
+    assert ledger.load()["cccc3333"]["models"]["qwen"]["unpriced_messages"] == 1

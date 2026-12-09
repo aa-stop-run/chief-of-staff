@@ -105,7 +105,7 @@ def test_the_legacy_callables_are_used_when_no_step_callables_are_given(tmp_path
 def test_the_step_callables_win_over_the_legacy_ones(tmp_path):
     got = []
     fs, rec = make(tmp_path, route=lambda p, m="": ("legacy", None), tools=lambda k, s: ((), ("Bash(legacy:*)",)),
-                   route_step=lambda step, m="": (got.append(step["id"]) or "stepped", "low"),
+                   route_step=lambda step, m="", kind="": (got.append(step["id"]) or "stepped", "low"),
                    tools_for_step=lambda step, kind="": ((), ("Bash(stepped:*)",)))
     fs.create("Alfa", "Title", "Desc", None, kind="release")
     assert got == ["plan"] and rec.calls[0]["model"] == "stepped" and rec.calls[0]["effort"] == "low"

@@ -74,7 +74,7 @@ def test_it_runs_to_the_commit_without_the_plan_validation(env):
 def test_the_step_model_is_used_for_that_phase(env):
     fs, fake, root, home, _ = env
     seen = []
-    fs._route_step = lambda step, m: (seen.append((step["id"], step.get("model"))) or (step.get("model") or m or None, None))
+    fs._route_step = lambda step, m, kind="": (seen.append((step["id"], step.get("model"))) or (step.get("model") or m or None, None))
     make(home, "lean-maintenance", lean_maintenance())
     f = fs.create("Alfa", "Tidy up", "tidy", None, pipeline="lean-maintenance")
     finish_stage(fs, fake, root, f["id"], "plan.md")

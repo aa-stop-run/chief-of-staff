@@ -266,15 +266,19 @@ DEFAULT_PHASE_MODELS = {"qa": "sonnet"}                  # read-only questions a
 _MODEL_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,79}$")
 
 
-def route(phase: str, request_model: str = "") -> tuple:
+def route(phase: str, request_model: str = "", kind: str = "") -> tuple:
     """(model, effort) for a worker doing `phase` of a request; None means "whatever Claude Code uses".
 
-    Model: `phase_models[phase]` in projects.json wins, then the model chosen for the request, then a built-in default (only
+    Model: `phase_models["<kind>:<phase>"]` (e.g. "feature:build": only the implementations) then `phase_models[phase]` win, then the model chosen for the request, then a built-in default (only
     read-only questions: Sonnet). A phase set to "" in `phase_models` follows the request. Effort: `phase_efforts[phase]`, else
     Claude Code's own default. Invalid values are ignored, never passed to the command line."""
     pm, pe = CFG.get("phase_models"), CFG.get("phase_efforts")
     pm, pe = (pm if isinstance(pm, dict) else {}), (pe if isinstance(pe, dict) else {})
     ok = lambda m: bool(m) and isinstance(m, str) and bool(_MODEL_OK.match(m))   # noqa: E731
+    keyed = f"{kind}:{phase}"
+    if kind and keyed in pm and (ok(pm[keyed]) or pm[keyed] == ""):          # "" follows the request, as for a plain phase
+        model = pm[keyed] or (request_model if ok(request_model) else None)
+        return model, (pe.get(phase) if pe.get(phase) in EFFORTS else None)
     model = next((m for m in (pm.get(phase), request_model, None if phase in pm else DEFAULT_PHASE_MODELS.get(phase)) if ok(m)), None)
     return model, (pe.get(phase) if pe.get(phase) in EFFORTS else None)
 
@@ -326,13 +330,13 @@ def tools_for(kind: str, stage: str) -> tuple:
     return _tool_list(entry.get("allow")), _tool_list(entry.get("deny"))
 
 
-def route_step(step: dict, request_model: str = "") -> tuple:
+def route_step(step: dict, request_model: str = "", kind: str = "") -> tuple:
     """(model, effort) for a worker doing a pipeline step. `phase_models` / `phase_efforts` in projects.json win, then the step's own
     `model` / `effort`, then the request's model, then the built-in default (the same order `route` gives for a phase)."""
     phase = step.get("phase", step.get("id", ""))
-    model, effort = route(phase, request_model)
+    model, effort = route(phase, request_model, kind)
     pm, pe = CFG.get("phase_models"), CFG.get("phase_efforts")
-    if not (isinstance(pm, dict) and phase in pm) and step.get("model") and _MODEL_OK.match(str(step["model"])):
+    if not (isinstance(pm, dict) and (phase in pm or f"{kind}:{phase}" in pm)) and step.get("model") and _MODEL_OK.match(str(step["model"])):
         model = step["model"]
     if not (isinstance(pe, dict) and pe.get(phase) in EFFORTS) and step.get("effort") in EFFORTS:
         effort = step["effort"]
@@ -356,8 +360,39 @@ def tools_for_step(step: dict, kind: str = "") -> tuple:
 
 
 def models() -> list:
-    """Models offered in the dashboard (`models` in projects.json). The empty choice always means "whatever Claude Code uses"."""
-    return list(CFG.get("models") or DEFAULT_MODELS)
+    """Models offered in the dashboard (`models` in projects.json, then the model profiles). The empty choice always means
+    "whatever Claude Code uses"."""
+    out = list(CFG.get("models") or DEFAULT_MODELS)
+    return out + [name for name in model_profiles() if name not in out]
+
+
+def model_profiles() -> dict:
+    """`model_profiles` in projects.json: models reached through another endpoint (a gateway, a local model), each
+    {"settings": <Claude Code settings file>, "local": bool, "max_running": int}. A worker on a profile is started with
+    `claude --settings <file>` instead of `--model`; the file (which holds the endpoint and its key) is never read by the Chief.
+    `local`: it costs nothing (tokens are still counted). `max_running`: at most that many of its workers at once, the others
+    wait. Invalid entries are dropped."""
+    raw = CFG.get("model_profiles")
+    out = {}
+    for name, p in (raw.items() if isinstance(raw, dict) else ()):
+        if not (isinstance(name, str) and _MODEL_OK.match(name) and name not in DEFAULT_MODELS and isinstance(p, dict)):
+            continue                                   # a profile may not take the name of a real model («opus»)
+        settings = p.get("settings")
+        if not (isinstance(settings, str) and settings.strip() and "\n" not in settings):
+            continue
+        settings = str(Path(settings.strip()).expanduser())
+        if not Path(settings).is_absolute():           # checked here, used from the project's folder: only an absolute path is the same
+            continue
+        cap = p.get("max_running")
+        out[name] = {"settings": settings, "local": p.get("local") is True,
+                     "max_running": cap if isinstance(cap, int) and not isinstance(cap, bool) and cap >= 1 else None}
+    return out
+
+
+def profile_slots(model) -> "int | None":
+    """How many workers of the profile `model` may run at once; None when it is not a profile or has no limit."""
+    p = model_profiles().get(model) if isinstance(model, str) else None
+    return p["max_running"] if p else None
 
 
 def clone_hosts() -> list:
@@ -793,7 +828,7 @@ def _read_features() -> list:
 def _cost_report() -> dict:
     """Measure the workers' logs now and build the sessions-and-costs report."""
     ledger = usage.Ledger(STATE / "usage.json")
-    ledger.refresh(load_workers(), CFG.get("prices"))
+    ledger.refresh(load_workers(), CFG.get("prices"), model_profiles())
     data = ledger.load()
     return report.build(work_sessions(), data, _read_features(), load_workers(), CFG.get("prices"), report.plan_summary(data, plan_view()))
 
@@ -855,7 +890,7 @@ def cmd_session(a):
         if cur is None:
             sys.exit("no session is open (start the dashboard, or `python app/server.py`)")
         ledger = usage.Ledger(STATE / "usage.json")
-        ledger.refresh(load_workers(), CFG.get("prices"))
+        ledger.refresh(load_workers(), CFG.get("prices"), model_profiles())
         out = ws.end(report.totals_now(ledger.load(), cur["id"]))
         print(f"ended {out['ended']['id']}: {report.duration(out['ended']['active_s'])} active, {report.money(out['ended']['totals']['cost_usd'])} estimated")
         return
@@ -905,7 +940,10 @@ def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, e
     for d in extra_dirs:
         cmd += ["--add-dir", str(d)]
     cmd += ["--permission-mode", mode]
-    if model:
+    profile = model_profiles().get(model) if model else None
+    if profile:                                # another endpoint: its own settings file says where and with which model
+        cmd += ["--settings", profile["settings"]]
+    elif model:
         cmd += ["--model", model]
     if effort in EFFORTS:
         cmd += ["--effort", effort]
@@ -943,6 +981,9 @@ def _launch_worker_locked(project, task, model, extra_dirs, mode, label=None, ef
     p = lookup(project, load_projects())
     if not task.strip():
         raise ValueError("empty task")
+    profile = model_profiles().get(model) if model else None
+    if profile and not Path(profile["settings"]).is_file():
+        raise RuntimeError(f"model profile «{model}»: its settings file does not exist on this machine ({profile['settings']})")
     name, cmd, _ = build_command(p, task, mode, model, extra_dirs, label, effort, allow, deny)
     r = subprocess.run(cmd, cwd=p["path"], capture_output=True, text=True, encoding="utf-8", timeout=120,
                        creationflags=NO_WINDOW)
@@ -956,6 +997,8 @@ def _launch_worker_locked(project, task, model, extra_dirs, mode, label=None, ef
          "session": work_sessions().current_id()}
     if effort in EFFORTS:
         w["effort"] = effort
+    if profile:
+        w["profile"] = model                                 # its cost is filed under the profile, not the gateway's model name
     if _tool_list(list(allow)):
         w["allowed_tools"] = _tool_list(list(allow))       # what this worker was explicitly allowed to run, for the record
     if label and label.startswith("extraction-"):

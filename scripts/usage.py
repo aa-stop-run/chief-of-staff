@@ -150,13 +150,14 @@ def read_messages(path: Path) -> list:
     return list(best.values())
 
 
-def summarize(path: Path, overrides: dict | None = None) -> dict:
-    """Tokens and estimated cost per model for one transcript: {model: {messages, input, ..., cost_usd, unpriced_messages}}."""
+def summarize(path: Path, overrides: dict | None = None, as_model: str = "") -> dict:
+    """Tokens and estimated cost per model for one transcript: {model: {messages, input, ..., cost_usd, unpriced_messages}}.
+    `as_model`: every message is filed and priced under that name (a model profile: the gateway reports its own alias)."""
     models = {}
     hourly = {}                      # estimated cost per UTC hour ("2026-11-08T10"), for the rolling 5-hour and 7-day totals
     first = last = ""
     for msg in read_messages(path):
-        u, model = msg["usage"], msg["model"]
+        u, model = msg["usage"], as_model or msg["model"]
         cc = u.get("cache_creation") or {}
         w5, w1 = cc.get("ephemeral_5m_input_tokens"), cc.get("ephemeral_1h_input_tokens")
         if w5 is None and w1 is None:
@@ -199,9 +200,11 @@ class Ledger:
     def _save(self, workers: dict) -> None:
         atomicio.write_text(self.path, json.dumps({"version": 1, "workers": workers}, ensure_ascii=False, indent=1))
 
-    def refresh(self, workers: list, overrides: dict | None = None) -> int:
-        """Measure every worker whose transcript is new or changed (or priced with other prices). Returns how many were updated."""
-        sig = prices_signature(overrides)
+    def refresh(self, workers: list, overrides: dict | None = None, profiles: dict | None = None) -> int:
+        """Measure every worker whose transcript is new or changed (or priced with other prices). Returns how many were updated.
+        `profiles` (chief.model_profiles()): a worker on a profile is filed under the profile's name; a `local` one costs nothing."""
+        base = prices_signature(overrides)
+        profiles = profiles if isinstance(profiles, dict) else {}
         changed = 0
         with self._lock:
             ledger = self.load()
@@ -210,13 +213,17 @@ class Ledger:
                 if path is None:
                     continue
                 st = path.stat()
+                as_model = w.get("profile") or ""
+                local = bool(as_model and (profiles.get(as_model) or {}).get("local"))
+                prices = {**(overrides or {}), as_model: dict.fromkeys(PRICE_FIELDS, 0)} if local else overrides
+                sig = base + (f"|{as_model}:{int(local)}" if as_model else "")       # flipping `local` reprices what is on disk
                 old = ledger.get(w["id"])
                 request = w.get("request") or request_from_task(w.get("task", ""))
                 same = old and old.get("size") == st.st_size and old.get("mtime") == st.st_mtime_ns and old.get("sig") == sig
                 if (same and old.get("session") == w.get("session", "") and old.get("request") == request
                         and old.get("project") == w.get("project", "")):
                     continue
-                s = old if same else {**summarize(path, overrides), "size": st.st_size, "mtime": st.st_mtime_ns, "sig": sig}
+                s = old if same else {**summarize(path, prices, as_model), "size": st.st_size, "mtime": st.st_mtime_ns, "sig": sig}
                 ledger[w["id"]] = {**s, "project": w.get("project", ""), "session": w.get("session", ""), "request": request,
                                    "phase": w.get("phase", ""), "name": w.get("name", "")}
                 changed += 1

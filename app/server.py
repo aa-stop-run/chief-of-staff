@@ -106,7 +106,8 @@ FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_
                     has_vault=chief.vault_enabled(), session=SESSIONS.current_id, on_launch=chief.tag_worker, limit=chief.worker_limit,
                     route=chief.route, tools=chief.tools_for, live_known=lambda: _live["map"] is not None,
                     route_step=chief.route_step, tools_for_step=chief.tools_for_step,
-                    cleaner=lambda *a: chief.cleanup_request(*a), integrator=lambda *a: chief.integrate_request(*a), pipeline_home=lambda: chief.HOME)
+                    cleaner=lambda *a: chief.cleanup_request(*a), integrator=lambda *a: chief.integrate_request(*a), pipeline_home=lambda: chief.HOME,
+                    slots=chief.profile_slots)
 TICK_S = 10
 PENDING = Pending(chief.STATE)
 def _trust_target(path) -> str:
@@ -269,7 +270,7 @@ def _session_summary(session_id: str, in_scope: list) -> dict:
 def _measure_costs() -> None:
     """Read the Claude Code logs of the workers and update the ledger (the demo has nothing real to read)."""
     if not DEMO:
-        LEDGER.refresh(chief.load_workers(), chief.CFG.get("prices"))
+        LEDGER.refresh(chief.load_workers(), chief.CFG.get("prices"), chief.model_profiles())
 
 
 def _plan_block(ledger: dict) -> dict:
@@ -891,6 +892,7 @@ def _ticker() -> None:
             SESSIONS.heartbeat()
             if chief.CFG.get("resume_after_limit", True):
                 FEATURES.auto_resume()
+            FEATURES.start_queued()                     # phases waiting for a model profile's free slot (e.g. one local Qwen)
             FEATURES.release_held()                     # dependent parts whose earlier parts are ready start now
             FEATURES.maybe_integrate()                  # a fanned-out request whose parts are all ready: one integration request
             FEATURES.remove_integration_worktrees()
