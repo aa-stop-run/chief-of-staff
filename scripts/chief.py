@@ -269,7 +269,8 @@ _MODEL_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,79}$")
 def route(phase: str, request_model: str = "", kind: str = "") -> tuple:
     """(model, effort) for a worker doing `phase` of a request; None means "whatever Claude Code uses".
 
-    Model: `phase_models["<kind>:<phase>"]` (e.g. "feature:build": only the implementations) then `phase_models[phase]` win, then the model chosen for the request, then a built-in default (only
+    Model: `phase_models["<kind>:<phase>"]` (e.g. "feature:build": only the implementations) then `phase_models[phase]` win (for a
+    pipeline step, after the step's own model: `route_step`), then the model chosen for the request, then a built-in default (only
     read-only questions: Sonnet). A phase set to "" in `phase_models` follows the request. Effort: `phase_efforts[phase]`, else
     Claude Code's own default. Invalid values are ignored, never passed to the command line."""
     pm, pe = CFG.get("phase_models"), CFG.get("phase_efforts")
@@ -331,16 +332,43 @@ def tools_for(kind: str, stage: str) -> tuple:
 
 
 def route_step(step: dict, request_model: str = "", kind: str = "") -> tuple:
-    """(model, effort) for a worker doing a pipeline step. `phase_models` / `phase_efforts` in projects.json win, then the step's own
-    `model` / `effort`, then the request's model, then the built-in default (the same order `route` gives for a phase)."""
+    """(model, effort) for a worker doing a pipeline step. Model: the step's own `model` (the pipeline is the more specific
+    default), then `phase_models` ("<kind>:<phase>", then the phase), then the request's model, then the built-in default.
+    Effort: `phase_efforts` wins, then the step's own `effort`. (A choice made on the request itself wins over all of this:
+    `Features._route_for`.)"""
     phase = step.get("phase", step.get("id", ""))
     model, effort = route(phase, request_model, kind)
-    pm, pe = CFG.get("phase_models"), CFG.get("phase_efforts")
-    if not (isinstance(pm, dict) and (phase in pm or f"{kind}:{phase}" in pm)) and step.get("model") and _MODEL_OK.match(str(step["model"])):
+    pe = CFG.get("phase_efforts")
+    if step.get("model") and _MODEL_OK.match(str(step["model"])):
         model = step["model"]
     if not (isinstance(pe, dict) and pe.get(phase) in EFFORTS) and step.get("effort") in EFFORTS:
         effort = step["effort"]
     return model, effort
+
+
+PHASE_LABELS = {"concept": "Concept", "concept-validation": "Concept validation", "spec": "Spec", "plan": "Plan",
+                "plan-validation": "Plan validation", "build": "Implementation", "review": "Review"}
+
+
+def phase_defaults(steps: list, kind: str) -> list:
+    """The phases of a pipeline that run a worker, each once, with the model it runs on by default and where that comes from:
+    `pipeline` (the step), `config` (`phase_models`) or `claude` (Claude Code's own default). What «+ New request» offers."""
+    pm = CFG.get("phase_models") if isinstance(CFG.get("phase_models"), dict) else {}
+    rows, seen = [], set()
+    for step in steps:
+        phase = step.get("phase")
+        if step.get("type") not in ("worker", "check") or not phase or phase in seen:
+            continue
+        seen.add(phase)
+        model = route_step(step, "", kind)[0] or ""
+        if step.get("model") and _MODEL_OK.match(str(step["model"])):
+            source = "pipeline"
+        elif model and (pm.get(f"{kind}:{phase}") or pm.get(phase)):
+            source = "config"
+        else:
+            source = "claude" if not model else "config"
+        rows.append({"phase": phase, "label": PHASE_LABELS.get(phase, step.get("label") or phase), "model": model, "source": source})
+    return rows
 
 
 def tools_for_step(step: dict, kind: str = "") -> tuple:

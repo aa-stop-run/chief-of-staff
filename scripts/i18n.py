@@ -25,6 +25,8 @@ PAIRS = [
     ("title required (max. {0} characters)", "título obrigatório (máx. {0} caracteres)"),
     ("description required (max. {0} characters)", "descrição obrigatória (máx. {0} caracteres)"),
     ("invalid model name", "nome de modelo inválido"),
+    ("invalid models per phase", "modelos por fase inválidos"),
+    ("unknown model: choose one from the list", "modelo desconhecido: escolhe um da lista"),
     ("no vault configured", "nenhum vault configurado"),
     ("no vault configured: the project was added without a note", "nenhum vault configurado: o projeto foi adicionado sem nota"),
     ("unknown language", "idioma desconhecido"),

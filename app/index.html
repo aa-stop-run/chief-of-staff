@@ -281,6 +281,10 @@ dialog textarea{min-height:110px;resize:vertical}
 dialog label.nfauto{display:flex;gap:9px;align-items:flex-start;line-height:1.45;cursor:pointer}
 dialog label.nfauto input{width:auto;margin-top:2px;flex:none}
 dialog label.nfauto[hidden]{display:none}
+dialog details.nfmodels{border:1px solid var(--line-2);border-radius:var(--rs);padding:8px 11px}
+dialog details.nfmodels[hidden]{display:none}
+dialog details.nfmodels summary{cursor:pointer;font:500 12.5px var(--font-ui);color:var(--mute)}
+dialog details.nfmodels label{grid-template-columns:minmax(110px,1fr) 2fr;align-items:center;margin-top:8px}
 dialog input:focus,dialog select:focus,dialog textarea:focus{outline:none;border-color:var(--acc)}
 dialog .note{font-size:12px;color:var(--mute);margin:0}
 dialog .end{display:flex;justify-content:flex-end;gap:8px}
@@ -676,6 +680,7 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   <label>Title<input id="nfTitle" maxlength="120" required placeholder="e.g. login with 2FA"></label>
   <label>What you want<textarea id="nfDesc" maxlength="4000" required placeholder="Describe what the feature should do and why."></textarea></label>
   <label>Model<select id="nfModel"><option value="">Default</option></select></label>
+  <details class="nfmodels" id="nfModels" hidden><summary data-i18n>Models per phase</summary><div id="nfModelRows"></div></details>
   <label class="nfauto" id="nfAutoRow"><input type="checkbox" id="nfAuto"><span data-i18n>Run until the review: approve the spec and the plan by itself when the worker leaves no questions and the plan is validated. Accepting the implementation stays yours.</span></label>
   <p class="note" id="nfNote"></p>
   <div class="end"><button class="btn" type="button" id="nfCancel">Cancel</button><button class="btn pri" id="nfGo" type="submit">Launch spec</button></div>
@@ -1022,6 +1027,12 @@ const PT = {
   "Restarted {n} time(s).":"Reiniciado {n} vez(es).",
   "paused by usage limit":"parado por limite de utilização",
   "Waiting for {m}: it runs one worker at a time.":"À espera do {m}: corre um worker de cada vez.",
+  "Models per phase":"Modelos por fase",
+  "from the pipeline":"do pipeline",
+  "from the configuration":"da configuração",
+  "Claude Code's default":"o padrão do Claude Code",
+  "the request's model":"o modelo do pedido",
+  "Claude Code":"Claude Code",
   "resumed after usage limit":"retomado após limite de utilização",
   "resume failed":"falhou a retoma",
   "Plan usage":"Uso do plano",
@@ -2425,6 +2436,7 @@ const PLAN_LABEL={five_hour:"5h",seven_day:"7d"};
 function meter(k,w,tt){return `<span class="meter ${esc(w.level)}" title="${esc(tt(k==="five_hour"?"Share of your 5-hour allowance used":"Share of your 7-day allowance used"))}${w.expired?" · "+esc(tt("window has reset")):w.resets_in_s?" · "+esc(tt("resets in {t}",{t:fmtDuration(w.resets_in_s)})):""}"><span>${PLAN_LABEL[k]}</span><i><b style="width:${Math.min(100,w.percent)}%"></b></i><strong>${Math.round(w.percent)}%</strong></span>`;}
 function planMeters(p){if(!p||!p.connected)return "";return ["five_hour","seven_day"].map(k=>p.windows[k]?`<button class="meter-btn" type="button" id="plan_${k}" style="all:unset">${meter(k,p.windows[k],tt)}</button>`:"").join("");}
 function limitBanner(L){return (L||[]).length?`<p class="banner">${tt("{n} worker(s) paused by a usage limit.",{n:L.length})} ${L.map(x=>x.resumes_in_s==null?"":(x.auto?tt("Continues by itself in {t}.",{t:fmtDuration(x.resumes_in_s)}):tt("The Chief restarts the phase in {t}.",{t:fmtDuration(x.resumes_in_s)}))).filter((v,i,a)=>v&&a.indexOf(v)===i).join(" ")}</p>`:"";}
+const modelsNote=f=>{const pm=f.phase_models||{},k=Object.keys(pm);return k.length?`<p class="fdesc">${esc(tt("Models"))}: ${k.map(ph=>`${esc(PHASE_NAME(f.kind,ph))} → ${esc(pm[ph])}`).join(" · ")}</p>`:"";};
 const queuedNote=f=>f.queued&&f.status==="working"?`<p class="fdesc">⏳ ${tt("Waiting for {m}: it runs one worker at a time.",{m:esc(f.queued.model||"")})}</p>`:"";
 const pausedNote=f=>f.paused?`<p class="fdesc">⏸ ${tt("Paused by a usage limit")}${f.paused.until?"":""} — ${f.paused.auto?tt("Claude Code continues by itself."):tt("restarts once the limit has reset.")}${f.limit_resumes?" "+tt("Restarted {n} time(s).",{n:f.limit_resumes}):""}</p>`:"";
 const costChip=f=>f.cost&&f.cost.workers&&(f.cost.cost_usd>0||f.cost.unpriced)?`<span class="fcost" title="${esc(costTip(f.cost,tt))}">≈ ${esc(fmtMoney(f.cost.cost_usd))}${f.cost.unpriced?"+":""}</span>`:"";
@@ -3063,7 +3075,7 @@ function featCard(f){
   const shut=!!fui(f.id).collapsed;
   return `<article class="feat s-${esc(f.status)}${shut?" collapsed":""}" data-fid="${esc(f.id)}"><div class="ftop"><h3>${esc(f.title)}</h3>${projLink(f.project)}<span class="kind">${esc(KIND_LABEL[f.kind]||KIND_LABEL.feature)}</span>${f.pipeline_name?`<span class="kind" title="${esc(tt("Your pipeline"))}">${esc(f.pipeline_name)}</span>`:""}${costChip(f)}${(()=>{const pr=S.projects.find(q=>q.name===f.project),d=pr?dom(pr):"other";return `<span class="dom d-${esc(d)}">${esc(cap(d))}</span>`;})()}
     ${waitChip(f)}<span class="fst">${esc(f.held?tt("Waiting"):(ST_LABEL[f.status]||f.status))}</span><button class="cardtg" type="button" data-act="cardtoggle" data-id="${esc(f.id)}" aria-expanded="${shut?"false":"true"}" title="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}" aria-label="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}">${shut?"▸":"▾"}</button></div>
-    <p class="fdesc">${esc(f.desc)}</p>${parentLine(f)}${stepper(f)}${f.held?heldNote(f):statusLine(f)}${queuedNote(f)}${pausedNote(f)}${sizeNote(f)}${splitNote(f)}${splitBlock(f)}${diffLine(f)}${diffWarnLine(f)}${threadHtml(f)}${artifacts(f)}${kindSwitch(f)}${finishHtml(f)}${actions(f)}${qaHtml(f)}
+    <p class="fdesc">${esc(f.desc)}</p>${parentLine(f)}${stepper(f)}${f.held?heldNote(f):statusLine(f)}${queuedNote(f)}${modelsNote(f)}${pausedNote(f)}${sizeNote(f)}${splitNote(f)}${splitBlock(f)}${diffLine(f)}${diffWarnLine(f)}${threadHtml(f)}${artifacts(f)}${kindSwitch(f)}${finishHtml(f)}${actions(f)}${qaHtml(f)}
     <details class="hist"><summary>${tt("History")}</summary><ul>${hist}</ul></details></article>`;
 }
 let featHtml="";
@@ -3488,20 +3500,49 @@ async function nfLoadPipes(){
     $("nfPipeRow").hidden=!list.length;nfSync();
   }catch(e){/* the standard types keep working without the list */}
 }
+// models per phase: each phase's default (and where it comes from) is the server's; only what the user changes is sent
+const SRC_LABEL={pipeline:"from the pipeline",config:"from the configuration",claude:"Claude Code's default",request:"the request's model"};
+let nfModelsKey="";
+async function nfLoadModels(){
+  const pipe=$("nfPipe").value,kind=$("nfKind").value,key=pipe?"p:"+pipe:"k:"+kind;
+  if(key===nfModelsKey)return;nfModelsKey=key;
+  const box=$("nfModels");box.hidden=true;$("nfModelRows").innerHTML="";
+  try{const r=await getJson(`/api/phase-models?${pipe?"pipeline="+encodeURIComponent(pipe):"kind="+encodeURIComponent(kind)}`);
+    if(key!==nfModelsKey)return;
+    if(!r||!r.ok){nfModelsKey="";return;}                 // asked again on the next change or opening
+    nfPhases=r.data;$("nfModelRows").innerHTML=phaseModelRows(r.data.phases,r.data.models,$("nfModel").value);box.hidden=!r.data.phases.length;
+  }catch(e){nfModelsKey="";/* without the list the request still runs on its defaults */}
+}
+let nfPhases=null;
+$("nfModel").addEventListener("change",()=>{   // the request's model is the default of every phase nothing else sets
+  if(!nfPhases)return;const keep={};document.querySelectorAll("#nfModelRows select[data-phase]").forEach(s=>keep[s.dataset.phase]=s.value);
+  $("nfModelRows").innerHTML=phaseModelRows(nfPhases.phases,nfPhases.models,$("nfModel").value);
+  document.querySelectorAll("#nfModelRows select[data-phase]").forEach(s=>{if(keep[s.dataset.phase])s.value=keep[s.dataset.phase];});
+});
+function phaseModelRows(phases,models,reqModel){
+  return (phases||[]).map(p=>{const fromReq=p.source==="claude"&&reqModel,m=fromReq?reqModel:p.model,src=fromReq?"request":p.source;
+    const def=`${tt("Default")} · ${m?esc(m):esc(tt("Claude Code"))} (${esc(tt(SRC_LABEL[src]||src))})`;
+    return `<label><span>${esc(tt(p.label))}</span><select data-phase="${esc(p.phase)}"><option value="">${def}</option>${(models||[]).map(m=>`<option value="${esc(m)}">${esc(m)}</option>`).join("")}</select></label>`;}).join("");
+}
+function nfPhaseModels(){
+  const out={};document.querySelectorAll("#nfModelRows select[data-phase]").forEach(s=>{if(s.value)out[s.dataset.phase]=s.value;});
+  return Object.keys(out).length?out:undefined;
+}
 function nfSync(){
   const opt=$("nfPipe").selectedOptions[0],mine=opt&&opt.value?opt.dataset.kind:"";
   $("nfKind").disabled=!!mine;if(mine)$("nfKind").value=mine;
   const k=NF[$("nfKind").value]?$("nfKind").value:"feature";
   $("nfNote").innerHTML=mine?esc(tt("It follows your pipeline «{p}»: only the phases it lists, in its order. Nothing moves forward without your “approve” here.",{p:opt.textContent.split(" · ")[0]})):tt(NF[k][0]);$("nfGo").textContent=tt(mine?"Launch":NF[k][1]);
-  const noAuto=k==="ship"||k==="release";$("nfAutoRow").hidden=noAuto;if(noAuto)$("nfAuto").checked=false;}
+  const noAuto=k==="ship"||k==="release";$("nfAutoRow").hidden=noAuto;if(noAuto)$("nfAuto").checked=false;
+  nfLoadModels();}
 $("nfKind").addEventListener("change",nfSync);
 $("nfPipe").addEventListener("change",nfSync);
 $("newForm").addEventListener("reset",()=>setTimeout(nfSync,0));
 $("nfCancel").addEventListener("click",()=>$("newF").close());
 $("newForm").addEventListener("submit",async e=>{
   e.preventDefault();const go=$("nfGo");go.disabled=true;go.textContent=tt("Launching…");
-  try{await api("/api/features",{project:$("nfProject").value,title:$("nfTitle").value,desc:$("nfDesc").value,model:$("nfModel").value,kind:$("nfKind").value,pipeline:$("nfPipe").value||undefined,autopilot:$("nfAuto").checked,parent:nfParent});
-    nfParent="";$("newF").close();$("newForm").reset();toast(tt("Request created: worker launched."));featHtml="";
+  try{await api("/api/features",{project:$("nfProject").value,title:$("nfTitle").value,desc:$("nfDesc").value,model:$("nfModel").value,kind:$("nfKind").value,pipeline:$("nfPipe").value||undefined,autopilot:$("nfAuto").checked,parent:nfParent,phase_models:nfPhaseModels()});
+    nfParent="";$("newF").close();$("newForm").reset();nfModelsKey="";toast(tt("Request created: worker launched."));featHtml="";
     if(nfFromProposal){try{await api(`/api/proposals/${encodeURIComponent(nfFromProposal)}/dismiss`,{});}
       catch(_){toast(tt("Request created, but the suggestion could not be dismissed: dismiss it yourself so it is not created twice."),true);}nfFromProposal="";propHtml="";}
     await load();

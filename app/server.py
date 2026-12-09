@@ -53,6 +53,7 @@ import fanout  # noqa: E402
 import gates  # noqa: E402
 import pipelines  # noqa: E402
 import pipelines_store  # noqa: E402
+import prompts_kinds  # noqa: E402
 import prompt_refs  # noqa: E402
 import prompts_integration  # noqa: E402
 import splitplan  # noqa: E402
@@ -551,6 +552,11 @@ class Handler(BaseHTTPRequestHandler):
             if not _token_ok(parse_qs(u.query), self.headers):
                 return self._send(403, b"token", "text/plain")
             return self._json(200, settings.snapshot())
+        if u.path == "/api/phase-models":
+            q = parse_qs(u.query)
+            if not _token_ok(q, self.headers):
+                return self._send(403, b"token", "text/plain")
+            return self._json(*phase_models_view((q.get("kind") or [""])[0], (q.get("pipeline") or [""])[0]))
         if u.path == "/api/pipelines" or (u.path.startswith("/api/pipelines/") and u.path.count("/") == 3):
             if not _token_ok(parse_qs(u.query), self.headers):
                 return self._send(403, b"token", "text/plain")
@@ -841,10 +847,14 @@ class Handler(BaseHTTPRequestHandler):
             paths = {p["name"]: p["path"] for p in chief.load_projects()}
             if body.get("project") not in paths:
                 raise FeatureError("unknown project")
+            chosen = body.get("phase_models")
+            if isinstance(chosen, dict) and any(m and m not in chief.models() for m in chosen.values()):
+                raise FeatureError("unknown model: choose one from the list")
             return FEATURES.create(body["project"], str(body.get("title", "")), str(body.get("desc", "")),
                                    body.get("model") or None, lang=self._lang, kind=str(body.get("kind") or "feature"),
                                    autopilot=body.get("autopilot") is True, path=paths[body["project"]],
-                                   parent=str(body.get("parent") or ""), pipeline=str(body.get("pipeline") or ""))
+                                   parent=str(body.get("parent") or ""), pipeline=str(body.get("pipeline") or ""),
+                                   phase_models=chosen)
         if len(parts) == 4:
             return self._feature_action(parts[2], parts[3], body)
         return _NO_MATCH
@@ -882,6 +892,26 @@ def _reconcile() -> None:
 
 COST_EVERY = 6                     # the costs are measured every 6th tick (a minute): reading the logs is the expensive part
 ticks = {"n": 0}
+
+
+def phase_models_view(kind: str, pipeline: str) -> tuple:
+    """(status, body) for «+ New request»: each worker phase of the chosen type (or of one of the user's pipelines) with its
+    default model and where it comes from, and the models that may be chosen."""
+    try:
+        if pipeline:
+            if not pipelines.PIPELINE_ID.match(pipeline):
+                return 404, {"error": "pipeline not found"}
+            one = pipelines_store.get(chief.HOME, pipeline)
+            if one["origin"] != "user" or not one["valid"]:
+                return 404, {"error": "pipeline not found"}
+            steps, kind = one["data"].get("steps") or [], one["data"].get("kind", "")
+        else:
+            if kind not in prompts_kinds.KINDS:
+                return 404, {"error": "unknown type"}
+            steps = pipelines.load(pipelines.builtin_dir() / f"{kind}.json", builtin=True).steps
+    except pipelines_store.StoreError:
+        return 404, {"error": "pipeline not found"}
+    return 200, {"phases": chief.phase_defaults(steps, kind), "models": chief.models()}
 
 
 def _ticker() -> None:

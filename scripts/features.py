@@ -599,6 +599,7 @@ class Features(CheckFlow):
             mine = self._pipe(f)[0]            # a part follows its parent's pipeline (the snapshot it keeps), unless that is a built-in
             child = self._new_request(fs, kw.pop("project"), kw.pop("title"), kw.pop("desc"), kw.pop("model"), start=False,
                                       **({"pipeline": mine} if not mine.builtin else {}), **kw)
+            self._inherit_choices(f, child)
             if spec:
                 (self._dir(child["id"]) / ARTIFACT["spec"]).write_text(spec, encoding="utf-8")
             if child.get("held"):          # it follows other parts: it starts when they are ready (`release_held`)
@@ -746,18 +747,21 @@ class Features(CheckFlow):
 
     # ---- actions ----
     def create(self, project: str, title: str, desc: str, model, lang: str = "en", kind: str = "feature",
-               autopilot: bool = False, path: str = "", parent: str = "", pipeline: str = "") -> dict:
+               autopilot: bool = False, path: str = "", parent: str = "", pipeline: str = "", phase_models=None) -> dict:
         """`path`: the project's folder, kept so the request still finds its project if the project's name changes.
         `parent`: the id of the request this one follows (a part split from a plan, the fix an analysis asked for).
-        `pipeline`: the id of one of the user's own pipelines; the request then has that pipeline's type, whatever `kind` says."""
+        `pipeline`: the id of one of the user's own pipelines; the request then has that pipeline's type, whatever `kind` says.
+        `phase_models`: {phase: model} the user chose for this request; it wins over every default for those phases."""
         custom = self._user_pipeline(pipeline) if pipeline else None
         title, desc, kind = self._validate_request_fields(project, title, desc, model, lang, custom.data["kind"] if custom else kind)
+        steps = custom.steps if custom else pipelines.load(pipelines.builtin_dir() / f"{kind}.json", builtin=True).steps
+        chosen = self._clean_phase_models(phase_models, steps)
         with self._lock:
             fs = self._load()
             if parent and not any(x["id"] == parent for x in fs):
                 raise FeatureError("the request this one follows was not found")
             f = self._new_request(fs, project, title, desc, model, lang=lang, kind=kind, path=path, parent=parent,
-                                  autopilot=autopilot, pipeline=custom)
+                                  autopilot=autopilot, pipeline=custom, extra={"phase_models": chosen} if chosen else None)
             self._save(fs)
             return f
 
@@ -779,6 +783,32 @@ class Features(CheckFlow):
         if (kind or "feature") not in KINDS:
             raise FeatureError("unknown request type")
         return title, desc, kind or "feature"
+
+    @staticmethod
+    def _clean_phase_models(raw, steps: list) -> dict:
+        """The per-phase models a request was created with: only phases of its pipeline that run a worker, valid names; an
+        empty choice means «the default» and is left out. Anything else refuses the request (nothing is created)."""
+        if raw is None:
+            return {}
+        if not isinstance(raw, dict):
+            raise FeatureError("invalid models per phase")
+        phases = {st.get("phase") for st in steps if st.get("type") in ("worker", "check") and st.get("phase")}
+        out = {}
+        for phase, model in raw.items():
+            if phase not in phases:
+                raise FeatureError(f"this type of request has no {phase} phase")
+            if model in (None, ""):
+                continue
+            if not isinstance(model, str) or not MODEL_RE.match(model):
+                raise FeatureError("invalid model name")
+            out[phase] = model
+        return out
+
+    @staticmethod
+    def _inherit_choices(parent: dict, child: dict) -> None:
+        """A part of a split runs its phases on the models its request was given."""
+        if parent.get("phase_models"):
+            child["phase_models"] = dict(parent["phase_models"])
 
     def _new_request(self, fs: list, project: str, title: str, desc: str, model, *, lang: str = "en", kind: str = "feature",
                      path: str = "", parent: str = "", autopilot: bool = False, fid: str = "", stage: str = "",
@@ -1030,15 +1060,23 @@ class Features(CheckFlow):
             if f["status"] not in (AWAITING, FAILED) or f["stage"] != p.steps[0]["phase"]:
                 raise FeatureError("the kind can only be changed while the request waits on its first phase")
             self._log(f, "kind changed", f["stage"], f"{old} -> {kind}")
-            before = {k: f.get(k) for k in ("kind", "pipeline", "step", "stage", "rounds")}
+            before = {k: f.get(k) for k in ("kind", "pipeline", "step", "stage", "rounds", "phase_models")}
             f["kind"] = kind
             self._attach_pipeline(f, kind)      # the request follows the new type's definition from its first step
             f.pop("pv", None)
+            phases = {st.get("phase") for st in self._pipe(f)[0].steps if st.get("type") in ("worker", "check")}
+            kept = {ph: m for ph, m in (f.get("phase_models") or {}).items() if ph in phases}
+            if kept:
+                f["phase_models"] = kept       # a choice for a phase the new type does not have goes
+            else:
+                f.pop("phase_models", None)
             try:
                 self._start(fs, f, "")
             except FeatureError:
                 self._attach_pipeline(f, old)
                 f.update(before)
+                if before["phase_models"] is None:
+                    f.pop("phase_models", None)
                 raise
             self._save(fs)
             return f
@@ -1206,8 +1244,11 @@ class Features(CheckFlow):
         default effort, which is what every phase used before)."""
         step = None if phase == "qa" else self._step_by_phase(f, phase)
         if self._route_step and step:
-            return self._route_step(step, f["model"] or "", f.get("kind", "feature"))
-        return self._route(phase, f["model"] or "") if self._route else (f["model"] or None, None)
+            model, effort = self._route_step(step, f["model"] or "", f.get("kind", "feature"))
+        else:
+            model, effort = self._route(phase, f["model"] or "") if self._route else (f["model"] or None, None)
+        chosen = (f.get("phase_models") or {}).get(phase) if phase != "qa" else None
+        return (chosen or model), effort                 # the user's choice on this request wins over every default
 
     # ---- a model with few slots (a local model profile): its phases wait for a free one ----
     def _slot_taken(self, fs: list, f: dict, model) -> bool:
