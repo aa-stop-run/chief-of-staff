@@ -90,7 +90,8 @@ def test_a_profile_launches_with_its_settings_file_and_no_model_flag(profiles):
 
 def test_any_other_model_is_unchanged(profiles):
     _, cmd, _ = chief.build_command(P, "task", "auto", "opus", (), "x")
-    assert cmd[cmd.index("--model") + 1] == "opus" and "--settings" not in cmd
+    settings = [cmd[i + 1] for i, c in enumerate(cmd) if c == "--settings"]
+    assert cmd[cmd.index("--model") + 1] == "opus" and settings == [chief.testslot_hook()]    # only the test-slot guard
 
 
 def test_launch_refuses_a_profile_whose_settings_file_is_missing(profiles, monkeypatch, tmp_path):

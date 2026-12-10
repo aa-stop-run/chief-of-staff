@@ -100,6 +100,7 @@ Rules (mandatory):
 4. Do not create notes or files outside what the task asks for: your final message is the record.
 5. Your last message starts with [DONE], [BLOCKED] or [QUESTION] and summarises in 5 lines.
 6. If you find follow-up work that deserves its own request (for example a commit or a pull request after an analysis), you may SUGGEST it: python "{chief}/scripts/proposals.py" add --project "{name}" --kind <feature|fix|maintenance|analysis|ship> --title "..." --desc "..." --by "{worker}". It only creates a card on the dashboard that the user accepts or dismisses; you cannot start work with it. Describe what and why; never put secrets in it.
+7. {testslot_rule}
 
 ## Task
 {task}
@@ -113,6 +114,7 @@ Rules (mandatory):
 4. At the end, create ONE note in {vault}/inbox/ named 'YYYY-MM-DD {name} - <subject>.md' (format in {vault}/inbox/{readme}) with what you did, what you decided and what is missing. Write the note in {note_lang}.
 5. Your last message starts with [DONE], [BLOCKED] or [QUESTION] and summarises in 5 lines.
 6. If you find follow-up work that deserves its own request (for example a commit or a pull request after an analysis), you may SUGGEST it: python "{chief}/scripts/proposals.py" add --project "{name}" --kind <feature|fix|maintenance|analysis|ship> --title "..." --desc "..." --by "{worker}". It only creates a card on the dashboard that the user accepts or dismisses; you cannot start work with it. Describe what and why; never put secrets in it.
+7. {testslot_rule}
 
 ## Task
 {task}
@@ -973,6 +975,22 @@ def cmd_status(a):
         print(f"{p['name']:30} {g}  | inbox {p['inbox']} | workers {p['workers']}")
 
 
+TESTSLOT_RULE = ("Heavy test runs share this machine with other workers. Run every full test suite, Docker build/run/compose for tests, "
+                 "whole-project type-check or JS test/build through the test slot, which waits for a free slot and enough memory: "
+                 "{wrapper} run -- bash -c '<command>'. Run it in the foreground (or wait for it) and do not start several at once; "
+                 "a single test file needs no slot. A command that skips the slot is refused.")
+
+
+def testslot_wrapper() -> str:
+    """How a worker calls the test slot: this Python, this Chief's script and this Chief's data folder."""
+    return f'"{Path(sys.executable).as_posix()}" "{(ROOT / "scripts" / "testslot.py").as_posix()}" --home "{Path(HOME).as_posix()}"'
+
+
+def testslot_hook() -> str:
+    """Claude Code settings (as JSON text, for `--settings`) with the PreToolUse hook that refuses heavy test runs outside a slot."""
+    return json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": testslot_wrapper() + " guard"}]}]}})
+
+
 def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, effort=None, allow=(), deny=()):
     base = slug(label)[:40].strip("-") if label else ""
     prefix = base or f"cos-{p['slug']}"
@@ -981,7 +999,8 @@ def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, e
     prompt = (PREAMBLE if vault_enabled() else PREAMBLE_NO_VAULT).format(name=p["name"], cwd=p["path"], hub=p["hub"] or "(no note in the vault)",
                              vault=str(VAULT).replace("\\", "/"), readme=SCHEMA["readme"],
                              note_lang=SCHEMA["name"], task=task.strip(),
-                             chief=str(ROOT).replace("\\", "/"), worker=name)
+                             chief=str(ROOT).replace("\\", "/"), worker=name,
+                             testslot_rule=TESTSLOT_RULE.format(wrapper=testslot_wrapper()))
     cmd = ["claude", "--bg", "-n", name]
     if vault_enabled():                       # the vault is optional
         cmd += ["--add-dir", str(VAULT)]
@@ -993,6 +1012,8 @@ def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, e
         cmd += ["--settings", profile["settings"]]
     elif model:
         cmd += ["--model", model]
+    if not _tool_list(list(allow)):            # a phase given its own commands (publish, promote) runs them without the guard
+        cmd += ["--settings", testslot_hook()]
     if effort in EFFORTS:
         cmd += ["--effort", effort]
     allow = _tool_list(list(allow))
