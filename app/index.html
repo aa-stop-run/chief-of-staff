@@ -284,6 +284,11 @@ dialog label.nfauto[hidden]{display:none}
 dialog details.nfmodels{border:1px solid var(--line-2);border-radius:var(--rs);padding:8px 11px}
 dialog details.nfmodels[hidden]{display:none}
 dialog details.nfmodels summary{cursor:pointer;font:500 12.5px var(--font-ui);color:var(--mute)}
+details.pmedit{margin:8px 0;border:1px solid var(--line-2);border-radius:var(--rs);padding:6px 11px}
+details.pmedit summary{cursor:pointer;font:500 12.5px var(--font-ui);color:var(--mute)}
+details.pmedit label{display:grid;gap:8px;grid-template-columns:minmax(0,1fr) minmax(0,2fr);align-items:center;margin-top:8px}
+details.pmedit select{min-width:0;width:100%;max-width:100%;text-overflow:ellipsis}
+@media (max-width:640px){details.pmedit label{grid-template-columns:minmax(0,1fr);gap:4px}}
 dialog details.nfmodels label{grid-template-columns:minmax(110px,1fr) 2fr;align-items:center;margin-top:8px}
 dialog input:focus,dialog select:focus,dialog textarea:focus{outline:none;border-color:var(--acc)}
 dialog .note{font-size:12px;color:var(--mute);margin:0}
@@ -928,6 +933,9 @@ const PT = {
   "No remote":"Sem remoto",
   "Not a git repo":"Não é um repo git",
   "Save":"Guardar",
+  "A phase already running keeps its model: the change applies the next time it starts.":"Uma fase que já está a correr mantém o modelo: a alteração vale a partir da próxima vez que arrancar.",
+  "Could not load the models.":"Não foi possível carregar os modelos.",
+  "Models saved: they apply from the next launch of each phase.":"Modelos guardados: valem a partir do próximo arranque de cada fase.",
   "Move":"Mover",
   "Remove":"Remover",
   "Show again":"Mostrar de novo",
@@ -1227,6 +1235,7 @@ const PT = {
   "worker still active":"worker ainda ativo",
   "approved":"aprovado",
   "approved automatically":"aprovado automaticamente",
+  "models changed":"modelos alterados",
   "autopilot stopped":"seguimento automático parou",
   "changes requested":"alterações pedidas",
   "fixes requested":"correções pedidas",
@@ -3075,7 +3084,7 @@ function featCard(f){
   const shut=!!fui(f.id).collapsed;
   return `<article class="feat s-${esc(f.status)}${shut?" collapsed":""}" data-fid="${esc(f.id)}"><div class="ftop"><h3>${esc(f.title)}</h3>${projLink(f.project)}<span class="kind">${esc(KIND_LABEL[f.kind]||KIND_LABEL.feature)}</span>${f.pipeline_name?`<span class="kind" title="${esc(tt("Your pipeline"))}">${esc(f.pipeline_name)}</span>`:""}${costChip(f)}${(()=>{const pr=S.projects.find(q=>q.name===f.project),d=pr?dom(pr):"other";return `<span class="dom d-${esc(d)}">${esc(cap(d))}</span>`;})()}
     ${waitChip(f)}<span class="fst">${esc(f.held?tt("Waiting"):(ST_LABEL[f.status]||f.status))}</span><button class="cardtg" type="button" data-act="cardtoggle" data-id="${esc(f.id)}" aria-expanded="${shut?"false":"true"}" title="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}" aria-label="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}">${shut?"▸":"▾"}</button></div>
-    <p class="fdesc">${esc(f.desc)}</p>${parentLine(f)}${stepper(f)}${f.held?heldNote(f):statusLine(f)}${queuedNote(f)}${modelsNote(f)}${pausedNote(f)}${sizeNote(f)}${splitNote(f)}${splitBlock(f)}${diffLine(f)}${diffWarnLine(f)}${threadHtml(f)}${artifacts(f)}${kindSwitch(f)}${finishHtml(f)}${actions(f)}${qaHtml(f)}
+    <p class="fdesc">${esc(f.desc)}</p>${parentLine(f)}${stepper(f)}${f.held?heldNote(f):statusLine(f)}${queuedNote(f)}${modelsNote(f)}${pmEdit(f)}${pausedNote(f)}${sizeNote(f)}${splitNote(f)}${splitBlock(f)}${diffLine(f)}${diffWarnLine(f)}${threadHtml(f)}${artifacts(f)}${kindSwitch(f)}${finishHtml(f)}${actions(f)}${qaHtml(f)}
     <details class="hist"><summary>${tt("History")}</summary><ul>${hist}</ul></details></article>`;
 }
 let featHtml="";
@@ -3270,13 +3279,15 @@ async function featClick(e){
     if(!lastStage&&planNearlyUsed(S.plan))why.push(tt("Your 5-hour allowance is at {p}%: this phase will probably be paused midway.",{p:Math.round(S.plan.windows.five_hour.percent)})
       +(fa.cost&&fa.cost.cost_usd?" "+tt("Estimated cost of this request so far: {c}",{c:"≈ "+fmtMoney(fa.cost.cost_usd)}):""));
     if(why.length&&!armed(b,why.join(" ")))return;}
+  if(act==="models"){body.phase_models={...((u.pm||{}).sel||{})};}
   if(act==="ask"){body.question=(u.ask||"").trim();if(!body.question){toast(tt("Write a question first."),true);return;}}
   document.querySelectorAll(`#feats [data-id="${id}"].btn,#featsDone [data-id="${id}"].btn`).forEach(x=>x.disabled=true);
   try{await api(`/api/features/${encodeURIComponent(id)}/${act==="rerun"?"revise":act}`,body);
     if(act==="revise"){u.comment="";u.qa={};u.fx={};}
     if(act==="fix"){u.comment="";u.qa={};u.fx={};}
     if(act==="ask"){u.ask="";u.askOpen=true;}
-    toast(tt({fix:((S.features||[]).find(x=>x.id===id)||{}).kind==="analysis"?"Corrections sent to the analysis worker.":"Fixes sent to the implementation worker.",approve:"Approved: next worker launched.",revise:"Changes sent to the worker.",rerun:"Regression launched again.",retry:"Worker relaunched.",cancel:"Cancelled.",ask:"Question sent: the answer appears here.",cleanup:"Cleaned up."}[act]));
+    if(act==="models"){u.pmOpen=false;delete u.pm;}
+    toast(tt({models:"Models saved: they apply from the next launch of each phase.",fix:((S.features||[]).find(x=>x.id===id)||{}).kind==="analysis"?"Corrections sent to the analysis worker.":"Fixes sent to the implementation worker.",approve:"Approved: next worker launched.",revise:"Changes sent to the worker.",rerun:"Regression launched again.",retry:"Worker relaunched.",cancel:"Cancelled.",ask:"Question sent: the answer appears here.",cleanup:"Cleaned up."}[act]));
   }catch(err){toast(err.message,true);}
   featHtml="";doneHtml="";await load();
   if(act==="ask"){const ta=document.getElementById("ask-"+id);if(ta)ta.focus();}
@@ -3284,6 +3295,8 @@ async function featClick(e){
 $("feats").addEventListener("click",featClick);
 $("featsDone").addEventListener("click",e=>{if(e.target.closest("[data-act='ask'],[data-act='cleanup'],[data-act='followup'],[data-act='integrate'],[data-act='integrate-cancel']"))featClick(e);});
 $("feats").addEventListener("change",async e=>{
+  const pm=e.target.closest("details.pmedit select[data-phase]");
+  if(pm){const u=fui(pm.closest("details.pmedit").dataset.pm);if(u.pm&&u.pm.sel)u.pm.sel[pm.dataset.phase]=pm.value;return;}
   const s=e.target.closest("select[data-kindsel]");if(!s||!s.value)return;
   try{await api(`/api/features/${encodeURIComponent(s.dataset.kindsel)}/kind`,{kind:s.value});toast(tt("Type changed: the first phase starts again."));}
   catch(err){toast(err.message,true);}
@@ -3519,11 +3532,32 @@ $("nfModel").addEventListener("change",()=>{   // the request's model is the def
   $("nfModelRows").innerHTML=phaseModelRows(nfPhases.phases,nfPhases.models,$("nfModel").value);
   document.querySelectorAll("#nfModelRows select[data-phase]").forEach(s=>{if(keep[s.dataset.phase])s.value=keep[s.dataset.phase];});
 });
-function phaseModelRows(phases,models,reqModel){
+function phaseModelRows(phases,models,reqModel,sel){
   return (phases||[]).map(p=>{const fromReq=p.source==="claude"&&reqModel,m=fromReq?reqModel:p.model,src=fromReq?"request":p.source;
     const def=`${tt("Default")} · ${m?esc(m):esc(tt("Claude Code"))} (${esc(tt(SRC_LABEL[src]||src))})`;
-    return `<label><span>${esc(tt(p.label))}</span><select data-phase="${esc(p.phase)}"><option value="">${def}</option>${(models||[]).map(m=>`<option value="${esc(m)}">${esc(m)}</option>`).join("")}</select></label>`;}).join("");
+    return `<label><span>${esc(tt(p.label))}</span><select data-phase="${esc(p.phase)}"><option value="">${def}</option>${(models||[]).map(m=>`<option value="${esc(m)}"${sel&&sel[p.phase]===m?" selected":""}>${esc(m)}</option>`).join("")}</select></label>`;}).join("");
 }
+// models per phase of an open request: what the user picks applies from the next launch of each phase
+function pmEdit(f){
+  if(f.status==="done"||f.status==="cancelled")return "";
+  const u=fui(f.id),d=u.pm||{};
+  const body=!u.pmOpen?"":d.data?`<div>${phaseModelRows(d.data.phases,d.data.models,d.data.model,d.sel)}</div>
+    <p class="fdesc">${esc(tt("A phase already running keeps its model: the change applies the next time it starts."))}</p>
+    <div class="end"><button class="btn sm" data-act="models" data-id="${esc(f.id)}" type="button">${esc(tt("Save"))}</button></div>`:`<p class="fdesc">${esc(tt(d.err?"Could not load the models.":"Loading…"))}</p>`;
+  return `<details class="nfmodels pmedit" data-pm="${esc(f.id)}"${u.pmOpen?" open":""}><summary>${esc(tt("Models per phase"))}</summary>${body}</details>`;
+}
+async function pmLoad(id){
+  const u=fui(id);u.pm={};
+  try{const r=await getJson(`/api/phase-models?request=${encodeURIComponent(id)}`);
+    if(r&&r.ok)u.pm={data:r.data,sel:{...(r.data.chosen||{})}};else u.pm={err:true};}
+  catch(e){u.pm={err:true};}
+  featHtml="";renderFeatures(lastFs,lastFiltering);
+}
+document.addEventListener("toggle",e=>{
+  const d=e.target;if(!(d instanceof HTMLElement)||!d.matches("details.pmedit"))return;
+  const id=d.dataset.pm,u=fui(id);if(u.pmOpen===d.open)return;
+  u.pmOpen=d.open;if(d.open)pmLoad(id);
+},true);
 function nfPhaseModels(){
   const out={};document.querySelectorAll("#nfModelRows select[data-phase]").forEach(s=>{if(s.value)out[s.dataset.phase]=s.value;});
   return Object.keys(out).length?out:undefined;

@@ -556,6 +556,8 @@ class Handler(BaseHTTPRequestHandler):
             q = parse_qs(u.query)
             if not _token_ok(q, self.headers):
                 return self._send(403, b"token", "text/plain")
+            if q.get("request"):
+                return self._json(*request_models_view(q["request"][0]))
             return self._json(*phase_models_view((q.get("kind") or [""])[0], (q.get("pipeline") or [""])[0]))
         if u.path == "/api/pipelines" or (u.path.startswith("/api/pipelines/") and u.path.count("/") == 3):
             if not _token_ok(parse_qs(u.query), self.headers):
@@ -848,8 +850,7 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("project") not in paths:
                 raise FeatureError("unknown project")
             chosen = body.get("phase_models")
-            if isinstance(chosen, dict) and any(m and m not in chief.models() for m in chosen.values()):
-                raise FeatureError("unknown model: choose one from the list")
+            _check_menu_models(chosen)
             return FEATURES.create(body["project"], str(body.get("title", "")), str(body.get("desc", "")),
                                    body.get("model") or None, lang=self._lang, kind=str(body.get("kind") or "feature"),
                                    autopilot=body.get("autopilot") is True, path=paths[body["project"]],
@@ -867,7 +868,8 @@ class Handler(BaseHTTPRequestHandler):
                   "ask": lambda: FEATURES.ask(fid, str(body.get("question", ""))),
                   "retry": lambda: FEATURES.retry(fid),
                   "cancel": lambda: FEATURES.cancel(fid),
-                  "kind": lambda: FEATURES.set_kind(fid, str(body.get("kind", "")))}
+                  "kind": lambda: FEATURES.set_kind(fid, str(body.get("kind", ""))),
+                  "models": lambda: _set_request_models(fid, body.get("phase_models"))}
         if action in simple:
             return simple[action]()
         if action in ("cleanup", "integrate"):
@@ -892,6 +894,26 @@ def _reconcile() -> None:
 
 COST_EVERY = 6                     # the costs are measured every 6th tick (a minute): reading the logs is the expensive part
 ticks = {"n": 0}
+
+
+def _check_menu_models(chosen) -> None:
+    """A per-phase choice must be a model the dashboard offers (the menu, model profiles included)."""
+    if isinstance(chosen, dict) and any(m and m not in chief.models() for m in chosen.values()):
+        raise FeatureError("unknown model: choose one from the list")
+
+
+def _set_request_models(fid: str, chosen) -> dict:
+    _check_menu_models(chosen)
+    return FEATURES.set_phase_models(fid, chosen)
+
+
+def request_models_view(fid: str) -> tuple:
+    """(status, body) for an open request's «Models per phase»: its phases with their defaults, and what it chose."""
+    try:
+        steps, kind, model, chosen = FEATURES.phase_choices(fid)
+    except FeatureError:
+        return 404, {"error": "feature not found"}
+    return 200, {"phases": chief.phase_defaults(steps, kind), "models": chief.models(), "model": model, "chosen": chosen}
 
 
 def phase_models_view(kind: str, pipeline: str) -> tuple:

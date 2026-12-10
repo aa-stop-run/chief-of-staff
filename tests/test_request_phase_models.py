@@ -149,3 +149,47 @@ def test_changing_the_kind_drops_the_choices_for_phases_the_new_kind_lacks(cfg, 
 
 def test_a_pipeline_id_that_is_not_an_id_is_a_404(srv):
     assert srv.get("/api/phase-models?pipeline=..%2F..%2Fx")[0] == 404
+
+
+# ---------------------------------------------------------------- changing the choice of an open request
+def test_an_open_request_changes_its_models_and_the_next_launch_uses_them(cfg, tmp_path):
+    fs, fake, calls = _world(tmp_path)
+    f = fs.create("Alfa", "One", "x", None, kind="maintenance", phase_models={"review": "opus"})
+    out = fs.set_phase_models(f["id"], {"build": "qwen", "review": ""})
+    assert out["phase_models"] == {"build": "qwen"}                                  # the whole map is replaced
+    assert any(h.get("event") == "models changed" for h in out.get("history", []))
+    finish_stage(fs, fake, tmp_path, f["id"], "plan.md")
+    finish_stage(fs, fake, tmp_path, f["id"], "plan-review.md", REVIEW_OK)
+    fs.approve(f["id"])
+    assert calls[-1] == ("one-build", "qwen")
+    assert "phase_models" not in fs.set_phase_models(f["id"], {})                    # back to the defaults
+
+
+@pytest.mark.parametrize("bad", [{"spec": "opus"}, {"build": "bad name; x"}, ["build"]])
+def test_a_bad_change_is_refused_and_the_request_keeps_its_choice(cfg, tmp_path, bad):
+    fs, _, _ = _world(tmp_path)
+    f = fs.create("Alfa", "One", "x", None, kind="maintenance", phase_models={"build": "qwen"})
+    with pytest.raises(FeatureError):
+        fs.set_phase_models(f["id"], bad)
+    assert next(x for x in fs.list() if x["id"] == f["id"])["phase_models"] == {"build": "qwen"}
+
+
+def test_a_closed_request_cannot_change_its_models(cfg, tmp_path):
+    fs, _, _ = _world(tmp_path)
+    f = fs.create("Alfa", "One", "x", None, kind="maintenance")
+    fs.cancel(f["id"])
+    with pytest.raises(FeatureError, match="closed"):
+        fs.set_phase_models(f["id"], {"build": "qwen"})
+
+
+def test_the_card_reads_and_changes_an_open_request_models(srv):
+    status, f = srv.post("/api/features", {"project": "Dotfiles", "title": "Tidy", "desc": "tidy", "kind": "maintenance"})
+    assert status == 200
+    status, view = srv.get(f"/api/phase-models?request={f['id']}")
+    assert status == 200 and view["chosen"] == {} and "build" in [r["phase"] for r in view["phases"]] and view["models"]
+    status, out = srv.post(f"/api/features/{f['id']}/models", {"phase_models": {"build": "sonnet"}})
+    assert status == 200 and out["phase_models"] == {"build": "sonnet"}
+    assert srv.get(f"/api/phase-models?request={f['id']}")[1]["chosen"] == {"build": "sonnet"}
+    status, out = srv.post(f"/api/features/{f['id']}/models", {"phase_models": {"build": "gpt-9"}})
+    assert status == 400 and "unknown model" in out["error"]
+    assert srv.get("/api/phase-models?request=nope-1")[0] == 404

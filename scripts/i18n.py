@@ -27,6 +27,7 @@ PAIRS = [
     ("invalid model name", "nome de modelo inválido"),
     ("invalid models per phase", "modelos por fase inválidos"),
     ("unknown model: choose one from the list", "modelo desconhecido: escolhe um da lista"),
+    ("this request is closed", "este pedido está fechado"),
     ("no vault configured", "nenhum vault configurado"),
     ("no vault configured: the project was added without a note", "nenhum vault configurado: o projeto foi adicionado sem nota"),
     ("unknown language", "idioma desconhecido"),

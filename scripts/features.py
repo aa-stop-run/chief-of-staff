@@ -1081,6 +1081,33 @@ class Features(CheckFlow):
             self._save(fs)
             return f
 
+    # ---- the models of an open request's phases: changed by the user, used from the next launch of each phase ----
+    def phase_choices(self, fid: str) -> tuple:
+        """(steps, kind, request model, chosen {phase: model}) of a request, for the card's «Models per phase»."""
+        with self._lock:
+            f = self._get(self._load(), fid)
+            return list(self._pipe(f)[0].steps), f.get("kind", "feature"), f.get("model") or "", dict(f.get("phase_models") or {})
+
+    def set_phase_models(self, fid: str, raw) -> dict:
+        """Replace the request's per-phase choices with `raw` (the whole map; an empty choice means «the default»). Only while
+        the request is open. A worker already running keeps its model: the choice applies the next time that phase launches."""
+        with self._lock:
+            fs = self._load()
+            f = self._get(fs, fid)
+            if f["status"] in (DONE, CANCELLED):
+                raise FeatureError("this request is closed")
+            chosen = self._clean_phase_models(raw if raw is not None else {}, self._pipe(f)[0].steps)
+            if chosen == (f.get("phase_models") or {}):
+                return f
+            if chosen:
+                f["phase_models"] = chosen
+            else:
+                f.pop("phase_models", None)
+            note = ", ".join(f"{ph} → {m}" for ph, m in chosen.items()) or "defaults"
+            self._log(f, "models changed", f["stage"], note)
+            self._save(fs)
+            return f
+
     # ---- after the end: the worktree and the branch a request left in the project's repo ----
     def cleanup(self, fid: str, force: bool = False) -> dict:
         """Remove a finished or cancelled request's worktree and branch. Without `force` git refuses uncommitted work and an
