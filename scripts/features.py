@@ -143,7 +143,7 @@ class Features(CheckFlow):
     def __init__(self, root, launcher, is_active, grace_s: int = 0, is_busy=None, on_release=None,
                  auto_review: bool = False, committer=None, publisher=None, note_lang: str = "English", has_vault: bool = True,
                  session=None, on_launch=None, limit=None, route=None, tools=None, route_step=None, tools_for_step=None,
-                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None):
+                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None):
         """is_active: the worker session exists; is_busy: it is really working (defaults to is_active).
 
         A worker may finish the phase and keep the session open waiting for input: active, but not busy."""
@@ -162,6 +162,7 @@ class Features(CheckFlow):
         self._tools = tools              # tools(kind, stage) -> (allow, deny): narrow permission rules for the phases that run git commands
         self._route = route              # route(phase, request_model) -> (model, effort): which model and effort a phase runs with
         self._route_step = route_step    # route_step(step, request_model, kind) -> (model, effort); wins over `route` when given
+        self._polish = polish            # polish() -> (severity, rounds) or None: review findings that still go back before you decide
         self._slots = slots              # slots(model) -> how many workers of that model may run at once (a model profile), or None
         self._tools_for_step = tools_for_step  # tools_for_step(step, kind) -> (allow, deny); wins over `tools` when given
         self._pipes = {}                 # request id -> (Pipeline, Engine)
@@ -926,7 +927,7 @@ class Features(CheckFlow):
             self._save(fs)
             return f
 
-    def _send_fixes(self, fs: list, f: dict, comment: str, automatic: bool, selected: bool = False) -> None:
+    def _send_fixes(self, fs: list, f: dict, comment: str, automatic: bool, selected: bool = False, feedback: str = "") -> None:
         """Send the review findings back to the implementer (same worktree) and return to the implementation phase."""
         review = self._dir(f["id"]) / ARTIFACT["review"]
         f.pop("commit", None)        # back at work: the earlier commit no longer describes the request
@@ -941,7 +942,9 @@ class Features(CheckFlow):
         tstep = p.step(target)
         f["stage"] = tstep["phase"]
         P = self._prompts(f)
-        if tstep.get("mode") == "read_only":       # the work is a report, not code: the findings go back as a report review
+        if feedback:
+            pass                                   # the caller wrote the instructions (e.g. «fix until clean»)
+        elif tstep.get("mode") == "read_only":       # the work is a report, not code: the findings go back as a report review
             feedback = prompts_kinds.FEEDBACK_ANALYSIS[self._lang(f)].format(review=review)
         else:
             feedback = (P.FEEDBACK_SELECTED if selected else P.FEEDBACK_REVIEW).format(review=review)

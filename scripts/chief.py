@@ -417,6 +417,26 @@ def model_profiles() -> dict:
     return out
 
 
+REVIEW_SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
+
+
+def review_polish() -> "tuple | None":
+    """`review_until_clean` in projects.json: a review that passes but still lists findings at or above `severity` sends them
+    back to the implementer by itself, up to `max_rounds` times, before the user is asked (default MEDIUM, 3; at most 10).
+    `"severity": "off"` or 0 rounds turns it off."""
+    cfg = CFG.get("review_until_clean")
+    cfg = cfg if isinstance(cfg, dict) else {}
+    sev = str(cfg.get("severity", "MEDIUM")).strip().upper()
+    if sev in ("OFF", "NONE", ""):
+        return None
+    if sev not in REVIEW_SEVERITIES:
+        sev = "MEDIUM"
+    n = cfg.get("max_rounds", 3)
+    n = n if isinstance(n, int) and not isinstance(n, bool) else 3
+    n = min(n, 10)
+    return (sev, n) if n > 0 else None
+
+
 def profile_slots(model) -> "int | None":
     """How many workers of the profile `model` may run at once; None when it is not a profile or has no limit."""
     p = model_profiles().get(model) if isinstance(model, str) else None

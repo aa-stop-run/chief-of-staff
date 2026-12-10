@@ -23,6 +23,7 @@ SUBCHECKS = {
                            "start": "concept validation", "failed": "concept validation failed", "feedback": "FEEDBACK_CONCEPT"}}
 SUBCHECK_OF = {c["parent"]: ph for ph, c in SUBCHECKS.items()}      # parent stage -> the check that validates it
 WORKING, AWAITING, FAILED, DONE, CANCELLED = "working", "awaiting", "failed", "done", "cancelled"
+SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")   # most serious first
 
 
 class FeatureError(Exception):
@@ -149,6 +150,8 @@ class CheckFlow:
             codes = [c for c in self._gate_codes(f, step) if c != "ok"]
             if "missing" in codes:     # a review without the “Tests” section with the real result is repeated
                 why = "the review has no “Tests” section with the full-suite result"
+        if not sub and verdict in ("approved", "reserves") and not codes and self._fix_until_clean(fs, f, step, counts, path):
+            return
         d = self._pipe(f)[1].on_check(f, step, verdict, codes)
         self._mirror(f)
         blocking = [c for c in codes if c in engine.BLOCKING_GATES]
@@ -190,6 +193,35 @@ class CheckFlow:
                 self._log(f, ev["ok"], stage, "approved" if verdict == "approved" else "with reservations")
             if plan_check:
                 self._autopilot(fs, f)
+
+    def _fix_until_clean(self, fs: list, f: dict, step: dict, counts: dict, path: Path) -> bool:
+        """A review that passed but still lists findings at or above the configured severity sends them back to the implementer
+        (a round of its own, `<step>:clean`), so the user only sees the work once it is clean or the rounds are used. True when
+        the findings went back."""
+        cfg = self._polish() if self._polish else None
+        if not cfg or cfg[0] not in SEVERITIES or not isinstance(cfg[1], int) or cfg[1] <= 0:
+            return False
+        sev, limit = cfg
+        if not (((step.get("on") or {}).get("blocked") or {}).get("goto")):
+            return False                         # a check without a fix loop (a publication, a promotion) is never sent back
+        worse = SEVERITIES[:SEVERITIES.index(sev) + 1]
+        found = sum(counts.get(s, 0) for s in worse)
+        if not found:
+            return False
+        r, key = self._rounds(f), f"{step['id']}:clean"
+        if r.get(key, 0) >= limit or self._pipe(f)[1]._total_exhausted(f):
+            self._log(f, "still not clean", f["stage"],
+                      f"{found} finding(s) at {sev} or above after {r.get(key, 0)} round(s): it is up to you")
+            return False
+        r[key] = r.get(key, 0) + 1
+        self._log(f, "fixing until clean", f["stage"], f"{found} finding(s) at {sev} or above: round {r[key]} of {limit}")
+        feedback = self._prompts(f).FEEDBACK_CLEAN.format(review=path, severities=", ".join(worse))
+        try:
+            self._send_fixes(fs, f, "", automatic=True, feedback=feedback)
+        except FeatureError as e:
+            f["stage"] = step["phase"]
+            self._log(f, CHECK_EVENTS["review"]["fixes_failed"], step["phase"], str(e))
+        return True
 
     def _merge_split_findings(self, f: dict, review: Path) -> None:
         """The server checks the plan's split block itself (ids, overlap, files): its findings are added to the validator's review,

@@ -284,6 +284,9 @@ BASE_BUILD = ("\nIMPORTANTE: esta parte parte de partes anteriores, cujo código
 FEEDBACK_SELECTED = ("A revisão independente (ficheiro {review}) apontou achados e o utilizador decidiu um a um. Corrige SÓ os "
                      "achados listados em «Achados a corrigir»; os «aceites» foram aceites como estão e não lhes tocas. "
                      "Mantém os testes a passar.")
+FEEDBACK_CLEAN = ("A revisão independente (ficheiro {review}) deixou passar o trabalho, mas ainda lista achados de gravidade {severities}. "
+                  "Corrige-os todos agora, mantendo os testes a passar. Se tens a certeza de que um achado está errado, não mexas no código "
+                  "por causa dele: explica porquê no relatório, em «Achados não corrigidos». Os achados LOW são opcionais.")
 FEEDBACK_REVIEW = ("A revisão independente (ficheiro {review}) apontou problemas na implementação. Lê-a e corrige primeiro os "
                    "CRITICAL e HIGH, depois o resto que fizer sentido, mantendo os testes a passar.")
 FEEDBACK_PLAN = ("A validação independente do plano (ficheiro {path}) bloqueou-o. Lê-a e corrige o plano: primeiro os "
