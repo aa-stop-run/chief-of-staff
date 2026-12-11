@@ -24,7 +24,10 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import unicodedata
+import urllib.error
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -416,6 +419,11 @@ def model_profiles() -> dict:
         cap = p.get("max_running")
         out[name] = {"settings": settings, "local": p.get("local") is True,
                      "max_running": cap if isinstance(cap, int) and not isinstance(cap, bool) and cap >= 1 else None}
+        health, fallback = p.get("health"), p.get("fallback")
+        if isinstance(health, str) and _HEALTH_URL_OK.match(health.strip()):
+            out[name]["health"] = health.strip()
+        if fallback == "" or (isinstance(fallback, str) and _MODEL_OK.match(fallback)):
+            out[name]["fallback"] = fallback
     return out
 
 
@@ -443,6 +451,60 @@ def profile_slots(model) -> "int | None":
     """How many workers of the profile `model` may run at once; None when it is not a profile or has no limit."""
     p = model_profiles().get(model) if isinstance(model, str) else None
     return p["max_running"] if p else None
+
+
+# A profile's `health` URL says whether its server is on: a plain GET, any HTTP answer (a 401 included) is "up"; refused, timed
+# out or unresolvable is "down". Results are kept HEALTH_TTL_S per URL. `fallback` names the profile to use when it is down ("" =
+# Anthropic: the request's own model or Claude Code's default). A busy profile is never a reason to switch: its phases wait.
+_HEALTH_URL_OK = re.compile(r"^https?://[^\s/@]+(/\S*)?$")
+HEALTH_TIMEOUT_S = 3.0
+HEALTH_TTL_S = 30
+MAX_CHAIN = 5
+_HEALTH: dict = {}                      # url -> (checked at, up)
+_HEALTH_LOCK = threading.Lock()
+
+
+def _probe(url: str, timeout: float = HEALTH_TIMEOUT_S) -> bool:
+    """Whether a server answers `url` at all within `timeout` seconds (no credentials are sent)."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=timeout):
+            return True
+    except urllib.error.HTTPError:
+        return True                                    # it answered: a 401 or 404 still means the server is there
+    except (urllib.error.URLError, OSError, ValueError):
+        return False                                   # refused, timed out (socket.timeout is an OSError), bad address
+
+
+def profile_up(name: str) -> bool:
+    """Whether the profile `name` can take work now: True without a `health` URL, else its probe (cached HEALTH_TTL_S)."""
+    url = (model_profiles().get(name) or {}).get("health")
+    if not url:
+        return True
+    now = time.time()
+    with _HEALTH_LOCK:
+        hit = _HEALTH.get(url)
+        if hit and now - hit[0] < HEALTH_TTL_S:
+            return hit[1]
+    up = _probe(url)
+    with _HEALTH_LOCK:
+        _HEALTH[url] = (time.time(), up)
+    return up
+
+
+def resolve_profile(model) -> tuple:
+    """(model to launch, profiles skipped because they are down). A model that is not a profile comes back unchanged. For a
+    profile, the first of its `fallback` chain that is up; "" when none is (Anthropic), also when a down profile has no fallback,
+    names an unknown profile or the chain loops or grows past MAX_CHAIN."""
+    profiles = model_profiles()
+    if not (isinstance(model, str) and model in profiles):
+        return model, []
+    skipped, name = [], model
+    while name in profiles and name not in skipped and len(skipped) < MAX_CHAIN:
+        if profile_up(name):
+            return name, skipped
+        skipped.append(name)
+        name = profiles[name].get("fallback", "")
+    return "", skipped
 
 
 def clone_hosts() -> list:
