@@ -92,6 +92,22 @@ def test_restart_brings_a_normal_server_back_without_a_window(tmp_path):
         wait(lambda: not alive(port), 10)
 
 
+def test_under_systemd_a_restart_only_exits_and_leaves_the_start_to_the_service_manager(tmp_path):
+    """Under systemd (INVOCATION_ID set) the server must not start its own copy: the unit restarts it, and with KillMode=process
+    the workers' Claude Code daemon survives. A copy of its own would fight the unit's restart for the port."""
+    home = tmp_path / "home"
+    srv = DemoServer(tmp_path, mode_args=("--home", str(home)), env={"INVOCATION_ID": "0123456789abcdef"})
+    port = srv.port
+    try:
+        status, out = srv.post("/api/server/restart", {})
+        assert status == 200 and out["restarting"] is True
+        assert srv.proc.wait(15) == 75                          # EX_TEMPFAIL: a failure for Restart=on-failure too
+        time.sleep(3)
+        assert not alive(port)                                  # nothing of its own came back: that is the unit's job
+    finally:
+        srv.proc.kill()
+
+
 def test_background_starts_a_server_and_returns_at_once(tmp_path):
     port = free_port()
     env = {**os.environ, "CHIEF_DEMO_DIR": str(tmp_path / "demo-world")}

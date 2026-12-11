@@ -994,6 +994,16 @@ def _server_log():
     return open(path, "a", encoding="utf-8")
 
 
+SERVICE_RESTART_EXIT = 75          # EX_TEMPFAIL: under a service manager a restart is an exit it restarts (Restart=always|on-failure)
+_EXIT = {"code": 0}
+
+
+def _supervised() -> bool:
+    """Run by systemd (it sets INVOCATION_ID for a unit). There the unit starts the server again, and a copy started by the server
+    itself would fight it for the port; with the unit's KillMode=process the workers' Claude Code daemon survives the restart."""
+    return bool(os.environ.get("INVOCATION_ID"))
+
+
 def _end_server(restart: bool) -> None:
     """Stop listening (once the response has gone out) and, for a restart, start the same server again without a window. The new one
     is started FIRST and waits for this process to exit (CHIEF_WAIT_PID), because nothing of this module can be relied on once the
@@ -1002,7 +1012,9 @@ def _end_server(restart: bool) -> None:
     time.sleep(0.5)
     if SERVER is None:
         return
-    if restart:
+    if restart and _supervised():
+        _EXIT["code"] = SERVICE_RESTART_EXIT
+    elif restart:
         os.environ["CHIEF_WAIT_PID"] = str(os.getpid())
         with _server_log() as log:
             _detached(_server_argv(), log)
@@ -1055,6 +1067,8 @@ def main() -> None:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    if _EXIT["code"]:
+        sys.exit(_EXIT["code"])
 
 
 if __name__ == "__main__":
