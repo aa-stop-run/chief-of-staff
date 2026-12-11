@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import chief  # noqa: E402
 from features import WORKING, Features  # noqa: E402
 from test_auto_review import Fake  # noqa: E402
-from test_model_profiles import _end_build, _to_build  # noqa: E402
+from test_model_profiles import _to_build  # noqa: E402
 
 HEALTH = "http://h:8080/v1/models"
 
@@ -146,3 +146,104 @@ def test_resolve_ends_at_anthropic_on_unknown_cycle_or_missing_fallback(profiles
     assert chief.resolve_profile("c") == ("", ["c"])
     assert chief.resolve_profile("d") == ("", ["d"])
     assert chief.resolve_profile("e") == ("e", [])
+
+
+# ---------------------------------------------------------------- requests follow the chain
+def _world(tmp_path, table, cap=None):
+    """Builds route to `qwen`; `table[model]` is what the resolver answers (mutable by the test)."""
+    calls, fake = [], Fake()
+
+    def launch(project, task, model, extra_dirs, label=None, **kw):
+        calls.append((label, model))
+        return fake.launch(project, task, model, extra_dirs, label=label)
+
+    route_step = lambda step, m="", kind="": ("qwen" if step.get("phase") == "build" else (m or None), None)  # noqa: E731
+    caps = cap or {"qwen": 2, "qwen-portatil": 1}
+    fs = Features(tmp_path, launch, fake.is_active, auto_review=True, route_step=route_step, slots=caps.get,
+                  resolve=lambda m: table.get(m, (m, [])))
+    return fs, fake, calls
+
+
+def _get(fs, fid):
+    return next(x for x in fs.list() if x["id"] == fid)
+
+
+def test_a_phase_runs_on_qwen_when_it_is_up(tmp_path):
+    fs, fake, calls = _world(tmp_path, {})
+    a = _to_build(fs, fake, tmp_path, "One")
+    assert calls[-1] == ("one-build", "qwen") and a["profile"] == "qwen"
+    assert not any(h["event"] == "model unavailable" for h in a["history"])
+
+
+def test_qwen_down_runs_on_the_laptop_and_says_so(tmp_path):
+    fs, fake, calls = _world(tmp_path, {"qwen": ("qwen-portatil", ["qwen"])})
+    a = _to_build(fs, fake, tmp_path, "One")
+    assert calls[-1] == ("one-build", "qwen-portatil") and a["profile"] == "qwen-portatil"
+    notes = [h["note"] for h in a["history"] if h["event"] == "model unavailable"]
+    assert notes == ["qwen unavailable → qwen-portatil"]
+
+
+@pytest.mark.parametrize("request_model, launched", [("sonnet", "sonnet"), (None, None), ("qwen", None)])
+def test_both_down_runs_on_the_request_model_or_claude_default(tmp_path, request_model, launched):
+    down = ("", ["qwen", "qwen-portatil"])
+    fs, fake, calls = _world(tmp_path, {"qwen": down})
+    f = fs.create("Alfa", "One", "x", request_model, kind="maintenance")
+    from test_auto_review import REVIEW_OK, finish_stage
+    finish_stage(fs, fake, tmp_path, f["id"], "plan.md")
+    finish_stage(fs, fake, tmp_path, f["id"], "plan-review.md", REVIEW_OK)
+    fs.approve(f["id"])
+    f = _get(fs, f["id"])
+    assert calls[-1] == ("one-build", launched) and "profile" not in f
+    assert any(h["note"] == f"qwen, qwen-portatil unavailable → {launched or 'Anthropic'}" for h in f["history"])
+
+
+def test_busy_qwen_makes_the_phase_wait_not_switch(tmp_path):
+    fs, fake, calls = _world(tmp_path, {})
+    _to_build(fs, fake, tmp_path, "One")
+    _to_build(fs, fake, tmp_path, "Two")
+    c = _to_build(fs, fake, tmp_path, "Three")
+    assert c["status"] == WORKING and c["queued"]["model"] == "qwen" and c["queued"]["routed"] == "qwen"
+    assert not any(label == "three-build" for label, _ in calls)
+
+
+def test_a_phase_waiting_for_qwen_moves_on_when_qwen_goes_down(tmp_path):
+    table = {}
+    fs, fake, calls = _world(tmp_path, table)
+    _to_build(fs, fake, tmp_path, "One")
+    _to_build(fs, fake, tmp_path, "Two")
+    c = _to_build(fs, fake, tmp_path, "Three")
+    assert c.get("queued")
+    table["qwen"] = ("qwen-portatil", ["qwen"])                   # the PC goes off while both builds still "run"
+    assert fs.start_queued() == [c["id"]]
+    assert calls[-1] == ("three-build", "qwen-portatil")
+    assert _get(fs, c["id"])["profile"] == "qwen-portatil"
+
+
+def test_a_phase_waiting_for_the_laptop_moves_to_anthropic_when_it_goes_down(tmp_path):
+    table = {"qwen": ("qwen-portatil", ["qwen"])}
+    fs, fake, calls = _world(tmp_path, table)
+    _to_build(fs, fake, tmp_path, "One")                          # holds the laptop's only slot
+    b = _to_build(fs, fake, tmp_path, "Two")
+    assert b["queued"]["model"] == "qwen-portatil" and b["queued"]["routed"] == "qwen"
+    table["qwen"] = ("", ["qwen", "qwen-portatil"])
+    assert fs.start_queued() == [b["id"]]
+    assert calls[-1] == ("two-build", None)
+
+
+def test_ask_the_worker_is_resolved_too(tmp_path):
+    fs, fake, calls = _world(tmp_path, {"qwen": ("qwen-portatil", ["qwen"])})
+    f = fs.create("Alfa", "One", "x", "qwen", kind="maintenance")
+    fs.ask(f["id"], "What is it about?")
+    assert calls[-1][1] == "qwen-portatil"
+
+
+def test_without_resolve_nothing_changes(tmp_path):
+    calls, fake = [], Fake()
+
+    def launch(project, task, model, extra_dirs, label=None, **kw):
+        calls.append((label, model))
+        return fake.launch(project, task, model, extra_dirs, label=label)
+    fs = Features(tmp_path, launch, fake.is_active, auto_review=True,
+                  route_step=lambda step, m="", kind="": ("qwen", None), slots={"qwen": 2}.get)
+    _to_build(fs, fake, tmp_path, "One")
+    assert calls[-1] == ("one-build", "qwen")

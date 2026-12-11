@@ -40,6 +40,7 @@ def _warn(message: str) -> None:
 
 
 STAGES = ("spec", "plan", "build", "review")      # the artifact versions every request starts counting (the concept's starts when it is used)
+_ROUTE = object()                    # _spawn: no model given, route (and resolve) the phase itself
 ARTIFACT = {"concept": "concept.md", "spec": "spec.md", "plan": "plan.md", "build": "report.md", "review": "review.md"}
 # Any model name the user's Claude Code understands (an alias such as "opus", a full model id, a gateway's model name).
 # It is only ever passed as an argument to `claude --model`, never to a shell; this just keeps obvious junk out.
@@ -143,7 +144,7 @@ class Features(CheckFlow):
     def __init__(self, root, launcher, is_active, grace_s: int = 0, is_busy=None, on_release=None,
                  auto_review: bool = False, committer=None, publisher=None, note_lang: str = "English", has_vault: bool = True,
                  session=None, on_launch=None, limit=None, route=None, tools=None, route_step=None, tools_for_step=None,
-                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None):
+                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, resolve=None):
         """is_active: the worker session exists; is_busy: it is really working (defaults to is_active).
 
         A worker may finish the phase and keep the session open waiting for input: active, but not busy."""
@@ -164,6 +165,7 @@ class Features(CheckFlow):
         self._route_step = route_step    # route_step(step, request_model, kind) -> (model, effort); wins over `route` when given
         self._polish = polish            # polish() -> (severity, rounds) or None: review findings that still go back before you decide
         self._slots = slots              # slots(model) -> how many workers of that model may run at once (a model profile), or None
+        self._resolve = resolve          # resolve(model) -> (model to launch, profiles skipped as down); "" = Anthropic
         self._tools_for_step = tools_for_step  # tools_for_step(step, kind) -> (allow, deny); wins over `tools` when given
         self._pipes = {}                 # request id -> (Pipeline, Engine)
         self._pipeline_home = pipeline_home   # the Chief's home: where the user's own pipelines are (`<home>/pipelines`)
@@ -1222,9 +1224,12 @@ class Features(CheckFlow):
         d = self._dir(f["id"])
         d.mkdir(parents=True, exist_ok=True)
         stage = f["stage"]
-        model = self._route_for(f, stage)[0] if self._slots else None      # only a host with model profiles needs it here
+        routed = self._route_for(f, stage)[0] if (self._slots or self._resolve) else None   # only a host with model profiles
+        model, skipped = self._resolve_model(f, routed)
+        if skipped:
+            self._log(f, "model unavailable", stage, f"{', '.join(skipped)} unavailable → {model or 'Anthropic'}")
         if self._slot_taken(fs, f, model):
-            self._wait_for(f, stage, model, feedback)
+            self._wait_for(f, stage, model, feedback, routed)
             return
         old = d / ARTIFACT[stage]
         moved = None
@@ -1246,7 +1251,8 @@ class Features(CheckFlow):
             moved_q = d / f"questions.{stage}.v{n}.json"
             old_q.replace(moved_q)
         try:
-            w = self._spawn(f, stage, self._task(f, feedback), [str(d)], f"{_slug(f['title'])[:30].strip('-')}-{stage}")
+            w = self._spawn(f, stage, self._task(f, feedback), [str(d)], f"{_slug(f['title'])[:30].strip('-')}-{stage}",
+                            model=model if (self._slots or self._resolve) else _ROUTE)
         except Exception as e:
             if moved_q:
                 moved_q.replace(old_q)
@@ -1288,11 +1294,22 @@ class Features(CheckFlow):
         busy = sum(1 for g in fs if g is not f and g["status"] == WORKING and not g.get("queued") and g.get("profile") == model)
         return busy >= cap
 
-    def _wait_for(self, f: dict, stage: str, model: str, feedback: str) -> None:
+    def _resolve_model(self, f: dict, model) -> tuple:
+        """(model to launch, profiles skipped because their server is down). A profile whose chain is all down falls back to
+        Anthropic: the request's own model (resolved too, so a request on a down profile gets Claude Code's default)."""
+        if not (self._resolve and model):
+            return model, []
+        target, skipped = self._resolve(model)
+        if target == "":
+            target = (self._resolve(f["model"])[0] if f.get("model") else None) or None
+        return target, skipped
+
+    def _wait_for(self, f: dict, stage: str, model: str, feedback: str, routed=None) -> None:
         """The phase waits for a free slot of `model`; the ticker (start_queued) starts it. Nothing is launched or moved."""
         if not (f.get("queued") or {}).get("model") == model:
             self._log(f, f"waiting for {model}", stage)
-        f["queued"] = {"stage": stage, "model": model, "feedback": feedback, "since": (f.get("queued") or {}).get("since") or _now()}
+        f["queued"] = {"stage": stage, "model": model, "routed": routed or model, "feedback": feedback,
+                       "since": (f.get("queued") or {}).get("since") or _now()}
         f["feedback"] = {"stage": stage, "text": feedback}     # «Try again» repeats it even if the wait ends in a failure
         f["status"] = WORKING
         f.pop("profile", None)
@@ -1312,7 +1329,8 @@ class Features(CheckFlow):
                     dirty = True
                     continue
                 q = f["queued"]
-                if self._slot_taken(fs, f, q.get("model")):
+                target = self._resolve_model(f, q.get("routed") or q.get("model"))[0]   # its server may have gone down meanwhile
+                if self._slot_taken(fs, f, target):
                     continue
                 dirty = True
                 try:
@@ -1328,10 +1346,13 @@ class Features(CheckFlow):
                 self._save(fs)
         return started
 
-    def _spawn(self, f: dict, phase: str, task: str, extra_dirs: list, label: str) -> dict:
-        """Launch the worker for one phase of a request with the model and effort the routing gives that phase."""
+    def _spawn(self, f: dict, phase: str, task: str, extra_dirs: list, label: str, model=_ROUTE) -> dict:
+        """Launch the worker for one phase of a request with the model and effort the routing gives that phase. `model`: the one
+        the caller already resolved; by default the phase is routed and resolved here («Ask the worker»)."""
         step = None if phase == "qa" else self._step_by_phase(f, phase)
-        model, effort = self._route_for(f, phase)
+        routed, effort = self._route_for(f, phase)
+        if model is _ROUTE:
+            model = self._resolve_model(f, routed)[0]
         extra = {"effort": effort} if effort else {}
         kind = f.get("kind", "feature")
         if self._tools_for_step and step:
