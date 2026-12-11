@@ -1112,7 +1112,8 @@ def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, e
         cmd += ["--settings", profile["settings"]]
     elif model:
         cmd += ["--model", model]
-    if not _tool_list(list(allow)):            # a phase given its own commands (publish, promote) runs them without the guard
+    if not profile and not _tool_list(list(allow)):   # a phase given its own commands (publish, promote) runs them without the guard;
+        # a profile worker neither: a second --settings makes Claude Code drop the profile's endpoint (and run on the Anthropic login)
         cmd += ["--settings", testslot_hook()]
     if effort in EFFORTS:
         cmd += ["--effort", effort]

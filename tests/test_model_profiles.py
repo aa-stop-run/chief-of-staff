@@ -88,6 +88,14 @@ def test_a_profile_launches_with_its_settings_file_and_no_model_flag(profiles):
     assert cmd.index("--settings") < cmd.index("--")                      # never after the prompt separator
 
 
+def test_a_profile_worker_gets_no_second_settings_flag(profiles):
+    """A second `--settings` makes Claude Code drop the profile's endpoint and run on the Anthropic login (seen on lexius,
+    2026-12-11: every «qwen» worker ran on Opus). So a profile worker gets only its own file, without the test-slot guard."""
+    _, settings = profiles
+    _, cmd, _ = chief.build_command(P, "task", "auto", "qwen", (), "x")
+    assert [cmd[i + 1] for i, c in enumerate(cmd) if c == "--settings"] == [str(settings)]
+
+
 def test_any_other_model_is_unchanged(profiles):
     _, cmd, _ = chief.build_command(P, "task", "auto", "opus", (), "x")
     settings = [cmd[i + 1] for i, c in enumerate(cmd) if c == "--settings"]
