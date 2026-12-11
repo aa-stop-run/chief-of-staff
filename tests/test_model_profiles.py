@@ -188,6 +188,35 @@ def test_a_second_build_on_the_profile_waits_and_starts_when_the_first_ends(tmp_
     assert "queued" not in b and b["profile"] == "qwen" and calls[-1] == ("two-build", "qwen")
 
 
+def test_a_phase_queues_behind_requests_already_waiting_for_the_same_model(tmp_path):
+    """First come, first served: a request whose phase ended does not take the slot it freed for its next phase while others
+    wait for the same model (seen on lexius: two busy requests kept the two Qwen slots and the queue never moved)."""
+    from test_auto_review import REVIEW_BLOCKED
+    fs, fake, calls = _world(tmp_path)
+    a = _to_build(fs, fake, tmp_path, "One")                       # holds qwen's only slot
+    b = _to_build(fs, fake, tmp_path, "Two")                       # waits for it
+    _end_build(fake, tmp_path, a)
+    a = next(x for x in fs.list() if x["id"] == a["id"])          # its review runs off the profile
+    assert a["stage"] == "review"
+    fake.active.discard(a["worker_id"])
+    (Path(tmp_path) / "features" / a["id"] / "review.md").write_text(REVIEW_BLOCKED, encoding="utf-8")
+    a = next(x for x in fs.list() if x["id"] == a["id"])          # the fix round would go back to qwen...
+    assert a["stage"] == "build" and a["queued"]["model"] == "qwen"   # ...but b was there first
+    assert fs.start_queued() == [b["id"]]
+    assert next(x for x in fs.list() if x["id"] == a["id"]).get("queued")
+
+
+def test_a_waiting_phase_ends_its_previous_session_and_names_no_worker(tmp_path):
+    stopped, fake = [], Fake()
+    route_step = lambda step, m="", kind="": ("qwen" if step.get("phase") == "build" else (m or None), None)  # noqa: E731
+    fs = Features(tmp_path, fake.launch, fake.is_active, auto_review=True, route_step=route_step,
+                  slots=lambda model: 1 if model == "qwen" else None, on_release=stopped.append)
+    _to_build(fs, fake, tmp_path, "One")
+    b = _to_build(fs, fake, tmp_path, "Two")
+    assert b["queued"] and b["worker_id"] == "" and b["worker_name"] == ""
+    assert stopped and stopped[-1].startswith("w")              # its plan validator's session was ended, not left idle
+
+
 def test_phases_off_the_profile_are_never_held(tmp_path):
     fs, fake, calls = _world(tmp_path)
     _to_build(fs, fake, tmp_path, "One")

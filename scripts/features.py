@@ -5,6 +5,7 @@ State is kept in <root>/features.json. The user approves every phase; what runs 
 plan validation, the independent review and its fix rounds) and, only when the request asked for it, the approval of a spec or
 a plan that left no questions («run until the review»). The last phase is always the user's.
 """
+import itertools
 import json
 import re
 import shutil
@@ -40,6 +41,7 @@ def _warn(message: str) -> None:
 
 
 STAGES = ("spec", "plan", "build", "review")      # the artifact versions every request starts counting (the concept's starts when it is used)
+_QUEUE_SEQ = itertools.count(1)      # breaks ties between phases queued in the same second (arrival order)
 _ROUTE = object()                    # _spawn: no model given, route (and resolve) the phase itself
 ARTIFACT = {"concept": "concept.md", "spec": "spec.md", "plan": "plan.md", "build": "report.md", "review": "review.md"}
 # Any model name the user's Claude Code understands (an alias such as "opus", a full model id, a gateway's model name).
@@ -138,6 +140,11 @@ def request_from_todo(item: dict, missing_label: str) -> tuple:
     summary, missing = str(item.get("summary") or "").strip(), str(item.get("missing") or "").strip()
     desc = summary + (f"\n\n{missing_label}: {missing}" if missing else "") if summary else (f"{missing_label}: {missing}" if missing else "")
     return title, (desc or title)[:MAX_DESC]
+
+
+def _queue_key(q: dict) -> tuple:
+    """Arrival order of a phase waiting for a model's slot: when it started waiting, then the order within that second."""
+    return (q.get("since") or "", q.get("seq") or 0)
 
 
 class Features(CheckFlow):
@@ -1312,6 +1319,10 @@ class Features(CheckFlow):
         cap = self._slots(model) if self._slots and model else None
         if not cap:
             return False
+        mine = _queue_key(f["queued"]) if f.get("queued") else ("~", 0)  # not waiting yet: everyone waiting is ahead of it
+        if any(g is not f and g["status"] == WORKING and (g.get("queued") or {}).get("model") == model
+               and _queue_key(g["queued"]) < mine for g in fs):
+            return True                                                    # first come, first served
         busy = sum(1 for g in fs if g is not f and g["status"] == WORKING and not g.get("queued") and not g.get("paused")
                    and g.get("profile") == model)          # a request sitting at a usage limit uses nothing
         return busy >= cap
@@ -1330,11 +1341,15 @@ class Features(CheckFlow):
         """The phase waits for a free slot of `model`; the ticker (start_queued) starts it. Nothing is launched or moved."""
         if not (f.get("queued") or {}).get("model") == model:
             self._log(f, f"waiting for {model}", stage)
+        old = f.get("queued") or {}
         f["queued"] = {"stage": stage, "model": model, "routed": routed or model, "feedback": feedback,
-                       "since": (f.get("queued") or {}).get("since") or _now()}
+                       "since": old.get("since") or _now(), "seq": old.get("seq") or next(_QUEUE_SEQ)}
         f["feedback"] = {"stage": stage, "text": feedback}     # «Try again» repeats it even if the wait ends in a failure
         f["status"] = WORKING
         f.pop("profile", None)
+        if f.get("worker_id"):                     # the previous phase's session: it has nothing left to do while this waits
+            self._release(f["worker_id"])
+            f.update(worker_id="", worker_name="")
 
     def start_queued(self) -> list:
         """Start the phases that were waiting for a model's slot, oldest first, while slots are free. Returns the ids started."""
@@ -1344,7 +1359,7 @@ class Features(CheckFlow):
             if not any(f.get("queued") for f in fs):
                 return started                            # nothing waits: leave the refresh (and its saving) to list()
             dirty = self._refresh(fs)                     # it may advance requests: whatever it changed is saved below
-            waiting = sorted((f for f in fs if f.get("queued")), key=lambda f: f["queued"].get("since", ""))
+            waiting = sorted((f for f in fs if f.get("queued")), key=lambda f: _queue_key(f["queued"]))
             for f in waiting:
                 if f["status"] != WORKING:
                     f.pop("queued")                       # cancelled or closed while it waited
