@@ -233,6 +233,8 @@ class Features(CheckFlow):
                 f["status"] = new
                 self._log(f, {AWAITING: "finished", FAILED: "failed", WORKING: "worker still active"}[new], f["stage"])
                 changed = True
+                if new == AWAITING:
+                    f.pop("limit_resumes", None)                    # the phase is done: a later limit is a new episode
                 if new == AWAITING and self._auto_review:
                     self._advance(fs, f)
         return changed
@@ -248,6 +250,8 @@ class Features(CheckFlow):
                 if f.pop("paused", None):
                     changed = True
                 continue
+            if f.get("limit_gave_up") and f["limit_gave_up"] == f.get("worker_id"):
+                continue                                   # its log still shows the notice: the request already gave up on it
             n = self._limit(f.get("worker_id", ""))
             if n and n.get("resume_at"):
                 new = {"until": n["resume_at"], "kind": n.get("kind", "session"), "auto": bool(n.get("auto"))}
@@ -270,12 +274,16 @@ class Features(CheckFlow):
             fs = self._load()
             for f in fs:
                 p = f.get("paused")
-                if not p or f["status"] not in (WORKING, FAILED) or f.get("limit_resumes", 0) >= MAX_LIMIT_RESUMES:
+                if not p or f["status"] not in (WORKING, FAILED):
                     continue
                 if now < datetime.fromisoformat(p["until"]) + timedelta(seconds=LIMIT_GRACE_S):
                     continue
                 if f["status"] == WORKING and self._limit and self._limit(f.get("worker_id", "")) is None:
                     continue                                                   # it is moving again: leave it alone
+                if f.get("limit_resumes", 0) >= MAX_LIMIT_RESUMES:
+                    self._give_up_after_limits(f)                              # never «working» with a promise it will not keep
+                    dirty = True
+                    continue
                 f["limit_resumes"] = f.get("limit_resumes", 0) + 1
                 f.pop("paused", None)
                 dirty = True
@@ -292,6 +300,17 @@ class Features(CheckFlow):
             if dirty:
                 self._save(fs)
         return restarted
+
+    def _give_up_after_limits(self, f: dict) -> None:
+        """The phase was restarted MAX_LIMIT_RESUMES times after usage limits: it fails, with the reason, and the session left at
+        the limit notice is ended (otherwise the card would read it as active again). «Try again» starts it and the count anew."""
+        f.pop("paused", None)
+        f.pop("profile", None)
+        f["status"] = FAILED
+        f["limit_gave_up"] = f.get("worker_id", "")
+        self._log(f, "usage limit: not restarted again", f["stage"],
+                  f"restarted {MAX_LIMIT_RESUMES} times already; use «Try again» when the allowance allows it")
+        self._release(f.get("worker_id", ""))
 
     # ---- the request's pipeline: a definition (data) interpreted by the engine ----
     def _pipe(self, f: dict):
@@ -977,6 +996,8 @@ class Features(CheckFlow):
             fs = self._load()
             f = self._get(fs, fid)
             self._need(f, FAILED)
+            f.pop("limit_resumes", None)                            # the user's own restart: automatic restarts may run again
+            f.pop("limit_gave_up", None)
             if self._checking(f):
                 self._start_subcheck(fs, f, self._checking(f))
             else:
@@ -1291,7 +1312,8 @@ class Features(CheckFlow):
         cap = self._slots(model) if self._slots and model else None
         if not cap:
             return False
-        busy = sum(1 for g in fs if g is not f and g["status"] == WORKING and not g.get("queued") and g.get("profile") == model)
+        busy = sum(1 for g in fs if g is not f and g["status"] == WORKING and not g.get("queued") and not g.get("paused")
+                   and g.get("profile") == model)          # a request sitting at a usage limit uses nothing
         return busy >= cap
 
     def _resolve_model(self, f: dict, model) -> tuple:

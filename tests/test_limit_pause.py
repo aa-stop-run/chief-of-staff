@@ -125,7 +125,59 @@ def test_a_request_is_restarted_only_a_few_times(env):
     limits.hit(f"w{MAX_LIMIT_RESUMES + 1}")
     card(fs, f)
     assert fs.auto_resume(AFTER) == [] and len(fake.calls) == MAX_LIMIT_RESUMES + 1                   # then it is left to the user
-    assert card(fs, f)["paused"]["until"] == RESET_ISO
+    c = card(fs, f)
+    assert c["status"] == "failed" and "paused" not in c                 # never «working» with a promise it will not keep
+    gave_up = [h for h in c["history"] if h["event"] == "usage limit: not restarted again"]
+    assert len(gave_up) == 1 and str(MAX_LIMIT_RESUMES) in gave_up[0]["note"]
+
+
+def test_giving_up_ends_the_session_left_at_the_notice_so_the_card_stays_failed(env):
+    fs, fake, limits, _, stopped = env
+    f = fs.create("Alfa", "Login", "x", None)
+    for round_ in range(MAX_LIMIT_RESUMES + 1):
+        limits.by_worker.clear()
+        limits.hit(f"w{round_ + 1}")
+        card(fs, f)
+        fs.auto_resume(AFTER)
+    assert f"w{MAX_LIMIT_RESUMES + 1}" in stopped
+    assert card(fs, f)["status"] == "failed" and card(fs, f)["status"] == "failed"   # listing again does not revive it
+
+
+def test_try_again_after_giving_up_starts_the_count_again(env):
+    fs, fake, limits, *_ = env
+    f = fs.create("Alfa", "Login", "x", None)
+    for round_ in range(MAX_LIMIT_RESUMES + 1):
+        limits.by_worker.clear()
+        limits.hit(f"w{round_ + 1}")
+        card(fs, f)
+        fs.auto_resume(AFTER)
+    limits.by_worker.clear()
+    fs.retry(f["id"])
+    assert "limit_resumes" not in card(fs, f)
+
+
+def test_the_count_starts_again_once_a_phase_finishes(env):
+    fs, fake, limits, root, _ = env
+    f = fs.create("Alfa", "Login", "x", None)
+    limits.hit("w1")
+    card(fs, f)
+    fs.auto_resume(AFTER)
+    assert card(fs, f)["limit_resumes"] == 1
+    limits.by_worker.clear()
+    c = finish_stage(fs, fake, root, f["id"], "spec.md")            # the spec is done: a later limit is a new episode
+    assert c["status"] == "awaiting" and "limit_resumes" not in c
+
+
+def test_a_paused_request_does_not_hold_a_profile_slot(tmp_path):
+    fake, limits = Fake(), Limits()
+    fs = Features(tmp_path, fake.launch, fake.is_active, limit=limits,
+                  route=lambda phase, m="": ("qwen", None), slots={"qwen": 1}.get)
+    a = fs.create("Alfa", "One", "x", None)
+    assert card(fs, a)["profile"] == "qwen"
+    limits.hit("w1")                                                 # a sits at a limit notice: it uses nothing
+    card(fs, a)
+    b = fs.create("Alfa", "Two", "x", None)
+    assert "queued" not in card(fs, b) and card(fs, b)["profile"] == "qwen"
 
 
 def test_the_plan_validation_is_restarted_as_a_validation_not_as_a_plan(tmp_path):
