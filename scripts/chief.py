@@ -464,15 +464,35 @@ _HEALTH: dict = {}                      # url -> (checked at, up)
 _HEALTH_LOCK = threading.Lock()
 
 
-def _probe(url: str, timeout: float = HEALTH_TIMEOUT_S) -> bool:
-    """Whether a server answers `url` at all within `timeout` seconds (no credentials are sent)."""
+_GATEWAY_DOWN = (502, 503, 504)          # what a proxy or gateway answers for a server behind it that is down
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None                                    # a redirect is an answer from this server: never follow it elsewhere
+
+
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)   # no proxy: it would answer for a dead server
+
+
+def _probe_once(url: str, timeout: float) -> bool:
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=timeout):
+        with _OPENER.open(urllib.request.Request(url, method="GET"), timeout=timeout):
             return True
-    except urllib.error.HTTPError:
-        return True                                    # it answered: a 401 or 404 still means the server is there
+    except urllib.error.HTTPError as e:
+        return e.code not in _GATEWAY_DOWN             # it answered: a 401 or 404 still means the server is there
     except (urllib.error.URLError, OSError, ValueError):
         return False                                   # refused, timed out (socket.timeout is an OSError), bad address
+
+
+def _probe(url: str, timeout: float = HEALTH_TIMEOUT_S) -> bool:
+    """Whether a server answers `url` within `timeout` seconds (no credentials, no proxy, no redirects followed). The deadline
+    is hard: the check runs in its own thread, so a name lookup that hangs (which urllib's timeout does not bound) is "down"."""
+    out = []
+    t = threading.Thread(target=lambda: out.append(_probe_once(url, timeout)), daemon=True)
+    t.start()
+    t.join(timeout + 0.5)
+    return bool(out and out[0])
 
 
 def profile_up(name: str) -> bool:
@@ -491,6 +511,22 @@ def profile_up(name: str) -> bool:
     return up
 
 
+def refresh_health() -> None:
+    """Probe, in parallel, every profile `health` URL whose result is older than half its life. The server's ticker calls it
+    outside any lock, so resolving a launch only reads the cache (a cold cache still probes once, at most HEALTH_TIMEOUT_S)."""
+    now = time.time()
+    with _HEALTH_LOCK:
+        urls = {p["health"] for p in model_profiles().values() if p.get("health")
+                and now - _HEALTH.get(p["health"], (0, False))[0] >= HEALTH_TTL_S / 2}
+    if not urls:
+        return
+    with ThreadPoolExecutor(max_workers=min(len(urls), 4)) as pool:
+        results = dict(zip(urls, pool.map(_probe, urls)))
+    with _HEALTH_LOCK:
+        for url, up in results.items():
+            _HEALTH[url] = (time.time(), up)
+
+
 def resolve_profile(model) -> tuple:
     """(model to launch, profiles skipped because they are down). A model that is not a profile comes back unchanged. For a
     profile, the first of its `fallback` chain that is up; "" when none is (Anthropic), also when a down profile has no fallback,
@@ -504,6 +540,8 @@ def resolve_profile(model) -> tuple:
             return name, skipped
         skipped.append(name)
         name = profiles[name].get("fallback", "")
+    if name and name not in profiles and name in models():   # a model of the menu (e.g. "sonnet") ends the chain on itself
+        return name, skipped
     return "", skipped
 
 

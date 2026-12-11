@@ -247,3 +247,67 @@ def test_without_resolve_nothing_changes(tmp_path):
                   route_step=lambda step, m="", kind="": ("qwen", None), slots={"qwen": 2}.get)
     _to_build(fs, fake, tmp_path, "One")
     assert calls[-1] == ("one-build", "qwen")
+
+
+# ---------------------------------------------------------------- review fixes
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_a_gateway_error_answer_is_down(status):
+    srv = _Server(status)                                  # a proxy or gateway in front of a dead server answers like this
+    try:
+        assert chief._probe(srv.url) is False
+    finally:
+        srv.close()
+
+
+def test_the_probe_ignores_proxy_settings(monkeypatch):
+    srv = _Server(401)
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")          # nothing listens there: going through it would fail
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    monkeypatch.setenv("NO_PROXY", "")
+    monkeypatch.setenv("no_proxy", "")
+    try:
+        assert chief._probe(srv.url) is True
+    finally:
+        srv.close()
+
+
+def test_the_probe_has_a_hard_deadline_whatever_blocks(monkeypatch):
+    monkeypatch.setattr(chief, "_probe_once", lambda url, timeout: time.sleep(3) or True)   # e.g. a DNS lookup that hangs
+    t = time.time()
+    assert chief._probe("http://h/", timeout=0.3) is False
+    assert time.time() - t < 1.5
+
+
+def test_refresh_health_warms_the_cache_so_resolving_never_probes(profiles, monkeypatch):
+    set_, s = profiles
+    set_({"qwen": {"settings": s, "health": HEALTH, "fallback": "qwen-portatil"},
+          "qwen-portatil": {"settings": s, "health": "http://laptop:8080/v1/models", "fallback": ""}})
+    seen = []
+    monkeypatch.setattr(chief, "_probe", lambda url, timeout=chief.HEALTH_TIMEOUT_S: seen.append(url) or url == HEALTH)
+    chief.refresh_health()
+    assert sorted(seen) == sorted([HEALTH, "http://laptop:8080/v1/models"])
+    monkeypatch.setattr(chief, "_probe", lambda *a, **k: pytest.fail("probed while resolving"))
+    assert chief.resolve_profile("qwen") == ("qwen", [])
+
+
+def test_a_fallback_may_name_a_built_in_model(profiles, monkeypatch):
+    set_, s = profiles
+    set_({"qwen": {"settings": s, "health": HEALTH, "fallback": "sonnet"}})
+    _ups(monkeypatch, {"qwen": False})
+    assert chief.resolve_profile("qwen") == ("sonnet", ["qwen"])
+
+
+def test_a_queued_phase_says_what_it_now_waits_for(tmp_path):
+    table = {"qwen": ("qwen-portatil", ["qwen"])}
+    fs, fake, calls = _world(tmp_path, table, cap={"qwen": 1, "qwen-portatil": 1})
+    _to_build(fs, fake, tmp_path, "One")                          # the PC is off: holds the laptop's only slot
+    b = _to_build(fs, fake, tmp_path, "Two")
+    assert b["queued"]["model"] == "qwen-portatil"
+    table["qwen"] = ("qwen", [])                                   # the PC is back...
+    c = _to_build(fs, fake, tmp_path, "Three")                    # ...and a newer request takes its only slot first
+    assert c["profile"] == "qwen"
+    assert fs.start_queued() == []
+    b = _get(fs, b["id"])
+    assert b["queued"]["model"] == "qwen" and b["queued"]["routed"] == "qwen"
+    assert fs.start_queued() == []
+    assert [h["event"] for h in _get(fs, b["id"])["history"]].count("waiting for qwen") == 1

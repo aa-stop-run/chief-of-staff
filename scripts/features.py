@@ -1331,6 +1331,10 @@ class Features(CheckFlow):
                 q = f["queued"]
                 target = self._resolve_model(f, q.get("routed") or q.get("model"))[0]   # its server may have gone down meanwhile
                 if self._slot_taken(fs, f, target):
+                    if target != q.get("model"):          # it now waits for another model (its server went off, or came back)
+                        self._log(f, f"waiting for {target}", q.get("stage", f["stage"]))
+                        q["model"] = target
+                        dirty = True
                     continue
                 dirty = True
                 try:

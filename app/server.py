@@ -944,6 +944,7 @@ def _ticker() -> None:
             SESSIONS.heartbeat()
             if chief.CFG.get("resume_after_limit", True):
                 FEATURES.auto_resume()
+            chief.refresh_health()                      # model profiles' servers: probed here, outside any lock
             FEATURES.start_queued()                     # phases waiting for a model profile's free slot (e.g. one local Qwen)
             FEATURES.release_held()                     # dependent parts whose earlier parts are ready start now
             FEATURES.maybe_integrate()                  # a fanned-out request whose parts are all ready: one integration request
