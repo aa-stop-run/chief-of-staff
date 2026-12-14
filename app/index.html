@@ -628,6 +628,7 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   dialog .end .btn{flex:1}
   .sbody{padding:0 14px 16px}
   .shead{position:sticky;top:0;z-index:1;margin:0 -14px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+  .ask textarea{font-size:16px;min-height:44px}
   dialog input,dialog select,dialog textarea{font-size:16px;min-width:0;max-width:100%}
   .sset .row input,.sset .smv{min-width:0}
   .sset li{flex-wrap:wrap}.sact{white-space:normal}
@@ -1113,7 +1114,9 @@ const PT = {
   "It wants to run:":"Quer correr:",
   "It wants to use {t}:":"Quer usar {t}:",
   "Its reason: {w}":"Para quê: {w}",
-  "Credentials are hidden: [removed].":"As credenciais estão escondidas: [removed].",
+  "Something that looks like a credential is hidden: [removed]. To read all of it:":"Algo que parece uma credencial está escondido: [removed]. Para leres tudo:",
+  "With these options:":"Com estas opções:",
+  "In the folder {d}":"Na pasta {d}",
   "It is too long to show whole. To read all of it:":"É demasiado longo para mostrar inteiro. Para o leres todo:",
   "If you refuse, what should it do instead? (optional)":"Se recusares, o que deve fazer em vez disso? (opcional)",
   "Allow once":"Permitir uma vez",
@@ -1867,10 +1870,20 @@ const reviewWords=kind=>kind==="analysis"
 // what a worker asks (a permission or a question): the answers to send, null until every question has an option or words
 function askAnswers(k,d){
   const out={};
-  for(const [i,q] of (k.questions||[]).entries()){
-    const v=[((d.opt||{})[i]||[]).join(", "),((d.note||{})[i]||"").trim()].filter(Boolean).join(" — ");
-    if(!v)return null;
-    out[q.question]=v;
+  for(const i of (k.questions||[]).keys()){
+    const options=(d.opt||{})[i]||[],note=((d.note||{})[i]||"").trim();
+    if(!options.length&&!note)return null;
+    out[i]={options,note};
+  }
+  return out;
+}
+// what was typed is kept for a while after its request leaves the page: one refresh without it must not lose the words
+const ASK_KEEP_MS=10*60000;
+function keepDrafts(drafts,live,now){
+  const out={};
+  for(const [k,d] of Object.entries(drafts)){
+    if(live.has(k))out[k]={...d,gone:null};
+    else if(now-(d.gone||now)<ASK_KEEP_MS)out[k]={...d,gone:d.gone||now};
   }
   return out;
 }
@@ -1949,11 +1962,12 @@ function askHtml(a){
   if(!k)return `<section class="ask">${head}<p>${tt("The Chief does not know what it is asking (it was started before this version, or the prompt is of another kind). Look at its screen, and answer in a terminal on that machine:")} ${cp("claude attach "+a.worker)}</p>
     ${d.term===null?"":`<pre>${esc(d.term)}</pre>`}<div class="acts">${btn("term",d.term===null?"Show its screen":"Refresh its screen","")}${stop}</div></section>`;
   if(k.kind==="question")return `<section class="ask">${head}${k.questions.map((q,i)=>`<fieldset><legend>${esc(q.question)}</legend>
-      ${q.options.map(o=>`<label class="opt"><input type="${q.multi?"checkbox":"radio"}" name="ask-${id}-${i}" data-askopt="${i}" data-id="${id}" value="${esc(o.label)}"${(d.opt[i]||[]).includes(o.label)?" checked":""}> <span><b>${esc(o.label)}</b> ${esc(o.description)}</span></label>`).join("")}
+      ${q.options.map((o,n)=>`<label class="opt"><input type="${q.multi?"checkbox":"radio"}" name="ask-${id}-${i}" data-askopt="${i}" data-id="${id}" value="${n}"${(d.opt[i]||[]).includes(n)?" checked":""}> <span><b>${esc(o.label)}</b> ${esc(o.description)}</span></label>`).join("")}
       <textarea rows="1" maxlength="1500" data-asknote="${i}" data-id="${id}" aria-label="${esc(tt("Your own words (optional)"))}" placeholder="${esc(tt("Your own words (optional)"))}">${esc(d.note[i]||"")}</textarea></fieldset>`).join("")}
     <div class="acts">${btn("answer","Send the answer","pri")}${stop}</div></section>`;
-  return `<section class="ask">${head}<p>${k.tool==="Bash"||k.tool==="PowerShell"?tt("It wants to run:"):esc(tt("It wants to use {t}:",{t:k.tool}))}</p><pre>${esc(k.what)}</pre>
-    ${k.why?`<p>${esc(tt("Its reason: {w}",{w:k.why}))}</p>`:""}${k.hidden?`<p class="cnote2">${tt("Credentials are hidden: [removed].")}</p>`:""}${k.cut?`<p class="cnote2 warn">${tt("It is too long to show whole. To read all of it:")} ${cp("claude attach "+a.worker)}</p>`:""}
+  return `<section class="ask">${head}<p>${k.tool==="Bash"||k.tool==="PowerShell"?tt("It wants to run:"):esc(tt("It wants to use {t}:",{t:k.tool}))}</p><pre>${esc(k.what)}</pre>${k.also?`<p>${tt("With these options:")}</p><pre>${esc(k.also)}</pre>`:""}
+    ${k.cwd?`<p class="cnote2">${esc(tt("In the folder {d}",{d:k.cwd}))}</p>`:""}
+    ${k.why?`<p>${esc(tt("Its reason: {w}",{w:k.why}))}</p>`:""}${k.hidden?`<p class="cnote2">${tt("Something that looks like a credential is hidden: [removed]. To read all of it:")} ${cp("claude attach "+a.worker)}</p>`:""}${k.cut?`<p class="cnote2 warn">${tt("It is too long to show whole. To read all of it:")} ${cp("claude attach "+a.worker)}</p>`:""}
     ${msg("If you refuse, what should it do instead? (optional)")}
     <div class="acts">${btn("allow","Allow once","pri")}${btn("deny","Refuse","")}${stop}</div></section>`;
 }
@@ -1961,7 +1975,7 @@ function renderAsks(force){
   const list=asksOf(S.alerts),key=asksKey(S.alerts)+"|"+LANG,el=$("asks");
   if(!force&&key===ASKS.key)return;            // nothing new is asked: what the user is typing is left alone
   ASKS.key=key;
-  const live=new Set(list.map(a=>a.key));for(const k of Object.keys(ASKS.draft))if(!live.has(k))delete ASKS.draft[k];
+  ASKS.draft=keepDrafts(ASKS.draft,new Set(list.map(a=>a.key)),Date.now());
   const ae=document.activeElement,ds=ae&&el.contains(ae)?ae.dataset:null,at=ds&&ae.selectionStart;
   const sel=!ds?"":ds.askmsg?`[data-askmsg="${CSS.escape(ds.askmsg)}"]`:ds.asknote?`[data-asknote="${CSS.escape(ds.asknote)}"][data-id="${CSS.escape(ds.id)}"]`:"";
   el.innerHTML=list.map(askHtml).join("");
@@ -3342,7 +3356,7 @@ $("asks").addEventListener("input",e=>{
   const t=e.target,ds=t.dataset;
   if(ds.askmsg)askDraft(ds.askmsg).msg=t.value;
   else if(ds.asknote)askDraft(ds.id).note[ds.asknote]=t.value;
-  else if(ds.askopt)askDraft(ds.id).opt[ds.askopt]=[...$("asks").querySelectorAll(`input[name="${CSS.escape(t.name)}"]:checked`)].map(x=>x.value);
+  else if(ds.askopt)askDraft(ds.id).opt[ds.askopt]=[...$("asks").querySelectorAll(`input[name="${CSS.escape(t.name)}"]:checked`)].map(x=>+x.value);
 });
 $("asks").addEventListener("click",async e=>{
   const b=e.target.closest("[data-askdo]");if(!b)return;
@@ -3350,7 +3364,7 @@ $("asks").addEventListener("click",async e=>{
   const d=askDraft(a.key);let path=a.ask?`/api/asks/${encodeURIComponent(a.ask.id)}/answer`:"",body={};
   if(act==="stop"){if(!armed(b,tt("This stops the worker; its request can then be tried again.")))return;path=`/api/workers/${encodeURIComponent(a.worker)}/stop`;}
   else if(act==="answer"){const x=askAnswers(a.ask,d);if(!x){toast(tt("Answer every question first."),true);return;}body={decision:"allow",answers:x};}
-  else if(act==="allow"){if(a.ask.cut&&!armed(b,tt("You are not seeing the whole command.")))return;body={decision:"allow"};}
+  else if(act==="allow"){if((a.ask.cut||a.ask.hidden)&&!armed(b,tt("You are not seeing the whole command.")))return;body={decision:"allow"};}
   else if(act==="deny")body={decision:"deny",message:d.msg};
   b.disabled=true;
   try{

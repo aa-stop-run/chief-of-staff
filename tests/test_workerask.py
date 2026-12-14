@@ -23,13 +23,12 @@ QUESTIONS = [{"question": "Which colour?", "header": "Colour", "multiSelect": Fa
 ASK = {**BASH, "tool_name": "AskUserQuestion", "tool_input": {"questions": QUESTIONS}}
 
 
-def put(folder, event=BASH, age=0):
-    rid = wa.submit(folder, event)
-    if age:
-        p = wa.request_file(folder, rid)
-        d = json.loads(p.read_text(encoding="utf-8"))
-        p.write_text(json.dumps({**d, "at": d["at"] - age}), encoding="utf-8")
-    return rid
+def put(folder, event=BASH):
+    return wa.submit(folder, event)
+
+
+def beat(folder, rid, at):
+    os.utime(wa.request_file(folder, rid), (at, at))
 
 
 def test_the_dashboard_sees_the_whole_command_without_its_secrets(tmp_path):
@@ -52,13 +51,62 @@ def test_a_question_comes_with_its_options(tmp_path):
     assert v["kind"] == "question" and v["questions"][0]["options"][1]["label"] == "Blue"
 
 
-def test_only_a_worker_that_is_waiting_shows_its_request_and_old_ones_are_dropped(tmp_path):
-    old = put(tmp_path, age=wa.GRACE_S + 5)
-    assert wa.pending(tmp_path, None) and wa.request_file(tmp_path, old).exists()       # claude did not answer: nothing is dropped
-    assert wa.pending(tmp_path, {"7de46424": "working"}) == []                          # answered in the terminal, or the worker ended
-    assert not wa.request_file(tmp_path, old).exists()
-    new = put(tmp_path)
-    assert wa.pending(tmp_path, {"7de46424": "working"}) == [] and wa.request_file(tmp_path, new).exists()   # its state may be a moment late
+def test_a_request_goes_only_after_its_worker_was_seen_not_waiting_for_a_whole_minute(tmp_path):
+    rid, t = put(tmp_path), time.time()
+
+    def look(states, at):
+        beat(tmp_path, rid, at)
+        return len(wa.pending(tmp_path, states, now=at))
+    waiting, busy = {"7de46424": "blocked"}, {"7de46424": "working"}
+    assert look(waiting, t + 600) == 1 and look({}, t + 601) == 0                       # one odd reading of an old request changes nothing
+    assert look(waiting, t + 605) == 1
+    assert look(busy, t + 610) == 0 and look(None, t + 660) == 1                        # claude did not answer: nothing is judged
+    assert look(busy, t + 700) == 0 and look(busy, t + 750) == 0 and wa.request_file(tmp_path, rid).exists()
+    look(busy, t + 765)
+    assert not wa.request_file(tmp_path, rid).exists()
+
+
+def test_a_request_whose_hook_died_is_not_offered(tmp_path):
+    rid = put(tmp_path)
+    beat(tmp_path, rid, time.time() - wa.STALE_S - 5)
+    assert wa.pending(tmp_path, {"7de46424": "blocked"}) == [] and wa.request_file(tmp_path, rid).exists()
+    beat(tmp_path, rid, time.time())                                                    # the machine slept: its hook is back
+    assert len(wa.pending(tmp_path, {"7de46424": "blocked"})) == 1
+
+
+def test_one_bad_file_never_hides_the_others(tmp_path, monkeypatch):
+    for i, text in enumerate(("{}", '{"input":{}}', "x", json.dumps({"id": "7de46424-1000000004", "tool": "Bash", "input": {"command": 5}, "at": 1}))):
+        (tmp_path / f"7de46424-100000000{i + 1}.json").write_text(text, encoding="utf-8")
+    put(tmp_path, {**ASK, "tool_input": {"questions": 5}})
+    put(tmp_path)
+    assert "docker run" in wa.pending(tmp_path, {"7de46424": "blocked"})[-1]["what"]
+    monkeypatch.setattr(wa.Path, "unlink", lambda *a, **k: (_ for _ in ()).throw(PermissionError()))
+    wa.pending(tmp_path, {}, now=time.time() + 500)
+    assert wa.pending(tmp_path, {}, now=time.time() + 5000) == []
+
+
+def test_what_a_dead_hook_left_is_swept(tmp_path):
+    for name in ("7de46424-1000000001.answer", "7de46424-1000000001.taken", "x.tmp"):
+        (tmp_path / name).write_text("secret", encoding="utf-8")
+    wa.pending(tmp_path, {}, now=time.time() + wa.LEFTOVER_S + 60)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_everything_that_decides_what_happens_is_shown(tmp_path):
+    put(tmp_path, {**BASH, "tool_input": {"command": "make", "dangerouslyDisableSandbox": True}})
+    put(tmp_path, {**BASH, "tool_name": "mcp__ssh__exec", "tool_input": {"host": "production", "command": "systemctl restart app"}})
+    a, b = wa.pending(tmp_path, {"7de46424": "blocked"})
+    assert a["what"] == "make" and "dangerouslyDisableSandbox" in a["also"] and a["cwd"] == "/p/w"
+    assert "production" in b["what"] and "systemctl restart app" in b["what"]
+
+
+def test_a_secret_in_a_question_is_hidden_but_the_answer_keeps_the_real_option(tmp_path):
+    q = [{"question": "Use TOKEN=hunter2hunter2?", "options": [{"label": "password=hunter2hunter2"}, {"label": ""}, {"label": "No"}]}]
+    rid = put(tmp_path, {**ASK, "tool_input": {"questions": q}})
+    (v,) = wa.pending(tmp_path, {"7de46424": "blocked"})
+    assert "hunter2" not in json.dumps(v) and len(v["questions"][0]["options"]) == 2
+    wa.decide(tmp_path, rid, {"decision": "allow", "answers": {"0": {"options": [0], "note": ""}}})
+    assert decision(tmp_path, rid)["updatedInput"]["answers"] == {"Use TOKEN=hunter2hunter2?": "password=hunter2hunter2"}
 
 
 def decision(folder, rid):
@@ -67,8 +115,8 @@ def decision(folder, rid):
 
 def test_allow_and_deny(tmp_path):
     a, b = put(tmp_path), put(tmp_path)
-    wa.answer(tmp_path, a, {"decision": "allow"})
-    wa.answer(tmp_path, b, {"decision": "deny", "message": "Use port 9000"})
+    wa.decide(tmp_path, a, {"decision": "allow"})
+    wa.decide(tmp_path, b, {"decision": "deny", "message": "Use port 9000"})
     assert decision(tmp_path, a) == {"behavior": "allow"}
     assert decision(tmp_path, b)["behavior"] == "deny" and "Use port 9000" in decision(tmp_path, b)["message"]
     assert wa.pending(tmp_path, {"7de46424": "blocked"}) == []                          # answered: not asked again
@@ -76,28 +124,75 @@ def test_allow_and_deny(tmp_path):
 
 def test_a_question_is_answered_with_the_users_words(tmp_path):
     rid = put(tmp_path, ASK)
-    with pytest.raises(ValueError):
-        wa.answer(tmp_path, rid, {"decision": "allow"})                                 # no answer given
-    with pytest.raises(ValueError):
-        wa.answer(tmp_path, rid, {"decision": "allow", "answers": {"Something else?": "x"}})
-    wa.answer(tmp_path, rid, {"decision": "allow", "answers": {"Which colour?": "Blue, a dark one"}})
-    assert decision(tmp_path, rid) == {"behavior": "allow", "updatedInput": {"questions": QUESTIONS, "answers": {"Which colour?": "Blue, a dark one"}}}
+    for bad in (None, {}, {"0": {}}, {"0": {"options": [2]}}, {"0": {"options": ["Blue"]}}, {"0": {"options": [True]}}, {"0": {"note": 4}}):
+        with pytest.raises(ValueError):
+            wa.decide(tmp_path, rid, {"decision": "allow", "answers": bad})
+    wa.decide(tmp_path, rid, {"decision": "allow", "answers": {"0": {"options": [1], "note": " a dark one "}}})
+    assert decision(tmp_path, rid) == {"behavior": "allow", "updatedInput": {"questions": QUESTIONS, "answers": {"Which colour?": "Blue — a dark one"}}}
+
+
+def test_the_same_question_twice_keeps_both_answers(tmp_path):
+    rid = put(tmp_path, {**ASK, "tool_input": {"questions": QUESTIONS * 2}})
+    wa.decide(tmp_path, rid, {"decision": "allow", "answers": {"0": {"options": [0]}, "1": {"note": "two"}}})
+    assert decision(tmp_path, rid)["updatedInput"]["answers"] == {"Which colour?": "Red; two"}
+
+
+def test_an_answer_nobody_takes_is_withdrawn_and_said(tmp_path):
+    rid = put(tmp_path)
+    with pytest.raises(ValueError, match="did not take"):
+        wa.answer(tmp_path, rid, {"decision": "allow"}, wait_s=0.3)
+    assert not wa.answer_file(tmp_path, rid).exists() and len(wa.pending(tmp_path, {"7de46424": "blocked"})) == 1
+
+
+def _log(path, *entries):
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write("".join(json.dumps(x) + "\n" for x in entries))
+
+
+def _use(i):
+    return {"message": {"content": [{"type": "tool_use", "id": i, "name": "Bash", "input": BASH["tool_input"]}]}}
+
+
+def _done(i):
+    return {"message": {"content": [{"type": "tool_result", "tool_use_id": i, "content": "ok"}]}}
+
+
+def test_a_call_answered_in_the_terminal_ends_its_hook(tmp_path):
+    """Claude Code logs the call BEFORE it asks, and the result after it ran (seen in a real log)."""
+    log, asks = tmp_path / "log.jsonl", tmp_path / "asks"
+    _log(log, "odd", _use("t0"), _done("t0"), _use("t1"))                               # t0: the same command, allowed earlier
+    p = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "workerask.py"), str(asks)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    p.stdin.write(json.dumps({**BASH, "transcript_path": str(log)}).encode("utf-8"))
+    p.stdin.close()
+    time.sleep(wa.BEAT_S + 2)
+    assert p.poll() is None and len(wa.pending(asks, None)) == 1                        # still waiting
+    _log(log, _done("t1"))
+    assert p.wait(timeout=wa.BEAT_S + 5) == 0 and p.stdout.read() == b"" and list(asks.iterdir()) == []
+    p.stdout.close()
+
+
+def test_a_backup_never_copies_what_workers_ask(tmp_path):
+    import home
+    put(tmp_path / "state" / "asks")
+    (tmp_path / "state" / "features.json").write_text("{}", encoding="utf-8")
+    d = home.backup(tmp_path, "t")
+    assert (d / "state" / "features.json").is_file() and not (d / "state" / "asks").exists()
 
 
 @pytest.mark.parametrize("rid", ["", "../x", "7de46424-1", "7de46424-12345/..", None])
 def test_an_unknown_request_is_refused(tmp_path, rid):
     with pytest.raises(ValueError):
-        wa.answer(tmp_path, rid, {"decision": "allow"})
+        wa.decide(tmp_path, rid, {"decision": "allow"})
 
 
 def test_a_bad_or_second_answer_is_refused(tmp_path):
     rid = put(tmp_path)
     for body in ({}, {"decision": "always"}, {"decision": "deny", "message": "x" * 5000}, {"decision": "deny", "message": 3}):
         with pytest.raises(ValueError):
-            wa.answer(tmp_path, rid, body)
-    wa.answer(tmp_path, rid, {"decision": "deny"})
+            wa.decide(tmp_path, rid, body)
+    wa.decide(tmp_path, rid, {"decision": "deny"})
     with pytest.raises(ValueError):
-        wa.answer(tmp_path, rid, {"decision": "allow"})
+        wa.decide(tmp_path, rid, {"decision": "allow"})
 
 
 def hook(folder, stdin, **kw):
@@ -199,9 +294,10 @@ def route(s, path, body):
     return h._route(path, body)
 
 
-def test_the_answer_route(server, tmp_path):
+def test_the_answer_route(server, tmp_path, monkeypatch):
     from features import FeatureError
     rid = put(tmp_path / "asks")
+    monkeypatch.setattr(wa, "answer", wa.decide)                                        # no hook here to take it
     assert route(server, f"/api/asks/{rid}/answer", {"decision": "allow"}) == {"ok": True}
     assert decision(tmp_path / "asks", rid) == {"behavior": "allow"}
     with pytest.raises(FeatureError):
@@ -224,3 +320,15 @@ def test_the_terminal_is_shown_readable_and_without_secrets(server, monkeypatch)
     text = server.chief.worker_terminal("7de46424")
     assert "Bash command" in text and "Do you want to proceed?" in text and "hunter2" not in text and "\x1b" not in text
     assert server.chief.worker_terminal("11112222") is None
+
+
+def test_alerts_stay_as_they_were_while_claude_cannot_be_asked(server, monkeypatch):
+    old = [{"key": "ask:a", "ask": {"id": "a"}}, {"key": "ask:b", "ask": {"id": "b"}}, {"key": "failed:x"}]
+    monkeypatch.setattr(server, "_last_alerts", old)
+    assert server._alerts_now(None, [], [], [{"id": "a"}]) == ([old[0], old[2]], [])    # b was answered meanwhile
+
+
+def test_a_secret_broken_over_two_screen_lines_is_hidden(server, monkeypatch):
+    raw = "\x1b[1;1HJWT_SECRET=hunter2hunt\x1b[2;1Her2hunter2 run\x1b[3;1HDo you want to proceed?"
+    monkeypatch.setattr(server.chief.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, raw, ""))
+    assert "er2hunter2" not in server.chief.worker_terminal("7de46424")

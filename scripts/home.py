@@ -90,7 +90,7 @@ def backup(home: Path, tag: str) -> Path:
         if (Path(home) / name).is_file():
             shutil.copy2(Path(home) / name, dest / name)
     if state_dir(home).is_dir():
-        shutil.copytree(state_dir(home), dest / "state", ignore=shutil.ignore_patterns("work"))
+        shutil.copytree(state_dir(home), dest / "state", ignore=shutil.ignore_patterns("work", "asks"))     # asks: raw commands of workers waiting now
     return dest
 
 

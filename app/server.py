@@ -146,6 +146,7 @@ def _untrusted(path, name, kind, message) -> None:
 
 chief.UNTRUSTED_HOOK = _untrusted   # a refused launch raises an alert
 _auto_trust_state()
+_last_alerts: list = []
 ALERTS = Alerts()                           # a worker stuck on a prompt or a failed request, once it has lasted a few minutes
 PROPOSALS = Proposals(chief.STATE)          # requests that workers suggested; only the user turns one into a request
 
@@ -545,8 +546,7 @@ def _build_state_uncached() -> dict:
     state["plan"] = _plan_block(LEDGER.load())
     state["limits"] = _limited_workers(sess or [])
     states = None if sess is None else {s["id"]: chief.session_state(s) for s in sess}
-    shown, fresh = ALERTS.update(Alerts.items(askers, in_scope, workerask.pending(chief.STATE / "asks", states)))
-    state["alerts"] = shown
+    state["alerts"], fresh = _alerts_now(sess, askers, in_scope, workerask.pending(chief.STATE / "asks", states))
     if chief.vault_enabled() and not DEMO and not trust.is_trusted(chief.VAULT):
         # `claude --bg --add-dir <vault>` is refused until the user trusts it: say so now, not after the first worker has failed
         TRUST.add(chief.VAULT, "Vault", "vault", "Claude Code does not trust the vault folder")
@@ -556,6 +556,17 @@ def _build_state_uncached() -> dict:
     state["session"] = _session_summary(cur, in_scope)
     state["ui"] = str((APP / "index.html").stat().st_mtime_ns)
     return state
+
+
+def _alerts_now(sess, workers: list, requests: list, asks: list) -> tuple:
+    """(alerts to show, those that are new). While claude cannot be asked every worker reads as finished, so nothing is judged: the last
+    alerts stay, less the requests answered since."""
+    global _last_alerts
+    if sess is None:
+        waiting = {a["id"] for a in asks}
+        return [a for a in _last_alerts if "ask" not in a or a["ask"]["id"] in waiting], []
+    _last_alerts, fresh = ALERTS.update(Alerts.items(workers, requests, asks))
+    return _last_alerts, fresh
 
 
 def _token_ok(query: dict, headers=None) -> bool:

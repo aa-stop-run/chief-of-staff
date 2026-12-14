@@ -43,6 +43,7 @@ PAIRS = [
     ("the answer is allow or deny", "a resposta é permitir ou recusar"),
     ("the explanation is too long (at most 2000 characters)", "a explicação é demasiado longa (no máximo 2000 caracteres)"),
     ("answer every question (at most 2000 characters each)", "responde a todas as perguntas (no máximo 2000 caracteres cada)"),
+    ("the worker did not take the answer: answer it in its terminal, or stop it", "o worker não recebeu a resposta: responde no terminal dele, ou pára-o"),
     ("the worker could not be stopped: it may have ended already", "não foi possível parar o worker: pode já ter terminado"),
     ("that folder is not waiting for your trust", "essa pasta não está à espera da tua confiança"),
     ("the folder does not exist", "a pasta não existe"),

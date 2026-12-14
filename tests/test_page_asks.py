@@ -14,12 +14,23 @@ def js(x):
 
 @pytest.mark.parametrize("draft,want", [
     ({}, None),
-    ({"opt": {"0": ["Red"]}}, None),                                                                     # one of two answered
-    ({"opt": {"0": ["Red"], "1": ["S", "M"]}}, {"Colour?": "Red", "Sizes?": "S, M"}),
-    ({"opt": {"0": ["Blue"]}, "note": {"0": " a dark one ", "1": "none of them"}}, {"Colour?": "Blue — a dark one", "Sizes?": "none of them"}),
+    ({"opt": {"0": [0]}}, None),                                                                         # one of two answered
+    ({"opt": {"0": [0], "1": [0, 1]}}, {"0": {"options": [0], "note": ""}, "1": {"options": [0, 1], "note": ""}}),
+    ({"opt": {"0": [1]}, "note": {"0": " a dark one ", "1": "none"}}, {"0": {"options": [1], "note": "a dark one"}, "1": {"options": [], "note": "none"}}),
 ])
 def test_every_question_needs_an_option_or_words(draft, want):
     assert call(f"askAnswers({js(Q)},{js(draft)})") == want
+
+
+def test_typed_words_survive_a_refresh_without_the_request():
+    once = call("keepDrafts({a:{msg:'hi'}},new Set(),1000)")
+    assert once["a"]["msg"] == "hi"
+    assert call(f"keepDrafts({js(once)},new Set(['a']),5000)") == {"a": {"msg": "hi", "gone": None}}
+    assert call(f"keepDrafts({js(once)},new Set(),1000+ASK_KEEP_MS)") == {}
+
+
+def test_a_hidden_or_cut_command_needs_a_second_click():
+    assert "(a.ask.cut||a.ask.hidden)&&!armed(" in SRC
 
 
 def test_the_block_is_drawn_again_only_when_what_is_asked_changes():
@@ -36,5 +47,5 @@ def test_each_new_request_is_announced_once():
 
 def test_what_a_worker_wrote_is_always_escaped():
     body = SRC[SRC.index("function askHtml("):SRC.index("function renderAsks(")]
-    for raw in ("${k.what}", "${k.why}", "${a.title}", "${o.label}", "${o.description}", "${q.question}", "${k.tool}", "${a.name}", "${a.worker}"):
+    for raw in ("${k.what}", "${k.why}", "${k.also}", "${k.cwd}", "${a.title}", "${o.label}", "${o.description}", "${q.question}", "${k.tool}", "${a.name}", "${a.worker}"):
         assert raw not in body

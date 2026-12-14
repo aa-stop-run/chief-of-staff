@@ -37,6 +37,7 @@ import control
 import finish
 import workerask
 import home
+import masking
 import migrations
 import planusage
 import trust
@@ -1460,8 +1461,10 @@ def worker_terminal(worker_id) -> "str | None":
                            creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return None
+    if r.returncode != 0:
+        return None
     text = _ESCAPE.sub("", _CURSOR_MOVE.sub("\n", _CURSOR_RIGHT.sub(" ", (r.stdout or "").replace("\r", "\n"))))
-    lines = [ln.rstrip() for ln in workerask.SECRET_RE.sub("[removed]", text).splitlines()]
+    lines = [ln.rstrip() for ln in re.sub(r"(\[removed\]\n\s*)\S+", r"\1[removed]", masking.mask(text)[0]).splitlines()]   # a long value goes on in the next line
     return "\n".join([ln for ln in lines if len(ln.strip()) > 3][-TERMINAL_LINES:])
 
 
