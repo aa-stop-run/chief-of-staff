@@ -52,3 +52,89 @@ def test_closed_is_over():
 def test_what_never_lands(f):
     assert landing.candidate(f) is False
     assert landing.step(f, fin(), True) == ""
+
+
+# ---- what Features remembers ----
+GOOD = {"ok": True, "merged": True, "pushed": False, "steps": ["merged"], "error": ""}
+
+
+def finished(tmp_path, result=GOOD, installable=True):
+    from test_integrate import _done_request
+    fs, fid = _done_request(tmp_path, lambda *a: result)
+    fs._installable = lambda path: installable
+    return fs, fid
+
+
+def stored(fs, fid):
+    return fs._get(fs._load(), fid)
+
+
+def test_integrating_leaves_the_install_to_decide(tmp_path):
+    fs, fid = finished(tmp_path)
+    f = fs.integrate(fid, {})
+    assert f["landing"] == "install" and isinstance(f["landed_at"], float)
+    assert stored(fs, fid)["landing"] == "install"
+
+
+def test_a_project_that_cannot_be_installed_is_over_once_integrated(tmp_path):
+    fs, fid = finished(tmp_path, installable=False)
+    assert fs.integrate(fid, {})["landing"] == "closed"
+
+
+def test_the_constructor_takes_the_question_and_without_it_nothing_is_installable(tmp_path):
+    from features import Features
+    assert Features(tmp_path, None, None)._installable("/p/alfa") is False
+    assert Features(tmp_path, None, None, installable=lambda p: p == "/p/alfa")._installable("/p/alfa") is True
+
+
+def test_a_failed_integration_changes_no_step(tmp_path):
+    from features import FeatureError
+    fs, fid = finished(tmp_path, {"ok": False, "steps": [], "error": "conflict"})
+    with pytest.raises(FeatureError):
+        fs.integrate(fid, {})
+    assert "landing" not in stored(fs, fid)
+
+
+def test_the_user_ends_it_without_integrating(tmp_path):
+    fs, fid = finished(tmp_path)
+    f = fs.skip_landing(fid, "integrate")
+    assert f["landing"] == "closed" and f["history"][-1]["event"] == "finished without integrating"
+
+
+def test_the_user_ends_it_without_installing(tmp_path):
+    fs, fid = finished(tmp_path)
+    fs.integrate(fid, {})
+    f = fs.skip_landing(fid, "install")
+    assert f["landing"] == "closed" and f["history"][-1]["event"] == "finished without installing"
+
+
+def test_only_the_step_that_is_missing_can_be_ended(tmp_path):
+    from features import FeatureError
+    fs, fid = finished(tmp_path)
+    for step in ("install", "", "closed"):
+        with pytest.raises(FeatureError):
+            fs.skip_landing(fid, step)
+    fs.integrate(fid, {})
+    with pytest.raises(FeatureError):            # an old page still showing the integrate step
+        fs.skip_landing(fid, "integrate")
+    fs.skip_landing(fid, "install")
+    with pytest.raises(FeatureError):
+        fs.skip_landing(fid, "install")
+
+
+def test_integrating_later_reopens_the_install(tmp_path):
+    fs, fid = finished(tmp_path)
+    fs.skip_landing(fid, "integrate")
+    assert fs.integrate(fid, {})["landing"] == "install"
+
+
+def test_one_install_closes_every_request_integrated_before_it(tmp_path):
+    fs, fid = finished(tmp_path)
+    base = stored(fs, fid)
+    rows = [{**base, "id": i, "path": p, "landing": "install", "landed_at": float(at), "history": list(base["history"])}
+            for i, p, at in (("a-1", "/p/alfa", 10), ("a-2", "/p/alfa", 30), ("b-1", "/p/beta", 10))]
+    fs._save(rows)
+    assert fs.installed("/p/alfa", 20.0) == 1
+    by_id = {f["id"]: f for f in fs._load()}
+    assert [by_id[i]["landing"] for i in ("a-1", "a-2", "b-1")] == ["closed", "install", "install"]
+    assert by_id["a-1"]["history"][-1]["event"] == "installed" and by_id["b-1"]["history"][-1]["event"] != "installed"

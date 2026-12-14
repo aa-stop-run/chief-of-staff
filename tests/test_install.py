@@ -3,6 +3,7 @@
 folder, with a local bare repository as the remote; the install step itself is a recorded fake."""
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -366,3 +367,15 @@ def test_a_container_started_from_another_folder_blocks_a_compose_install(proj):
                                for x in p["problems"])
     p = install.plan(root, {"command": ["./deploy.sh"], "timeout": 60}, conflicts=lambda path: clash)
     assert p["ok"]                                    # with its own command the project says where it really runs
+
+
+@pytest.mark.parametrize("rc", [0, 1])
+def test_the_result_says_when_the_install_started(proj, rc):
+    root, _ = proj
+    before, at_run = time.time(), []
+    runner = Runner(rc=rc)
+    ins = _installer(lambda cmd, **kw: at_run.append(time.time()) or runner(cmd, **kw))
+    p = install.plan(root, {})
+    ins.start(root, p, p["expect"])
+    last = ins.status(root)["last"]
+    assert before <= last["started"] <= at_run[0] <= last["at"]

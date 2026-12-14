@@ -7,6 +7,7 @@ a plan that left no questions («run until the review»). The last phase is alwa
 """
 import itertools
 import json
+import os
 import re
 import shutil
 import sys
@@ -22,6 +23,7 @@ import decisions
 import engine
 import fanout
 import gates
+import landing
 import pipelines
 import prompt_refs
 import prompts
@@ -38,6 +40,10 @@ def _warn(message: str) -> None:
     """A failure the flow survives: say so on the server's console, with the traceback, instead of hiding it."""
     print(f"[features] {message}", file=sys.stderr)
     traceback.print_exc(file=sys.stderr)
+
+
+def _folder_key(path) -> str:
+    return os.path.normcase(str(Path(path))) if path else ""
 
 
 STAGES = ("spec", "plan", "build", "review")      # the artifact versions every request starts counting (the concept's starts when it is used)
@@ -151,7 +157,7 @@ class Features(CheckFlow):
     def __init__(self, root, launcher, is_active, grace_s: int = 0, is_busy=None, on_release=None,
                  auto_review: bool = False, committer=None, publisher=None, note_lang: str = "English", has_vault: bool = True,
                  session=None, on_launch=None, limit=None, route=None, tools=None, route_step=None, tools_for_step=None,
-                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, resolve=None):
+                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, resolve=None, installable=None):
         """is_active: the worker session exists; is_busy: it is really working (defaults to is_active).
 
         A worker may finish the phase and keep the session open waiting for input: active, but not busy."""
@@ -181,6 +187,7 @@ class Features(CheckFlow):
         self._live_known = live_known or (lambda: True)   # False while the host cannot ask Claude Code for its sessions
         self._cleaner = cleaner          # cleaner(project_path, worktree, branch, force) -> (ok, info): removes what a request left in git
         self._integrator = integrator    # integrator(project_path, worktree, branch, expect|None) -> plan dict (None) or result dict
+        self._installable = installable or (lambda path: False)   # installable(project_path) -> can the project be installed on this machine?
         self._lock = threading.RLock()
 
     # ---- persistence ----
@@ -1175,6 +1182,8 @@ class Features(CheckFlow):
             res = self._integrator(f["path"], self._dir(fid) / "work", f"feat/{fid}", expect)
             if res["ok"]:
                 self._log(f, "integrated", f["stage"], "; ".join(res["steps"]))
+                f["landing"] = landing.INSTALL if self._installable(f["path"]) else landing.CLOSED
+                f["landed_at"] = time.time()
             else:
                 done = ("; ".join(res["steps"]) + "; ") if res["steps"] else ""
                 self._log(f, "integration failed", f["stage"], done + res["error"])
@@ -1191,6 +1200,34 @@ class Features(CheckFlow):
         if not any(h["event"] == "committed" for h in f["history"]):
             raise FeatureError("the pipeline did not commit this request: there is nothing to integrate")
         return f
+
+    # ---- landing: the card stays until its work is integrated and installed, or the user ends it there (scripts/landing.py) ----
+    def skip_landing(self, fid: str, step: str) -> dict:
+        """The user ends a finished request without its missing step. Nothing is removed from the project's repo."""
+        with self._lock:
+            fs = self._load()
+            f = self._get(fs, fid)
+            waiting = landing.INSTALL if f.get("landing") == landing.INSTALL else landing.INTEGRATE
+            if not landing.candidate(f) or step != waiting:
+                raise FeatureError("this request is not waiting for that step: reload the page")
+            f["landing"] = landing.CLOSED
+            self._log(f, "finished without installing" if step == landing.INSTALL else "finished without integrating", f["stage"])
+            self._save(fs)
+            return f
+
+    def installed(self, path: str, started: float) -> int:
+        """The project in `path` was installed by an install that began at `started`: close every request integrated before it.
+        One integrated later is not in what was installed, so it keeps waiting. Returns how many were closed."""
+        where = _folder_key(path)
+        with self._lock:
+            fs = self._load()
+            hit = [f for f in fs if f.get("landing") == landing.INSTALL and _folder_key(f.get("path")) == where and f.get("landed_at", 0) <= started]
+            for f in hit:
+                f["landing"] = landing.CLOSED
+                self._log(f, "installed", f["stage"])
+            if hit:
+                self._save(fs)
+            return len(hit)
 
     # ---- archive of the approved specs and plans ----
     def _archive_target(self, f: dict, stage: str):

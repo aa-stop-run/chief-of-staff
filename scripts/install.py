@@ -159,7 +159,8 @@ class Installer:
         self.other_busy, self.on_done = other_busy, on_done
         self._lock = threading.Lock()
         self._busy: dict = {}       # path -> method running now
-        self._last: dict = {}       # path -> {method, ok, steps, output, at}
+        self._last: dict = {}       # path -> {method, ok, steps, output, started, at}
+        self._started: dict = {}    # path -> when the running install began
         self._done: dict = {}
 
     def busy(self, path) -> str | None:
@@ -187,11 +188,13 @@ class Installer:
             if key in self._busy:
                 raise ValueError("this project is already being installed")
             self._busy[key] = method or "update"          # marked BEFORE asking Docker: Stacks.start does the same, so
+            self._started[key] = time.time()
             self._done[key] = threading.Event()             # two simultaneous clicks cannot both pass
         other = self.other_busy(key)
         if other:
             with self._lock:
                 self._busy.pop(key, None)
+                self._started.pop(key, None)
                 done = self._done.pop(key, None)
             if done:
                 done.set()
@@ -242,7 +245,8 @@ class Installer:
 
     def _finish(self, key: str, result: dict) -> None:
         with self._lock:
-            self._last[key] = {**result, "at": time.time()}
+            now = time.time()
+            self._last[key] = {**result, "started": self._started.pop(key, now), "at": now}
             self._busy.pop(key, None)
             done = self._done.pop(key, None)
         try:
