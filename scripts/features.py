@@ -384,6 +384,7 @@ class Features(CheckFlow):
                 continue
             counts = {"fixes": r.get(f"{st['id']}:blocked", 0), "retries": r.get(f"{st['id']}:unknown", 0)}
             if st.get("phase") in SUBCHECKS:
+                counts["fixes"] += r.get(f"{st['id']}:clean", 0)
                 self._sv(f, st["phase"]).update(counts)
             elif st.get("phase") == "review":
                 f.setdefault("auto", {}).update(counts)
@@ -969,6 +970,10 @@ class Features(CheckFlow):
         self._log(f, "automatic fixes" if automatic else "fixes requested", "review", comment)
         p = self._pipe(f)[0]
         cur = self._stage_step(f)
+        if cur and not automatic:                  # you asked: the automatic rounds start again
+            for v in ("blocked", "unknown", "clean"):
+                self._rounds(f).pop(f"{cur['id']}:{v}", None)
+            self._mirror(f)
         back = ((cur or {}).get("on") or {}).get("blocked")
         target = back.get("goto") if isinstance(back, dict) else None
         if not target:       # a step without a fix loop: the closest worker step before it
@@ -998,7 +1003,7 @@ class Features(CheckFlow):
             self._log(f, "changes requested", f["stage"], comment)
             check = self._step_by_phase(f, SUBCHECK_OF.get(f["stage"], ""))
             if check:
-                for v in ("blocked", "unknown"):
+                for v in ("blocked", "unknown", "clean"):
                     self._rounds(f).pop(f"{check['id']}:{v}", None)
                 self._mirror(f)
             self._start(fs, f, comment)

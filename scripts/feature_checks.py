@@ -143,6 +143,8 @@ class CheckFlow:
         if plan_check:
             self._merge_split_findings(f, path)
         verdict, counts = parse_review(path.read_text(encoding="utf-8", errors="replace") if path.is_file() else "")
+        if sub and verdict != "unknown" and self._validation_back(fs, f, step, counts, path, ev):
+            return
         if sub and verdict == "blocked" and not (counts["CRITICAL"] or counts["HIGH"]) and (counts["MEDIUM"] or counts["LOW"]):
             verdict = "reserves"             # only minor findings: they inform the user, they do not send the work back
         why, codes = "no recognisable verdict", []
@@ -194,20 +196,49 @@ class CheckFlow:
             if plan_check:
                 self._autopilot(fs, f)
 
+    def _serious(self, step: dict, counts: dict) -> "tuple | None":
+        """(severity, rounds, the severities that go back, how many findings) when the check has findings that must go back to the
+        worker by themselves (`review_until_clean`); None when there are none, it is off, or the check has no fix loop."""
+        cfg = self._polish() if self._polish else None
+        if not cfg or cfg[0] not in SEVERITIES or not isinstance(cfg[1], int) or cfg[1] <= 0:
+            return None
+        if not (((step.get("on") or {}).get("blocked") or {}).get("goto")):
+            return None                          # a check without a fix loop (a publication, a promotion) is never sent back
+        worse = SEVERITIES[:SEVERITIES.index(cfg[0]) + 1]
+        found = sum(counts.get(s, 0) for s in worse)
+        return (cfg[0], cfg[1], worse, found) if found else None
+
+    def _validation_back(self, fs: list, f: dict, step: dict, counts: dict, path: Path, ev: dict) -> bool:
+        """The validation of a plan or a concept listed serious findings: whatever its verdict, they go back to the worker and it is
+        validated again, up to the configured rounds; then the user decides. True when this settled the check."""
+        serious = self._serious(step, counts)
+        if not serious:
+            return False
+        sev, limit, worse, found = serious
+        stage, r, key = f["stage"], self._rounds(f), f"{step['id']}:clean"
+        self._sv(f, step["phase"])["checking"] = False
+        if r.get(key, 0) >= limit or self._pipe(f)[1]._total_exhausted(f):
+            self._log(f, ev["limit"], stage, f"{found} finding(s) at {sev} or above after {r.get(key, 0)} round(s): it is up to you")
+            if step["phase"] == "plan-validation":
+                self._autopilot(fs, f, validated=False)
+            return True
+        r[key] = r.get(key, 0) + 1
+        self._mirror(f)
+        self._log(f, ev["fixes"], stage, f"{found} finding(s) at {sev} or above: round {r[key]} of {limit}")
+        try:
+            self._start(fs, f, self._prompts(f).FEEDBACK_VALIDATION.format(path=path, severities=", ".join(worse)))
+        except FeatureError as e:
+            self._log(f, ev["fixes_failed"], stage, str(e))
+        return True
+
     def _fix_until_clean(self, fs: list, f: dict, step: dict, counts: dict, path: Path) -> bool:
         """A review that passed but still lists findings at or above the configured severity sends them back to the implementer
         (a round of its own, `<step>:clean`), so the user only sees the work once it is clean or the rounds are used. True when
         the findings went back."""
-        cfg = self._polish() if self._polish else None
-        if not cfg or cfg[0] not in SEVERITIES or not isinstance(cfg[1], int) or cfg[1] <= 0:
+        serious = self._serious(step, counts)
+        if not serious:
             return False
-        sev, limit = cfg
-        if not (((step.get("on") or {}).get("blocked") or {}).get("goto")):
-            return False                         # a check without a fix loop (a publication, a promotion) is never sent back
-        worse = SEVERITIES[:SEVERITIES.index(sev) + 1]
-        found = sum(counts.get(s, 0) for s in worse)
-        if not found:
-            return False
+        sev, limit, worse, found = serious
         r, key = self._rounds(f), f"{step['id']}:clean"
         if r.get(key, 0) >= limit or self._pipe(f)[1]._total_exhausted(f):
             self._log(f, "still not clean", f["stage"],

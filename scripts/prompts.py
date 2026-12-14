@@ -291,6 +291,9 @@ FEEDBACK_REVIEW = ("The independent review (file {review}) raised problems with 
                    "HIGH ones first, then the rest where it makes sense, keeping the tests passing.")
 FEEDBACK_PLAN = ("The independent plan validation (file {path}) blocked it. Read it and fix the plan: the CRITICAL and HIGH ones "
                  "first, then the rest where it makes sense. Keep the structure and the sections.")
+FEEDBACK_VALIDATION = ("The independent validation (file {path}) lists findings of severity {severities}. Fix every one of them now, in the "
+                       "same document, keeping its structure and sections. If you are sure a finding is wrong, do not change anything for it: "
+                       "say why in one line under “Findings not fixed”. LOW findings are optional.")
 USER_INSTRUCTIONS = "\nUser instructions: {comment}"
 CHANGES_BLOCK = ("\n\n## Changes requested by the user\n{feedback}\n"
                  "The previous version is at {prev}; review it and write the new version to {path}.\n"

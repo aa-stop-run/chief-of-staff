@@ -291,6 +291,9 @@ FEEDBACK_REVIEW = ("A revisão independente (ficheiro {review}) apontou problema
                    "CRITICAL e HIGH, depois o resto que fizer sentido, mantendo os testes a passar.")
 FEEDBACK_PLAN = ("A validação independente do plano (ficheiro {path}) bloqueou-o. Lê-a e corrige o plano: primeiro os "
                  "CRITICAL e HIGH, depois o resto que fizer sentido. Mantém a estrutura e as secções.")
+FEEDBACK_VALIDATION = ("A validação independente (ficheiro {path}) lista achados de gravidade {severities}. Corrige-os todos agora, no mesmo "
+                       "documento, mantendo a estrutura e as secções. Se tens a certeza de que um achado está errado, não mudes nada por "
+                       "causa dele: explica porquê numa linha, em «Achados não corrigidos». Os achados LOW são opcionais.")
 USER_INSTRUCTIONS = "\nInstruções do utilizador: {comment}"
 CHANGES_BLOCK = ("\n\n## Alterações pedidas pelo utilizador\n{feedback}\n"
                  "A versão anterior está em {prev}; revê-a e escreve a nova versão em {path}.\n"

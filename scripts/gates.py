@@ -8,7 +8,9 @@ from pathlib import Path
 
 
 def parse_review(text: str):
-    """(verdict, count by severity) of a review.md. Verdict: approved | reserves | blocked | unknown."""
+    """(verdict, count by severity) of a review.md. Verdict: approved | reserves | blocked | unknown.
+
+    «APPROVED, WITH RESERVATIONS» is `reserves`, and so is an APPROVED that still lists a finding above LOW."""
     counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
     for m in re.finditer(r"\*\*\[\s*(CRITICAL|HIGH|MEDIUM|LOW)\s*\]", text or ""):
         counts[m.group(1)] += 1
@@ -16,10 +18,10 @@ def parse_review(text: str):
     head = re.sub(r"[*`_]", "", m.group(1)).strip().upper() if m else ""
     if head.startswith(("BLOQUEAD", "BLOCKED")):
         return "blocked", counts
-    if re.match(r"COM\s+RESERVAS|WITH\s+RESERVATIONS", head):
+    if re.match(r"(?:(?:APROVAD[OA]|APPROVED)[\s,]+)?(?:COM\s+RESERVAS|WITH\s+RESERVATIONS)", head):
         return "reserves", counts
     if head.startswith(("APROVAD", "APPROVED")):
-        return "approved", counts
+        return ("reserves" if counts["CRITICAL"] or counts["HIGH"] or counts["MEDIUM"] else "approved"), counts
     return "unknown", counts
 
 

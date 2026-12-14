@@ -755,7 +755,7 @@ const PT = {
   "Concept validation: {vl}":"Validação do conceito: {vl}","Independent concept validation":"Validação independente do conceito",
   "Validator findings: choose what the concept should fix and what you accept as is":"Achados do validador: escolhe o que o conceito deve corrigir e o que aceitas como está",
   "Fix {n} concept finding{s}":"Corrigir {n} achado{s} do conceito",
-  "⚠ The validator still blocks the concept after the automatic round: read the findings and decide.":"⚠ O validador continua a bloquear o conceito depois da ronda automática: lê os achados e decide.",
+  "⚠ The validator still has findings on the concept after the automatic rounds: read them and decide.":"⚠ O validador ainda tem achados sobre o conceito depois das rondas automáticas: lê-os e decide.",
   "⚠ The concept validation did not produce a verdict I can read: read the concept and decide.":"⚠ A validação do conceito não trouxe um veredicto que eu consiga ler: lê o conceito e decide tu.",
   "⚠ I could not launch the concept validation: {note}":"⚠ Não consegui lançar a validação do conceito: {note}",
   "⚠ I could not send the concept back to the worker: {note}":"⚠ Não consegui devolver o conceito ao worker: {note}","Your pipeline":"A tua pipeline","Independent plan validation":"Validação independente do plano","Type of request":"Tipo de pedido","What kind of request is it for?":"Para que tipo de pedido é?",
@@ -1126,7 +1126,7 @@ const PT = {
   "{l}: {what}{w}":"{l}: {what}{w}",
   "An independent reviewer is analysing the code":"Um revisor independente está a analisar o código",
   "An independent validator is checking the plan against the spec and the code":"Um validador independente está a conferir o plano com a spec e o código",
-  "The plan is being fixed after validation (round {n} of 2)":"O plano está a ser corrigido depois da validação (ronda {n} de 2)",
+  "The plan is being fixed after validation (round {n})":"O plano está a ser corrigido depois da validação (ronda {n})",
   "A worker is writing":"Um worker está a escrever",
   "To talk to the worker: {cmd}":"Para conversar com o worker: {cmd}",
   "{l} ready, but the automatic review did not start: click “Send to review”.":"{l} pronta, mas a revisão automática não arrancou: carrega em «Enviar para revisão».",
@@ -1189,7 +1189,7 @@ const PT = {
   "⚠ The review did not produce a verdict I can read (I already retried): read it and decide.":"⚠ A revisão não trouxe um veredicto que eu consiga ler (já repeti): lê-a e decide tu.",
   "⚠ I could not send the fixes automatically: {note}":"⚠ Não consegui enviar as correções automaticamente: {note}",
   "The review came back without a verdict and was repeated.":"A revisão veio sem veredicto e foi repetida.",
-  "⚠ The validator still blocks the plan after the automatic rounds: read the findings and decide.":"⚠ O validador continua a bloquear o plano depois das rondas automáticas: lê os achados e decide tu.",
+  "⚠ The validator still has findings on the plan after the automatic rounds: read them and decide.":"⚠ O validador ainda tem achados sobre o plano depois das rondas automáticas: lê-os e decide.",
   "⚠ The plan validation did not produce a verdict I can read: read the plan and decide.":"⚠ A validação do plano não trouxe um veredicto que eu consiga ler: lê o plano e decide tu.",
   "⚠ I could not launch the plan validation: {note}":"⚠ Não consegui lançar a validação do plano: {note}",
   "⚠ I could not send the plan back to the worker: {note}":"⚠ Não consegui devolver o plano ao worker: {note}",
@@ -2521,7 +2521,7 @@ function statusLine(f){
     :tt("{l}: {what}{w}",{l,w,what:f.stage==="review"?tt("An independent reviewer is analysing the code")
       :checking?(f.stage==="concept"?tt("An independent validator is checking the concept against the request and the code"):tt("An independent validator is checking the plan against the spec and the code"))
       :f.stage==="concept"&&f.cv&&f.cv.fixes>0&&f.history.some(h=>h.event==="concept fixes")?tt("The concept is being fixed after validation (round {n})",{n:f.cv.fixes})
-      :f.stage==="plan"&&f.pv&&f.pv.fixes>0&&f.history.some(h=>h.event==="plan fixes")?tt("The plan is being fixed after validation (round {n} of 2)",{n:f.pv.fixes})
+      :f.stage==="plan"&&f.pv&&f.pv.fixes>0&&f.history.some(h=>h.event==="plan fixes")?tt("The plan is being fixed after validation (round {n})",{n:f.pv.fixes})
       :tt("A worker is writing")});
   const shipLine=f.kind==="ship"?(f.status==="working"?(f.stage==="build"?tt("{l}: a worker is preparing the commit locally (nothing is pushed){w}",{l,w}):tt("{l}: publishing what you approved (push / pull request){w}",{l,w}))
     :f.status==="awaiting"?(f.stage==="build"?tt("{l} ready. Read the report (branch, remote, commits, PR text) and approve to publish, or cancel. Nothing has been pushed.",{l})+" "+tt("To talk to the worker: {cmd}",{cmd:cp("claude attach "+f.worker_id)})
@@ -2765,8 +2765,8 @@ function parseReview(src){
   const t=mdPlain(extractSection(src,/^#{2,3}\s+(?:veredicto|verdict)/i)).toUpperCase();
   let verdict="unknown";
   if(/^\s*(?:BLOQUEAD|BLOCKED)/.test(t))verdict="blocked";
-  else if(/^\s*(?:COM\s+RESERVAS|WITH\s+RESERVATIONS)/.test(t))verdict="reserves";
-  else if(/^\s*(?:APROVAD|APPROVED)/.test(t))verdict="approved";
+  else if(/^\s*(?:(?:APROVAD[OA]|APPROVED)[\s,]+)?(?:COM\s+RESERVAS|WITH\s+RESERVATIONS)/.test(t))verdict="reserves";
+  else if(/^\s*(?:APROVAD|APPROVED)/.test(t))verdict=counts.CRITICAL||counts.HIGH||counts.MEDIUM?"reserves":"approved";   // never «approved» over a serious finding
   return {verdict,counts};
 }
 function questionsFor(f){
@@ -2903,11 +2903,11 @@ const NOTES={"committed":h=>tt("✓ The review passed and the changes were <b>co
   "review repeated":h=>tt("The review was repeated: {note}.",{note:esc(h.note)}),
   "reviewer's tests not confirmed":h=>tt("⚠ The tests were not confirmed by the reviewer, so I did not commit: {note}",{note:esc(h.note)})};
 const CHECKED={plan:"planreview",concept:"conceptreview"};        // the phase whose validation the card shows -> the artifact of that validation
-const CONCEPT_NOTES={"concept fixes limit":()=>tt("⚠ The validator still blocks the concept after the automatic round: read the findings and decide."),
+const CONCEPT_NOTES={"concept fixes limit":()=>tt("⚠ The validator still has findings on the concept after the automatic rounds: read them and decide."),
   "concept validation without verdict":()=>tt("⚠ The concept validation did not produce a verdict I can read: read the concept and decide."),
   "concept validation failed":h=>tt("⚠ I could not launch the concept validation: {note}",{note:esc(h.note)}),
   "concept fixes failed":h=>tt("⚠ I could not send the concept back to the worker: {note}",{note:esc(h.note)})};
-const PLAN_NOTES={"plan fixes limit":()=>tt("⚠ The validator still blocks the plan after the automatic rounds: read the findings and decide."),
+const PLAN_NOTES={"plan fixes limit":()=>tt("⚠ The validator still has findings on the plan after the automatic rounds: read them and decide."),
   "validation without verdict":()=>tt("⚠ The plan validation did not produce a verdict I can read: read the plan and decide."),
   "plan validation failed":h=>tt("⚠ I could not launch the plan validation: {note}",{note:esc(h.note)}),
   "plan fixes failed":h=>tt("⚠ I could not send the plan back to the worker: {note}",{note:esc(h.note)})};
