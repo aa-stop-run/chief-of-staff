@@ -42,11 +42,6 @@ def test_nothing_is_offered_while_installing():
     assert v["busy"] == "compose" and not v["canPlan"] and not v["canGo"]
 
 
-def test_only_an_integrated_request_offers_to_install():
-    assert call('wasIntegrated({"history":[{"event":"committed"},{"event":"integrated"}]})') is True
-    assert call('wasIntegrated({"history":[{"event":"committed"}]})') is False
-
-
 def test_the_page_sends_the_confirmed_plan_and_never_a_command():
     body = SRC[SRC.index("async function installAction"):SRC.index("async function dockerAction")]
     assert "expect:PJ.install.expect" in body and "command" not in body.replace("confirm", "")

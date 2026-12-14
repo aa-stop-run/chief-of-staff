@@ -138,3 +138,27 @@ def test_the_project_pages_see_the_step(server, tmp_path, monkeypatch):
 def test_features_asks_the_server_what_can_be_installed(server):
     assert server.FEATURES._installable("/p/alfa") is True
 
+
+
+def test_the_demo_walks_through_accept_and_integrate(tmp_path):
+    from test_demo_server import DemoServer
+    srv = DemoServer(tmp_path)
+    try:
+        f = srv.feature("Cart total is off by one cent")
+        assert srv.post(f"/api/features/{f['id']}/approve", {})[0] == 200
+        assert srv.feature("Cart total is off by one cent")["landing"] == "integrate"
+        plan = srv.post(f"/api/features/{f['id']}/integrate", {})[1]["plan"]
+        assert srv.post(f"/api/features/{f['id']}/integrate", {"confirm": True, "expect": plan["expect"]})[0] == 200
+        assert "landing" not in srv.feature("Cart total is off by one cent")      # the demo installs nothing
+    finally:
+        srv.stop()
+
+
+def test_a_failed_integration_is_on_the_card_at_once(server, monkeypatch):
+    def fail(fid, expect):
+        raise FeatureError("the merge has conflicts")
+    monkeypatch.setattr(server.FEATURES, "integrate", fail)
+    monkeypatch.setitem(server._cache, "at", 99.0)
+    with pytest.raises(FeatureError):
+        server.Handler._feature_action("a-1", "integrate", {"confirm": True, "expect": {}})
+    assert server._cache["at"] == 0.0            # the next state is a fresh one, not the one from before the attempt

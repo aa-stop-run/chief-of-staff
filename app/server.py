@@ -409,7 +409,7 @@ def _landing_of(f: dict) -> str:
     try:
         if f.get("landing") == landing.INSTALL:
             return landing.step(f, None, CARD_FACTS.get(("installable", f["path"]), lambda: _installable(f["path"])))
-        branches = CARD_FACTS.get(("branches", f["path"]), lambda: finish.request_branches(f["path"]))
+        branches = CARD_FACTS.get(("branches", f["path"]), lambda: chief.request_branches(f["path"]))
         return landing.step(f, _finish_of(f), False) if finish.branch_of(f["id"]) in branches else ""
     except Exception:  # noqa: BLE001 - git or the configuration: this request alone goes to «Done» until the next refresh
         traceback.print_exc(file=sys.stderr)
@@ -945,6 +945,7 @@ class Handler(BaseHTTPRequestHandler):
                 return {"plan": FEATURES.integrate_plan(fid)}
             finally:
                 CARD_FACTS = projectpage.TtlCache(ttl_s=30)        # what the card says about git is out of date now
+                invalidate_cache()                                 # also when it failed: the card shows why at once
         return _NO_MATCH
 
 

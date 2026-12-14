@@ -125,6 +125,8 @@ td.m{font:12px var(--font-mono);color:var(--mute);white-space:nowrap}
 .feat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px;position:relative}
 .feat.s-awaiting{border-color:color-mix(in srgb,var(--acc) 60%,var(--line));box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 10%,transparent)}
 .feat.s-done,.feat.s-cancelled{opacity:.7}
+.feat[data-land]{opacity:1;border-color:color-mix(in srgb,var(--acc) 60%,var(--line));box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 10%,transparent)}.feat[data-land] .fst{color:var(--acc)}
+.finish .lfail{display:block;margin:6px 0}.finish .pjdkout{overflow-wrap:anywhere}
 .feat h3{margin:0;font:600 17px/1.25 var(--font-display);letter-spacing:-.01em}
 .ftop{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px}
 .fp{font:500 12px var(--font-ui);color:var(--mute);padding:2px 9px;border-radius:99px;background:var(--panel-2)}
@@ -851,7 +853,19 @@ const PT = {
   "No compose file and no install command: it only updates the code.":"Sem ficheiro compose nem comando de instalação: só atualiza o código.",
   "What will run, in {b}:":"O que vai correr, em {b}:","{n} new commit(s) from {u}":"{n} commit(s) novo(s) de {u}",
   "The code is up to date with {u}.":"O código está igual a {u}.","Installing the project on this server…":"A instalar o projeto neste servidor…",
-  "Opens the project page, where the plan is shown before anything runs.":"Abre a página do projeto, onde o plano é mostrado antes de correr alguma coisa.",
+  "To integrate":"Por integrar","To install":"Por instalar","finished without integrating":"terminado sem integrar","finished without installing":"terminado sem instalar","installed":"instalado",
+  "Finish without integrating":"Terminar sem integrar","Finish without installing":"Terminar sem instalar",
+  "Accept and integrate…":"Aceitar e integrar…","Accept only":"Só aceitar",
+  "Finish this request without integrating it? Its branch and worktree stay in the project.":"Terminar este pedido sem o integrar? O ramo e o worktree ficam no projeto.",
+  "Finish this request without installing the project?":"Terminar este pedido sem instalar o projeto?",
+  "Accepted. What is left to do is below.":"Aceite. O que falta fazer está em baixo.",
+  "Accepted: check the integration plan.":"Aceite: confere o plano de integração.",
+  "Finished.":"Terminado.",
+  "✓ Integrated. The project is still to be installed on this server.":"✓ Integrado. Falta instalar o projeto neste servidor.",
+  "One install closes this step for every request of the project integrated before it.":"Uma instalação fecha este passo em todos os pedidos do projeto integrados antes dela.",
+  "{br} is merged into {into} here, but it was not pushed yet.":"{br} está integrado em {into} nesta máquina, mas ainda não foi enviado.",
+  "The last attempt failed: {e}":"A última tentativa falhou: {e}",
+  "The last install failed:":"A última instalação falhou:",
   "Stop every service of this project? The data is kept.":"Desligar todos os serviços deste projeto? Os dados mantêm-se.",
   "from docker compose in the project folder":"do docker compose na pasta do projeto",
   "Starting the Docker services…":"A ligar os serviços Docker…","Stopping the Docker services…":"A desligar os serviços Docker…",
@@ -1632,8 +1646,6 @@ function installView(ins,plan){
   const busy=ins.busy||null;
   return {busy,how,canPlan:!busy&&!plan,canGo:!busy&&!!plan&&!!plan.ok};
 }
-// a finished request whose branch the Chief integrated: its card offers to install the project
-const wasIntegrated=f=>(f.history||[]).some(h=>h.event==="integrated");
 // </routes>
 // <pipelines>
 // the Pipelines page: pure helpers. Editing never mutates: every helper returns a new definition and the page keeps that one.
@@ -1746,7 +1758,7 @@ const waitingSince=f=>f&&f.history&&f.history.length?f.history[f.history.length-
 const waitedS=(f,now)=>{const t=Date.parse(waitingSince(f));return isNaN(t)?0:Math.max(0,Math.round((now-t)/1000));};
 // open cards in the order they need the user: to decide (longest wait first), then failed, then working; a new array, stable
 const NEED_RANK={awaiting:0,failed:1,working:2};
-const needRank=f=>f.held?2:(NEED_RANK[f.status]??3);
+const needRank=f=>f.landing?0:f.held?2:(NEED_RANK[f.status]??3);
 const sortOpen=(fs,now)=>fs.map((f,i)=>[f,i]).sort((a,b)=>{
   const ra=needRank(a[0]),rb=needRank(b[0]);
   if(ra!==rb)return ra-rb;
@@ -1756,8 +1768,16 @@ const sortOpen=(fs,now)=>fs.map((f,i)=>[f,i]).sort((a,b)=>{
 const needsYou=s=>(s.features||[]).filter(decides).length+(s.alerts||[]).filter(a=>a.kind==="blocked").length;
 const pageTitle=n=>(n?`(${n}) `:"")+"Chief of Staff";
 // a card waiting on a phase is one thing to be told about once: its key, and the cards whose key is new
-const waitKey=f=>f.id+"|"+f.stage;
-const newlyWaiting=(fs,before)=>fs.filter(f=>f.status==="awaiting"&&!f.held&&!before.has(waitKey(f)));
+const waitKey=f=>f.id+"|"+f.stage+(f.landing?"|"+f.landing:"");
+const newlyWaiting=(fs,before)=>fs.filter(f=>waits(f)&&!before.has(waitKey(f)));
+// landing: a finished request keeps its card in the main list while its work is still to be integrated or installed (`f.landing`)
+const isOpen=f=>!["done","cancelled"].includes(f.status)||!!f.landing;
+const landWords=f=>f.landing==="install"?{status:"To install",skip:"Finish without installing",ask:"Finish this request without installing the project?"}
+  :{status:"To integrate",skip:"Finish without integrating",ask:"Finish this request without integrating it? Its branch and worktree stay in the project."};
+// «Accept and integrate…»: only on the last phase of a type that leaves a branch to integrate
+const canAcceptAndIntegrate=(f,stages)=>["feature","fix","maintenance"].includes(f.kind||"feature")&&f.status==="awaiting"&&f.stage===stages[stages.length-1];
+// why the last integration failed ("" when it did not): the card keeps the reason until the next attempt
+const landFailure=f=>{const h=(f.history||[]).filter(x=>["integrated","integration failed"].includes(x.event)).pop();return h&&h.event==="integration failed"?String(h.note||""):"";};
 // "6 file(s), +214 −37"
 const diffText=(d,t)=>t("{f} file(s), +{a} −{r}",{f:d.files,a:d.insertions,r:d.deletions});
 // is the 5-hour allowance nearly used (and still running)? then a new phase would probably be paused midway
@@ -1790,7 +1810,8 @@ const heldLine=(f,t)=>{if(!f||!f.held)return null;
   const w=(f.held_for||[]).map(x=>"«"+x+"»").join(", ");
   return {text:w?t("Waiting for {w} to be committed and reviewed; it starts by itself after that.",{w}):t("Starting soon: the parts it follows are ready."),warn:false};};
 // a held part is not waiting for the user: it does not count as a decision and sorts with the work under way
-const decides=f=>(f.status==="awaiting"&&!f.held)||f.status==="failed";
+const waits=f=>(f.status==="awaiting"&&!f.held)||!!f.landing;
+const decides=f=>waits(f)||f.status==="failed";
 // a fanned-out request is closed by design: it leads to its parts, not to a follow-up
 const canFollowUp=f=>!f.split&&f.status==="done";
 // can this browser show a page notification? Chrome on Android has `Notification` but its constructor throws without a service worker;
@@ -1975,19 +1996,19 @@ function pjFix(f,i,todos,key){
   return `<li class="pjfix sev-${esc(sev.toLowerCase())}"><span class="sev">${esc(sev)}</span><div><div class="pjfh">${head}</div>${body?`<p class="pjfb">${body}</p>`:""}<div class="pjfs">${esc(from)}</div></div>${act}</li>`;
 }
 function pjAttention(d){
-  const fx=d.fixes||[],aw=(d.requests.open||[]).filter(r=>r.status==="awaiting");
+  const fx=d.fixes||[],aw=(d.requests.open||[]).filter(r=>r.status==="awaiting"||r.landing);
   if(!fx.length&&!aw.length)return "";
   const today=esc(routeHash({view:"today",q:d.header.name})||"#");
   const fixes=fx.length?`<ul class="pjfixes">${(ks=>fx.map((f,i)=>pjFix(f,i,d.todos||[],ks[i])))(fixKeys(fx)).join("")}</ul>`:"";
   const aws=aw.length?`${fx.length?`<h3 class="pjsub">${esc(tt("Awaiting your decision"))}</h3>`:""}<ul class="pjaws">${aw.map(r=>
-    `<li class="pjaw"><span class="pstt acc">${esc(ST_LABEL.awaiting)}</span><span class="pjrt">${esc(r.title)}</span><span class="pjstage">${esc(stageName(r))}</span><a class="pjgo" href="${today}">${esc(tt("Decide on Today"))} →</a></li>`).join("")}</ul>`:"";
+    `<li class="pjaw"><span class="pstt acc">${esc(r.landing?tt(landWords(r).status):ST_LABEL.awaiting)}</span><span class="pjrt">${esc(r.title)}</span><span class="pjstage">${esc(stageName(r))}</span><a class="pjgo" href="${today}">${esc(tt("Decide on Today"))} →</a></li>`).join("")}</ul>`:"";
   const src=[fx.some(f=>f.source!=="todo")?tt("from the independent reviews"):"",fx.some(f=>f.source==="todo")?tt("from your session to-dos"):"",aw.length?tt("from your requests"):""].filter(Boolean).join(" · ");
   return pjBlock("att",tt("Needs attention"),fixes+aws,src,"pjatt"+(fx.length?"":" calm"),fx.length+aw.length);
 }
 function pjReqRow(r){
   const cost=r.cost_usd!=null&&r.cost_usd>0;
   return `<li class="pjreq"><span class="pjrt">${esc(r.title)}<span class="kind">${esc(KIND_LABEL[r.kind]||KIND_LABEL.feature)}</span></span>
-    <span class="pjmeta"><span class="pjstage">${esc(stageName(r))}</span><span class="pstt ${STATUS_CHIP[r.status]||""}">${esc(ST_LABEL[r.status]||cap(r.status||""))}</span></span>
+    <span class="pjmeta"><span class="pjstage">${esc(stageName(r))}</span><span class="pstt ${r.landing?"acc":STATUS_CHIP[r.status]||""}">${esc(r.landing?tt(landWords(r).status):ST_LABEL[r.status]||cap(r.status||""))}</span></span>
     <span class="pjcost${cost?"":" none"}"${cost?` title="${esc(ESTIMATE())}"`:""}>${cost?"≈ "+esc(fmtMoney(r.cost_usd)):"—"}</span></li>`;
 }
 function pjRequests(rq){
@@ -2070,6 +2091,17 @@ function pjDocker(dk){
   return pjBlock("docker",tt("Docker services"),`<p class="pjdk"><span class="pstt ${cls}">${head}</span></p>${err}${svc?`<ul class="pjws">${svc}</ul>`:""}${btns}${last}`,
     tt("from docker compose in the project folder"),"",v.total?`${v.running}/${v.total}`:"");
 }
+// what an install will run: the same block on the project page and on a request's card
+function installPlanHtml(pl){
+  const li=a=>(a||[]).map(s=>`<li>${esc(s)}</li>`).join("");
+  const from=pl.upstream?tt("{n} new commit(s) from {u}",{n:pl.behind,u:pl.upstream}):"";
+  return `<div class="pjinsplan"><b>${esc(tt("What will run, in {b}:",{b:pl.branch||"?"}))}</b>`
+    +(pl.upstream?`<p class="pjnote">${esc(pl.behind?from:tt("The code is up to date with {u}.",{u:pl.upstream}))}</p>`:"")
+    +((pl.commits||[]).length?`<ul class="cnote2">${li(pl.commits.map(c=>c.sha+" "+c.subject))}</ul>`:"")
+    +`<span class="cmds">${(pl.commands||[]).map(c=>cp(c)).join("")}</span>`
+    +((pl.notes||[]).length?`<ul class="cnote2">${li(pl.notes)}</ul>`:"")
+    +((pl.problems||[]).length?`<ul class="cnote2 warn">${li(pl.problems)}</ul>`:"")+`</div>`;
+}
 function pjInstall(ins){
   const v=installView(ins,PJ.install);if(!v)return "";
   const li=a=>(a||[]).map(s=>`<li>${esc(s)}</li>`).join("");
@@ -2077,15 +2109,7 @@ function pjInstall(ins){
   let body=`<p class="pjnote">${esc(tt(v.how))}${ins.method==="command"?` <code>${esc(ins.command)}</code>`:""}</p>`
     +(ins.error?`<ul class="cnote2 warn"><li>${esc(ins.error)}</li></ul>`:"");
   if(v.busy)body+=`<p class="pjdk"><span class="pstt acc">${esc(tt("Installing…"))}</span></p>`;
-  if(pl){
-    const from=pl.upstream?tt("{n} new commit(s) from {u}",{n:pl.behind,u:pl.upstream}):"";
-    body+=`<div class="pjinsplan"><b>${esc(tt("What will run, in {b}:",{b:pl.branch||"?"}))}</b>`
-      +(pl.upstream?`<p class="pjnote">${esc(pl.behind?from:tt("The code is up to date with {u}.",{u:pl.upstream}))}</p>`:"")
-      +((pl.commits||[]).length?`<ul class="cnote2">${li(pl.commits.map(c=>c.sha+" "+c.subject))}</ul>`:"")
-      +`<span class="cmds">${(pl.commands||[]).map(c=>cp(c)).join("")}</span>`
-      +((pl.notes||[]).length?`<ul class="cnote2">${li(pl.notes)}</ul>`:"")
-      +((pl.problems||[]).length?`<ul class="cnote2 warn">${li(pl.problems)}</ul>`:"")+`</div>`;
-  }
+  if(pl)body+=installPlanHtml(pl);
   const btns=`<div class="acts">${v.canPlan?`<button class="btn pri" type="button" data-insact="plan">${esc(tt("Install on this server…"))}</button>`:""}`
     +(v.canGo?`<button class="btn pri" type="button" data-insact="go">${esc(tt("Confirm and install"))}</button>`:"")
     +(pl?`<button class="btn ghost" type="button" data-insact="close">${esc(tt("Close"))}</button>`:"")+`</div>`;
@@ -2405,7 +2429,7 @@ function render(){
 
   const fts=(S.features||[]).filter(f=>filtering?names.has(f.project):true);
   const pds=(S.pending||[]).filter(x=>filtering?names.has(x.project):true);
-  const waiting=(S.features||[]).filter(f=>f.status==="awaiting"&&!f.held).length;
+  const waiting=(S.features||[]).filter(waits).length;
   $("apNote").hidden=!S.vault;
   $("banner").innerHTML=(S.demo?`<p class="banner demo">${tt("Demo mode: sample data and simulated workers. Nothing here runs a real worker or touches your projects.")}</p>`:"")
     +limitBanner(S.limits)+trustBanner(S.trust)+alertBanner(S.alerts)
@@ -2522,7 +2546,7 @@ function statusLine(f){
     awaiting:shipLine&&f.status==="awaiting"?shipLine:`${awaiting} ${attach}`,
     failed:tt("{l}: the worker finished without writing the result{w}. Check {logs} or try again.",{l,w,logs:`<span class="path">claude logs ${esc(f.worker_id)}</span>`})+lastWords(f),
     done:f.kind==="release"?tt("Done. See the regression report and the promotion result above."):f.kind==="ship"?tt("Done. See the report and the publication result above."):f.kind==="analysis"?(S.vault?tt("Analysis done. The report was archived in the project and in the vault."):tt("Analysis done. The report was archived in the project.")):(()=>{const ex=parseExecution(f.artifacts.build);
-      return ex==="done"?tt("Done. The branch {br} is in the repo; the merge and the push are yours.",{br:`<b class="path">feat/${esc(f.id)}</b>`})
+      return ex==="done"?f.landing?tt("Accepted. What is left to do is below."):tt("Done. The branch {br} is in the repo; the merge and the push are yours.",{br:`<b class="path">feat/${esc(f.id)}</b>`})
         :tt("Done in the pipeline, but <b>the report does not confirm verified execution</b> ({ex}): check the report before calling it finished.",{ex:EXEC[ex][0].toLowerCase()});})(),
     cancelled:tt("Cancelled.")};
   return `<p class="fline">${m[f.status]||""}</p>`;
@@ -2923,6 +2947,7 @@ function reviewPanel(f,id,go){
   const c=rv.counts,found=["CRITICAL","HIGH","MEDIUM","LOW"].filter(k=>c[k]).map(k=>`${c[k]} ${k}`).join(" · ")||tt("No findings");
   const u=fui(f.id),qf=questionsFor(f);u.qs=qf.qs;
   const st=decideState(f.id);
+  const acc=(cls,label,extra="")=>`<button class="${cls}" data-act="approve" data-id="${id}" type="button" data-verdict="${rv.verdict}"${fds.length&&nfix?' data-fixing="1"':""}${extra}>${label}</button>`;
   return `<div class="decide"><div class="dtop"><span class="dtitle">${f.kind==="analysis"?tt("Independent verification"):tt("Independent review")}</span>
     ${qf.status==="form"?`<span class="dprog" data-prog="${id}">${tt("{n}/{total} answered",{n:st.n,total:st.total})}</span>`:""}</div>
     <div class="verdict ${vc}"><strong>${vl}</strong><span>${found}</span></div>
@@ -2936,7 +2961,7 @@ function reviewPanel(f,id,go){
     <div class="dfoot"><span class="dhint">${tt("Read the review above before deciding")}</span>
       <button class="btn ghost" data-act="cancel" data-id="${id}" type="button">${tt("Cancel request")}</button>
       <button class="btn" data-act="fix" data-id="${id}" type="button"${fds.length&&!nfix&&!st.any?" disabled":""}>${fds.length?tt(W.fix,{n:nfix,s:nfix===1?"":"s"}):tt(W.ask)}</button>
-      <button class="btn pri" data-act="approve" data-id="${id}" type="button" data-verdict="${rv.verdict}"${fds.length&&nfix?' data-fixing="1"':""}>${go}</button></div></div>`;
+      ${canAcceptAndIntegrate(f,stageIds(f))?acc("btn",tt("Accept only"))+" "+acc("btn pri",tt("Accept and integrate…"),' data-then="integrate"'):acc("btn pri",go)}</div></div>`;
 }
 function actions(f){
   if(f.held)return heldActions(f);
@@ -3034,7 +3059,7 @@ function patchQa(root,f){
 }
 // ---- what the review of 2026-11-14 added to a card ----
 const lastWords=f=>f.last_message&&f.last_message.text?`</p><p class="lastmsg"><b>${esc(f.last_message.mark?tt("The worker's last words"):tt("The worker was cut off before finishing. Its last message"))}:</b> ${esc(f.last_message.text)}`:"";
-const waitChip=f=>f.status==="awaiting"&&!f.held&&waitedS(f,Date.now())>=60?`<span class="wait" title="${esc(tt("How long this request has been waiting for your decision"))}">${esc(tt("waiting {t}",{t:fmtDuration(waitedS(f,Date.now()))}))}</span>`:"";
+const waitChip=f=>waits(f)&&waitedS(f,Date.now())>=60?`<span class="wait" title="${esc(tt("How long this request has been waiting for your decision"))}">${esc(tt("waiting {t}",{t:fmtDuration(waitedS(f,Date.now()))}))}</span>`:"";
 const parentLine=f=>f.parent_title?`<p class="cnote2">${esc(tt("Follows: {t}",{t:f.parent_title}))}</p>`:"";
 const heldNote=f=>{const h=heldLine(f,tt);return h?`<p class="cnote2${h.warn?" warn":""}">${esc(h.text)}</p>`:"";};
 const heldActions=f=>`<div class="decide"><div class="dfoot"><span class="dhint">${tt("This part starts by itself when the parts it follows are ready")}</span>
@@ -3063,31 +3088,48 @@ function integratePlanHtml(pl){
 function finishHtml(f){
   if(!["done","cancelled"].includes(f.status))return "";
   const id=esc(f.id),x=f.finish;
-  const ihref=wasIntegrated(f)&&projectHref(f.project,S?S.projects.map(p=>p.name):[]);
   const follow=canFollowUp(f)?`<button class="btn" data-act="followup" data-id="${id}" type="button">${tt(reviewWords(f.kind).follow)}</button>`:"";
-  const inst=(ihref?`<a class="btn" href="${esc(ihref)}" title="${esc(tt("Opens the project page, where the plan is shown before anything runs."))}">${tt("Install on this server…")}</a>`:"");
-  if(!x)return follow||inst?`<div class="acts">${inst}${follow}</div>`:"";
+  const skip=f.landing?`<button class="btn ghost" data-act="land-skip" data-step="${esc(f.landing)}" data-id="${id}" type="button">${tt(landWords(f).skip)}</button>`:"";
+  if(f.landing==="install")return landInstallHtml(f,id,skip,follow);
+  if(!x)return follow?`<div class="acts">${follow}</div>`:"";
   const br=`<b class="path">${esc(x.branch)}</b>`,into=`<b>${esc(x.into||"?")}</b>`;
   const dirty=x.dirty?" "+tt("{n} uncommitted file(s).",{n:+x.dirty}):"";
   const discard=`<button class="btn ghost" data-act="cleanup" data-force="1" data-id="${id}" type="button">${tt("Discard the work")}</button>`;
   let body,btn;
-  if(x.merged){body=tt("✓ {br} is merged into {into}. Its worktree and the branch can be removed.",{br,into});
+  if(x.merged&&!f.landing){body=tt("✓ {br} is merged into {into}. Its worktree and the branch can be removed.",{br,into});
     btn=`<button class="btn pri" data-act="cleanup" data-id="${id}" type="button">${tt("Remove worktree and branch")}</button>`;}
   else if(f.status==="cancelled"){body=tt("The cancelled work is still on disk: its worktree and the branch {br}.",{br})+dirty;btn=discard;}
   else if(x.exists&&x.committed){
-    const pl=fui(f.id).plan;
-    body=tt("{br} is not merged into {into} yet.",{br,into})+" "+tt("The Chief integrates it for you once you confirm the exact steps.")+(pl?integratePlanHtml(pl):"");
+    const pl=fui(f.id).plan,failed=landFailure(f);
+    body=tt(x.merged?"{br} is merged into {into} here, but it was not pushed yet.":"{br} is not merged into {into} yet.",{br,into})
+      +(failed&&!pl?`<span class="cnote2 warn lfail">${esc(tt("The last attempt failed: {e}",{e:failed}))}</span>`:"")+" "+tt("The Chief integrates it for you once you confirm the exact steps.")+(pl?integratePlanHtml(pl):"");
     btn=!pl?`<button class="btn pri" data-act="integrate" data-id="${id}" type="button">${tt("Integrate…")}</button>`
       :(pl.ok?`<button class="btn pri" data-act="integrate" data-go="1" data-id="${id}" type="button">${tt("Confirm and integrate")}</button>`:"")
-       +`<button class="btn ghost" data-act="integrate-cancel" data-id="${id}" type="button">${tt("Close")}</button>`;}
+       +`<button class="btn ghost" data-act="integrate-cancel" data-id="${id}" type="button">${tt("Close")}</button>`;
+    btn+=skip;}
   else{body=tt("This request left a worktree whose work was never committed.")+dirty;btn=discard;}
-  return `<div class="finish"><p>${body}</p><div class="acts">${btn}${inst}${follow}</div></div>`;
+  return `<div class="finish"><p>${body}</p><div class="acts">${btn}${follow}</div></div>`;
+}
+// the last step on the card: install the project on this machine (the server plans it, the user confirms exactly that plan)
+function landInstallHtml(f,id,skip,follow){
+  const ins=f.install,pl=fui(f.id).iplan,v=installView(ins,pl);if(!v)return "";
+  const l=ins.last,failed=l&&!l.ok&&!v.busy&&!pl;
+  const body=`<p>${tt("✓ Integrated. The project is still to be installed on this server.")}</p>
+    <p class="pjnote">${esc(tt(v.how))}${ins.method==="command"?` <code>${esc(ins.command)}</code>`:""} ${esc(tt("One install closes this step for every request of the project integrated before it."))}</p>`
+    +(ins.error?`<ul class="cnote2 warn"><li>${esc(ins.error)}</li></ul>`:"")
+    +(v.busy?`<p class="pjdk"><span class="pstt acc">${esc(tt("Installing…"))}</span></p>`:"")
+    +(failed?`<span class="cnote2 warn">${esc(tt("The last install failed:"))}</span><pre class="pjdkout">${esc(l.output||"")}</pre>`:"")
+    +(pl?installPlanHtml(pl):"");
+  const btn=(v.canPlan?`<button class="btn pri" data-act="land-install" data-id="${id}" type="button">${tt("Install on this server…")}</button>`:"")
+    +(v.canGo?`<button class="btn pri" data-act="land-install" data-go="1" data-id="${id}" type="button">${tt("Confirm and install")}</button>`:"")
+    +(pl?`<button class="btn ghost" data-act="land-cancel" data-id="${id}" type="button">${tt("Close")}</button>`:"");
+  return `<div class="finish">${body}<div class="acts">${btn}${v.busy?"":skip}${follow}</div></div>`;
 }
 function featCard(f){
   const hist=f.history.map(h=>`<li>${esc(ago(h.at,Date.now(),tt))} · ${esc(h.stage)} · ${esc(up1(tt(h.event)))}${h.note?" — "+esc(h.note):""}</li>`).join("");
   const shut=!!fui(f.id).collapsed;
-  return `<article class="feat s-${esc(f.status)}${shut?" collapsed":""}" data-fid="${esc(f.id)}"><div class="ftop"><h3>${esc(f.title)}</h3>${projLink(f.project)}<span class="kind">${esc(KIND_LABEL[f.kind]||KIND_LABEL.feature)}</span>${f.pipeline_name?`<span class="kind" title="${esc(tt("Your pipeline"))}">${esc(f.pipeline_name)}</span>`:""}${costChip(f)}${(()=>{const pr=S.projects.find(q=>q.name===f.project),d=pr?dom(pr):"other";return `<span class="dom d-${esc(d)}">${esc(cap(d))}</span>`;})()}
-    ${waitChip(f)}<span class="fst">${esc(f.held?tt("Waiting"):(ST_LABEL[f.status]||f.status))}</span><button class="cardtg" type="button" data-act="cardtoggle" data-id="${esc(f.id)}" aria-expanded="${shut?"false":"true"}" title="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}" aria-label="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}">${shut?"▸":"▾"}</button></div>
+  return `<article class="feat s-${esc(f.status)}${shut?" collapsed":""}" data-fid="${esc(f.id)}"${f.landing?` data-land="${esc(f.landing)}"`:""}><div class="ftop"><h3>${esc(f.title)}</h3>${projLink(f.project)}<span class="kind">${esc(KIND_LABEL[f.kind]||KIND_LABEL.feature)}</span>${f.pipeline_name?`<span class="kind" title="${esc(tt("Your pipeline"))}">${esc(f.pipeline_name)}</span>`:""}${costChip(f)}${(()=>{const pr=S.projects.find(q=>q.name===f.project),d=pr?dom(pr):"other";return `<span class="dom d-${esc(d)}">${esc(cap(d))}</span>`;})()}
+    ${waitChip(f)}<span class="fst">${esc(f.landing?tt(landWords(f).status):f.held?tt("Waiting"):(ST_LABEL[f.status]||f.status))}</span><button class="cardtg" type="button" data-act="cardtoggle" data-id="${esc(f.id)}" aria-expanded="${shut?"false":"true"}" title="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}" aria-label="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}">${shut?"▸":"▾"}</button></div>
     <p class="fdesc">${esc(f.desc)}</p>${parentLine(f)}${stepper(f)}${f.held?heldNote(f):statusLine(f)}${queuedNote(f)}${modelsNote(f)}${pmEdit(f)}${pausedNote(f)}${sizeNote(f)}${splitNote(f)}${splitBlock(f)}${diffLine(f)}${diffWarnLine(f)}${threadHtml(f)}${artifacts(f)}${kindSwitch(f)}${finishHtml(f)}${actions(f)}${qaHtml(f)}
     <details class="hist"><summary>${tt("History")}</summary><ul>${hist}</ul></details></article>`;
 }
@@ -3128,7 +3170,7 @@ function syncAround(host,cards,typing){
 let cardHtml={};      // what each open card was last drawn from
 function renderFeatures(fs,filtering){
   lastFs=fs;lastFiltering=filtering;
-  const open=sortOpen(fs.filter(f=>!CLOSED.includes(f.status)),Date.now()),closed=fs.filter(f=>CLOSED.includes(f.status));   // what needs you first, the longest wait on top
+  const open=sortOpen(fs.filter(isOpen),Date.now()),closed=fs.filter(f=>!isOpen(f));   // what needs you first, the longest wait on top
   $("nFeat").textContent=open.length;syncCollapseAll(open);
   const cards=open.map(f=>[f,featCard(f)]);
   const html=cards.map(c=>c[1]).join("")||`<div class="empty">${filtering?tt("No request in progress for this filter."):tt("Nothing in progress. Create one with “+ New request”.")}</div>`;
@@ -3162,7 +3204,7 @@ function syncCollapseAll(open){
   b.textContent=shut===n?tt("Expand all"):tt("Collapse all");
 }
 $("collAll").addEventListener("click",()=>{
-  const open=lastFs.filter(f=>!CLOSED.includes(f.status)),all=$("collAll").dataset.shut!=="1";
+  const open=lastFs.filter(isOpen),all=$("collAll").dataset.shut!=="1";
   open.forEach(f=>{fui(f.id).collapsed=all;});renderFeatures(lastFs,lastFiltering);
 });
 $("featsDone").addEventListener("change",e=>{if(e.target.id!=="doneProj")return;doneProj=e.target.value;renderFeatures(lastFs,lastFiltering);});
@@ -3253,12 +3295,21 @@ async function featClick(e){
   if(act==="integrate-cancel"){delete fui(id).plan;featHtml="";doneHtml="";await load();return;}
   if(act==="integrate"){                        // first click: the plan; the click on «Confirm» authorises exactly that plan
     const ui=fui(id),go=b.dataset.go==="1";
-    document.querySelectorAll(`#featsDone [data-id="${id}"].btn`).forEach(x=>x.disabled=true);
+    document.querySelectorAll(`#feats [data-id="${id}"].btn,#featsDone [data-id="${id}"].btn`).forEach(x=>x.disabled=true);
     try{
       if(go){await api(`/api/features/${encodeURIComponent(id)}/integrate`,{confirm:true,expect:ui.plan.expect});delete ui.plan;toast(tt("Integrated."));}
       else ui.plan=(await api(`/api/features/${encodeURIComponent(id)}/integrate`,{})).plan;
     }catch(err){delete ui.plan;toast(err.message,true);}
     featHtml="";doneHtml="";await load();return;}
+  if(act==="land-cancel"){delete fui(id).iplan;featHtml="";await load();return;}
+  if(act==="land-install"){                     // the same two clicks as on the project page: the plan, then exactly that plan
+    const ui=fui(id),name=((S.features||[]).find(x=>x.id===id)||{}).project;
+    document.querySelectorAll(`#feats [data-id="${id}"].btn`).forEach(x=>x.disabled=true);
+    try{
+      if(b.dataset.go==="1"){await api("/api/project/install",{name,confirm:true,expect:ui.iplan.expect});delete ui.iplan;toast(tt("Installing the project on this server…"));}
+      else ui.iplan=(await api("/api/project/install",{name})).plan;
+    }catch(err){delete ui.iplan;toast(err.message,true);}
+    featHtml="";await load();return;}
   if(act==="followup"){const src=(S.features||[]).find(x=>x.id===id);if(src)openNewRequest(followUp(src,tt));return;}
   if(act==="cancel"&&!armed(b,tt("Cancel this feature? The running worker will be stopped (its conversation is kept).")))return;
   const body={};
@@ -3283,6 +3334,7 @@ async function featClick(e){
     if(!lastStage&&planNearlyUsed(S.plan))why.push(tt("Your 5-hour allowance is at {p}%: this phase will probably be paused midway.",{p:Math.round(S.plan.windows.five_hour.percent)})
       +(fa.cost&&fa.cost.cost_usd?" "+tt("Estimated cost of this request so far: {c}",{c:"≈ "+fmtMoney(fa.cost.cost_usd)}):""));
     if(why.length&&!armed(b,why.join(" ")))return;}
+  if(act==="land-skip"){if(!armed(b,tt(landWords({landing:b.dataset.step}).ask)))return;body.step=b.dataset.step;delete u.plan;delete u.iplan;}
   if(act==="models"){body.phase_models={...((u.pm||{}).sel||{})};}
   if(act==="ask"){body.question=(u.ask||"").trim();if(!body.question){toast(tt("Write a question first."),true);return;}}
   document.querySelectorAll(`#feats [data-id="${id}"].btn,#featsDone [data-id="${id}"].btn`).forEach(x=>x.disabled=true);
@@ -3291,7 +3343,8 @@ async function featClick(e){
     if(act==="fix"){u.comment="";u.qa={};u.fx={};}
     if(act==="ask"){u.ask="";u.askOpen=true;}
     if(act==="models"){u.pmOpen=false;delete u.pm;}
-    toast(tt({models:"Models saved: they apply from the next launch of each phase.",fix:((S.features||[]).find(x=>x.id===id)||{}).kind==="analysis"?"Corrections sent to the analysis worker.":"Fixes sent to the implementation worker.",approve:"Approved: next worker launched.",revise:"Changes sent to the worker.",rerun:"Regression launched again.",retry:"Worker relaunched.",cancel:"Cancelled.",ask:"Question sent: the answer appears here.",cleanup:"Cleaned up."}[act]));
+    toast(tt({models:"Models saved: they apply from the next launch of each phase.",fix:((S.features||[]).find(x=>x.id===id)||{}).kind==="analysis"?"Corrections sent to the analysis worker.":"Fixes sent to the implementation worker.",approve:"Approved: next worker launched.",revise:"Changes sent to the worker.",rerun:"Regression launched again.",retry:"Worker relaunched.",cancel:"Cancelled.",ask:"Question sent: the answer appears here.",cleanup:"Cleaned up.","land-skip":"Finished."}[b.dataset.then?"":act]||"Accepted: check the integration plan."));
+    if(b.dataset.then==="integrate")u.plan=(await api(`/api/features/${encodeURIComponent(id)}/integrate`,{})).plan;
   }catch(err){toast(err.message,true);}
   featHtml="";doneHtml="";await load();
   if(act==="ask"){const ta=document.getElementById("ask-"+id);if(ta)ta.focus();}
@@ -3768,9 +3821,9 @@ function noteWaiting(){
   const fs=S.features||[];
   if(waitSeen&&NOTIFY_OK&&NOTIFY&&document.hidden&&Notification.permission==="granted"){
     for(const f of newlyWaiting(fs,waitSeen)){
-      try{new Notification(tt("Waiting for you: {t}",{t:f.title}),{body:cap(f.project)+" · "+((stg(f).find(s=>s[0]===f.stage)||[])[1]||""),tag:f.id});}catch(_){notifyFailed();break;}}
+      try{new Notification(tt("Waiting for you: {t}",{t:f.title}),{body:cap(f.project)+" · "+(f.landing?tt(landWords(f).status):(stg(f).find(s=>s[0]===f.stage)||[])[1]||""),tag:f.id});}catch(_){notifyFailed();break;}}
   }
-  waitSeen=new Set(fs.filter(f=>f.status==="awaiting").map(waitKey));
+  waitSeen=new Set(fs.filter(f=>f.status==="awaiting"||f.landing).map(waitKey));
   const tr=S.trust||[];
   if(trustSeen&&NOTIFY_OK&&NOTIFY&&document.hidden&&Notification.permission==="granted"){
     for(const i of tr.filter(i=>!trustSeen.has(i.path))){

@@ -525,9 +525,16 @@ def seed(base: Path, now: datetime | None = None) -> Path:
 
 
 # ---------------------------------------------------------------- the simulated machine
-PATCHED_CHIEF = ("worker_limit", "sessions_checked", "launch_worker", "stop_worker", "commit_worktree", "open_session", "launch_curator", "clone_project",
+PATCHED_CHIEF = ("worker_limit", "request_branches", "sessions_checked", "launch_worker", "stop_worker", "commit_worktree", "open_session", "launch_curator", "clone_project",
                  "worker_last_message", "request_finish", "request_diff", "cleanup_request", "integrate_request")
 PATCHED_SETTINGS = ("github_status", "plan_connection", "connect_plan", "disconnect_plan")
+
+
+class _EveryBranch(set):
+    """The demo has no git: whatever request branch is asked about is there."""
+
+    def __contains__(self, name):
+        return True
 
 
 class Runtime:
@@ -579,6 +586,10 @@ class Runtime:
     @staticmethod
     def worker_last_message(worker_id):          # no real Claude Code log is read
         return {"mark": "BLOCKED", "text": "[BLOCKED] (demo) The worker stopped before writing its result."}
+
+    @staticmethod
+    def request_branches(project_path):         # every sample request still has its branch; no real git is run
+        return _EveryBranch()
 
     @staticmethod
     def request_finish(project_path, work, request_id):     # no real git is run

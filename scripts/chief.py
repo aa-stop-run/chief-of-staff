@@ -910,6 +910,11 @@ def worker_last_message(worker_id: str):
     return _LAST_WORDS.get(usage.find_transcript(worker_id, w.get("cwd", ""))) if w else None
 
 
+def request_branches(project_path) -> set:
+    """The request branches the project's repo still has."""
+    return finish.request_branches(project_path)
+
+
 def request_finish(project_path, work, request_id: str) -> dict:
     """What a finished request left in the project's repo, and the commands that merge it (shown to the user, never run)."""
     st = finish.status(project_path, work, finish.branch_of(request_id))
