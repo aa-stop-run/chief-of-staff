@@ -382,9 +382,8 @@ class Features(CheckFlow):
         for st in self._pipe(f)[0].steps:
             if st["type"] != "check":
                 continue
-            counts = {"fixes": r.get(f"{st['id']}:blocked", 0), "retries": r.get(f"{st['id']}:unknown", 0)}
+            counts = {"fixes": r.get(f"{st['id']}:blocked", 0) + r.get(f"{st['id']}:clean", 0), "retries": r.get(f"{st['id']}:unknown", 0)}
             if st.get("phase") in SUBCHECKS:
-                counts["fixes"] += r.get(f"{st['id']}:clean", 0)
                 self._sv(f, st["phase"]).update(counts)
             elif st.get("phase") == "review":
                 f.setdefault("auto", {}).update(counts)
@@ -1189,7 +1188,10 @@ class Features(CheckFlow):
                 self._log(f, "integrated", f["stage"], "; ".join(res["steps"]))
                 f["landing"] = landing.INSTALL if self._installable(f["path"]) else landing.CLOSED
                 f["landed_at"] = time.time()
+                f.pop("push_failed", None)
             else:
+                if res.get("push_failed"):
+                    f["push_failed"] = True        # merged here, not on the remote: the push can be retried
                 done = ("; ".join(res["steps"]) + "; ") if res["steps"] else ""
                 self._log(f, "integration failed", f["stage"], done + res["error"])
             self._save(fs)

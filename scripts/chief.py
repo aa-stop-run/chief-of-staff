@@ -918,7 +918,9 @@ def request_branches(project_path) -> set:
 def request_finish(project_path, work, request_id: str) -> dict:
     """What a finished request left in the project's repo, and the commands that merge it (shown to the user, never run)."""
     st = finish.status(project_path, work, finish.branch_of(request_id))
-    return {**st, "commands": finish.merge_commands(project_path, st["branch"], st["into"]) if st["exists"] and not st["merged"] else []}
+    import integrate
+    return {**st, "unpushed": st["merged"] and integrate.unpushed(project_path, st["into"], st["branch"]),
+            "commands": finish.merge_commands(project_path, st["branch"], st["into"]) if st["exists"] and not st["merged"] else []}
 
 
 def request_diff(work):

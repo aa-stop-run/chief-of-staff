@@ -18,10 +18,10 @@ def is_open(f: dict) -> bool:
     return f.get("status") not in ("done", "cancelled") or f.get("landing") in (INTEGRATE, INSTALL)
 
 
-def _push_pending(f: dict) -> bool:
-    """The last integration failed: after a rejected push the branch is merged here, but not on the remote."""
-    tried = [h["event"] for h in f["history"] if h["event"] in ("integrated", "integration failed")]
-    return bool(tried) and tried[-1] == "integration failed"
+def _push_pending(f: dict, fin: dict) -> bool:
+    """The Chief merged it here and the remote refused the push (`push_failed`), and it is still not on the remote: pushed by hand,
+    or along with another request, it is over. A conflict merged by hand is not this."""
+    return bool(f.get("push_failed")) and bool(fin.get("unpushed"))
 
 
 def step(f: dict, fin: dict | None, installable: bool) -> str:
@@ -30,6 +30,6 @@ def step(f: dict, fin: dict | None, installable: bool) -> str:
         return ""
     if f.get("landing") == INSTALL:
         return INSTALL if installable else ""
-    if fin and fin["exists"] and (not fin["merged"] or _push_pending(f)):
+    if fin and fin["exists"] and (not fin["merged"] or _push_pending(f, fin)):
         return INTEGRATE
     return ""

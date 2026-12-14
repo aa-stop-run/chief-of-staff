@@ -114,3 +114,28 @@ def test_the_server_never_reads_approved_over_serious_findings(text, sev, want):
 def test_the_page_reads_the_same_verdicts():
     got = run(f"console.log(JSON.stringify({json.dumps([check(t, *s) for t, s, _ in VERDICTS])}.map(t=>parseReview(t).verdict)))")
     assert got == [w for _, _, w in VERDICTS]
+
+
+@pytest.mark.parametrize("tests", ["DIVERGENT", "NOT RUN"])
+def test_serious_findings_go_back_even_when_the_tests_were_not_confirmed(tmp_path, tests):
+    fs, fake = world(tmp_path, ("MEDIUM", 1))
+    f = feature_in_build(fs, fake, tmp_path)
+    bad = check("WITH RESERVATIONS", "HIGH") + f"\n## Tests\n{tests}\nREVIEWER RESULT: 1 passed, 2 failed\n"
+    finish_stage(fs, fake, tmp_path, f["id"], "report.md")
+    assert finish_stage(fs, fake, tmp_path, f["id"], "review.md", bad)["stage"] == "build"
+    finish_stage(fs, fake, tmp_path, f["id"], "report.md")
+    g = finish_stage(fs, fake, tmp_path, f["id"], "review.md", bad)                  # the rounds are used: nothing is committed
+    assert (g["stage"], g["status"]) == ("review", "awaiting") and not any(h["event"] == "committed" for h in g["history"])
+
+
+def test_the_review_has_one_limit_whatever_the_verdicts(tmp_path):
+    fs, fake = world(tmp_path, ("MEDIUM", 3))
+    f = feature_in_build(fs, fake, tmp_path)
+    back = 0
+    for i in range(8):
+        finish_stage(fs, fake, tmp_path, f["id"], "report.md")
+        g = finish_stage(fs, fake, tmp_path, f["id"], "review.md", check(("BLOCKED", "WITH RESERVATIONS")[i % 2], "HIGH") + TESTS_OK)
+        if g["status"] == "awaiting":
+            break
+        back += 1
+    assert back == 3 and g["auto"]["fixes"] == 3

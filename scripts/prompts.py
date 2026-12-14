@@ -284,7 +284,7 @@ BASE_BUILD = ("\nIMPORTANT: this part builds on earlier parts, whose code is on 
 FEEDBACK_SELECTED = ("The independent review (file {review}) raised findings and the user decided on them one by one. Fix ONLY the "
                      "findings listed under “Findings to fix”; the “accepted” ones were accepted as they are and you must not touch "
                      "them. Keep the tests passing.")
-FEEDBACK_CLEAN = ("The independent review (file {review}) let the work pass, but it still lists findings of severity {severities}. "
+FEEDBACK_CLEAN = ("The independent review (file {review}) lists findings of severity {severities}. "
                   "Fix every one of them now, keeping the tests passing. If you are sure a finding is wrong, do not change the code for it: "
                   "say why in the report, under “Findings not fixed”. LOW findings are optional.")
 FEEDBACK_REVIEW = ("The independent review (file {review}) raised problems with the implementation. Read it and fix the CRITICAL and "

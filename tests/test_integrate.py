@@ -193,3 +193,20 @@ def test_a_failed_integration_is_an_error_and_is_logged(tmp_path):
         fs.integrate(fid, {})
     last = fs.list()[0]["history"][-1]
     assert last["event"] == "integration failed" and "merged x into main" in last["note"]
+
+
+def test_a_rejected_push_says_so_and_the_work_is_unpushed_until_it_reaches_the_remote(repo, remote, tmp_path):
+    import chief
+    root, work = repo
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(remote), str(other)], check=True)
+    _g(other, "config", "user.email", "o@example.com")
+    _g(other, "config", "user.name", "o")
+    _commit(other, "o.py", "1\n", "remote moved")
+    _g(other, "push", "-q", "origin", "HEAD:main")
+    assert chief.request_finish(root, work, BRANCH.removeprefix("feat/"))["unpushed"] is False      # not merged yet
+    assert integrate.run(root, work, BRANCH, plan(root, work)["expect"])["push_failed"] is True
+    assert chief.request_finish(root, work, BRANCH.removeprefix("feat/"))["unpushed"] is True
+    _g(root, "pull", "-q", "--no-rebase", "--no-edit")
+    _g(root, "push", "-q")                                                                          # the user pushes by hand
+    assert chief.request_finish(root, work, BRANCH.removeprefix("feat/"))["unpushed"] is False

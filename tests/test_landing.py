@@ -13,8 +13,8 @@ def req(*events, committed=True, **kw):
             "history": ([ev("committed")] if committed else []) + [ev(e) for e in events], **kw}
 
 
-def fin(exists=True, merged=False):
-    return {"branch": "feat/x-1", "exists": exists, "merged": merged, "into": "main", "worktree": True, "dirty": 0}
+def fin(exists=True, merged=False, unpushed=False):
+    return {"unpushed": unpushed, "branch": "feat/x-1", "exists": exists, "merged": merged, "into": "main", "worktree": True, "dirty": 0}
 
 
 def test_a_committed_unmerged_branch_waits_to_be_integrated():
@@ -30,8 +30,27 @@ def test_merged_by_hand_or_branch_gone_is_over(facts):
 
 
 def test_a_rejected_push_keeps_the_integrate_step():
-    assert landing.step(req("integration failed"), fin(merged=True), True) == "integrate"
-    assert landing.step(req("integration failed", "integrated"), fin(merged=True), True) == ""
+    f = req("integration failed", push_failed=True)
+    assert landing.step(f, fin(merged=True, unpushed=True), True) == "integrate"
+    assert landing.step(f, fin(merged=True), True) == ""                 # pushed by hand, or along with another request
+
+
+def test_a_conflict_resolved_and_merged_by_hand_is_over():
+    assert landing.step(req("integration failed"), fin(merged=True, unpushed=True), True) == ""
+
+
+def test_only_a_rejected_push_is_remembered_until_it_works(tmp_path):
+    from features import FeatureError
+    results = [{"ok": False, "steps": [], "error": "conflict"}, {"ok": False, "steps": ["merged"], "error": "no", "push_failed": True},
+               {"ok": False, "steps": [], "error": "the project changed"}, GOOD]
+    fs, fid = finished(tmp_path)
+    fs._integrator = lambda *a: results.pop(0)
+    seen = []
+    for _ in range(3):
+        with pytest.raises(FeatureError):
+            fs.integrate(fid, {})
+        seen.append(bool(stored(fs, fid).get("push_failed")))
+    assert seen == [False, True, True] and "push_failed" not in fs.integrate(fid, {})
 
 
 def test_install_follows_only_when_the_project_can_be_installed():

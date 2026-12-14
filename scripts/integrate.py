@@ -43,6 +43,12 @@ def _last_line(text: str, default: str) -> str:
     return (lines[-1] if lines else default)[:300]
 
 
+def unpushed(repo, into: str, branch: str) -> bool:
+    """Does the branch have commits that the upstream of `into` lacks, as far as this repo knows? False when it has no upstream."""
+    n = _git(repo, "rev-list", "--count", f"{into}@{{upstream}}..{branch}")[1]
+    return n.isdigit() and int(n) > 0
+
+
 def _remote_target(repo, into: str) -> dict:
     """Where `into` is pushed: its upstream, else `origin` with the same name. {remote, target, ahead}; remote '' if none."""
     rc, remote, _ = _git(repo, "config", f"branch.{into}.remote")
@@ -146,8 +152,9 @@ def run(repo, work, branch: str, expect: dict, secret_paths=None) -> dict:
         target = _remote_target(repo, into)["target"]
         rc, _, err = _git(repo, "push", p["remote"], f"{into}:{target}")
         if rc != 0:
-            return _fail(f"the push to {p['remote']} failed (nothing was forced): " + _last_line(err, "git push failed")
-                         + (". The merge is done locally; integrate again to retry the push." if merged else ""), merged, steps)
+            return {**_fail(f"the push to {p['remote']} failed (nothing was forced): " + _last_line(err, "git push failed")
+                            + (". The merge is done locally; integrate again to retry the push." if merged else ""), merged, steps),
+                    "push_failed": True}
         pushed = True
         steps.append(f"pushed {into} to {p['remote']}")
     ok, info = finish.remove(repo, work, branch)

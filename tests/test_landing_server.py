@@ -77,6 +77,8 @@ def test_no_way_to_install_means_there_is_nothing_left(server, monkeypatch):
     monkeypatch.setattr(server, "install_block", lambda p, lang: {"method": ""})
     assert server._installable("/p/alfa") is False
     assert server._landing_of(done("a-3", "integrated", landing="install")) == ""
+    monkeypatch.setattr(server, "install_block", lambda p, lang: {"method": "", "error": "the install entry is invalid"})
+    assert server._installable("/p/alfa") is True                              # a mistake to fix, not «nothing to install»
     monkeypatch.setattr(server, "install_block", lambda p, lang: None)         # the demo, or not a git project
     assert server._installable("/p/alfa") is False
     assert server._installable("/p/unknown") is False

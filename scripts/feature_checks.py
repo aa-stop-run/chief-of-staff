@@ -152,8 +152,12 @@ class CheckFlow:
             codes = [c for c in self._gate_codes(f, step) if c != "ok"]
             if "missing" in codes:     # a review without the “Tests” section with the real result is repeated
                 why = "the review has no “Tests” section with the full-suite result"
-        if not sub and verdict in ("approved", "reserves") and not codes and self._fix_until_clean(fs, f, step, counts, path):
-            return
+        if not sub and verdict != "unknown" and not {"missing", "unknown"} & set(codes) and self._serious(step, counts):
+            if self._fix_until_clean(fs, f, step, counts, path):      # also when the tests were not confirmed: the findings go first
+                return
+            if verdict == "blocked":                                  # the rounds are used, whatever the verdicts were: the user decides
+                self._log(f, ev["limit"], f["stage"], "no rounds left: it is up to you")
+                return
         d = self._pipe(f)[1].on_check(f, step, verdict, codes)
         self._mirror(f)
         blocking = [c for c in codes if c in engine.BLOCKING_GATES]
@@ -232,20 +236,21 @@ class CheckFlow:
         return True
 
     def _fix_until_clean(self, fs: list, f: dict, step: dict, counts: dict, path: Path) -> bool:
-        """A review that passed but still lists findings at or above the configured severity sends them back to the implementer
-        (a round of its own, `<step>:clean`), so the user only sees the work once it is clean or the rounds are used. True when
-        the findings went back."""
+        """A review that lists findings at or above the configured severity, whatever its verdict, sends them back to the implementer
+        (`<step>:clean`), so the user only sees the work once it is clean or the rounds are used. True when they went back. The
+        rounds of a BLOCKED verdict count too: one limit for the review."""
         serious = self._serious(step, counts)
         if not serious:
             return False
         sev, limit, worse, found = serious
         r, key = self._rounds(f), f"{step['id']}:clean"
-        if r.get(key, 0) >= limit or self._pipe(f)[1]._total_exhausted(f):
-            self._log(f, "still not clean", f["stage"],
-                      f"{found} finding(s) at {sev} or above after {r.get(key, 0)} round(s): it is up to you")
+        used = r.get(key, 0) + r.get(f"{step['id']}:blocked", 0)
+        if used >= limit or self._pipe(f)[1]._total_exhausted(f):
+            self._log(f, "still not clean", f["stage"], f"{found} finding(s) at {sev} or above after {used} round(s): it is up to you")
             return False
         r[key] = r.get(key, 0) + 1
-        self._log(f, "fixing until clean", f["stage"], f"{found} finding(s) at {sev} or above: round {r[key]} of {limit}")
+        self._mirror(f)
+        self._log(f, "fixing until clean", f["stage"], f"{found} finding(s) at {sev} or above: round {used + 1} of {limit}")
         feedback = self._prompts(f).FEEDBACK_CLEAN.format(review=path, severities=", ".join(worse))
         try:
             self._send_fixes(fs, f, "", automatic=True, feedback=feedback)

@@ -323,9 +323,11 @@ def _project_at(path) -> dict | None:
 
 
 def _installable(path) -> bool:
-    """Can the project in this folder be installed on this machine? Never in the demo, nor without a compose file or a command."""
+    """Can the project in this folder be installed on this machine? Never in the demo, nor without a compose file or a command. An
+    invalid install entry counts: the card shows what is wrong with it instead of ending the request."""
     p = _project_at(path)
-    return bool(((install_block(p, "en") if p else None) or {}).get("method"))
+    block = (install_block(p, "en") if p else None) or {}
+    return bool(block.get("method") or block.get("error"))
 
 
 def install_plan(p: dict, lang: str) -> dict:
