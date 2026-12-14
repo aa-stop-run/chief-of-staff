@@ -49,3 +49,16 @@ def test_what_a_worker_wrote_is_always_escaped():
     body = SRC[SRC.index("function askHtml("):SRC.index("function renderAsks(")]
     for raw in ("${k.what}", "${k.why}", "${k.also}", "${k.cwd}", "${a.title}", "${o.label}", "${o.description}", "${q.question}", "${k.tool}", "${a.name}", "${a.worker}"):
         assert raw not in body
+
+
+def test_a_card_just_integrated_stays_on_top_for_its_install():
+    """Its wait starts again when it is integrated, so it used to fall below everything else that waits."""
+    def f(i, at, **kw):
+        return {"id": i, "status": "done", "history": [{"at": at}], **kw}
+    fs = [f("old", "2026-12-11T10:00:00", landing="integrate"), f("ask", "2026-12-12T10:00:00", status="awaiting"),
+          f("just", "2026-12-14T12:30:20", landing="install")]
+    assert call(f"sortOpen({json.dumps(fs)},Date.parse('2026-12-14T12:31:00')).map(x=>x.id)") == ["just", "old", "ask"]
+
+
+def test_the_page_follows_the_card_after_accepting_and_after_integrating():
+    assert SRC.count("followCard(id);") == 2 and 'tt("Integrated. What is left is to install it: see the card.")' in SRC

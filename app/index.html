@@ -1111,6 +1111,7 @@ const PT = {
   "Session ended: {d} active, about {c}.":"Sessão terminada: {d} ativos, cerca de {c}.",
   "Run until the review: approve the spec and the plan by itself when the worker leaves no questions and the plan is validated. Accepting the implementation stays yours.":"Seguir até à revisão: aprova sozinho a spec e o plano quando o worker não deixa perguntas e o plano está validado. Aceitar a implementação continua a ser contigo.",
   "Worker waiting for you":"Worker à tua espera",
+  "Integrated. What is left is to install it: see the card.":"Integrado. Falta instalar: vê o cartão.",
   "It wants to run:":"Quer correr:",
   "It wants to use {t}:":"Quer usar {t}:",
   "Its reason: {w}":"Para quê: {w}",
@@ -1788,13 +1789,13 @@ const slashFocuses=(key,tag,editable)=>key==="/"&&!editable&&!["INPUT","TEXTAREA
 const waitingSince=f=>f&&f.history&&f.history.length?f.history[f.history.length-1].at:"";
 // seconds a card has waited at `now` (ms); 0 when unknown
 const waitedS=(f,now)=>{const t=Date.parse(waitingSince(f));return isNaN(t)?0:Math.max(0,Math.round((now-t)/1000));};
-// open cards in the order they need the user: to decide (longest wait first), then failed, then working; a new array, stable
+// open cards in the order they need the user: integrated and still to install (a step you are in the middle of), to decide (longest wait first), then failed, then working; a new array, stable
 const NEED_RANK={awaiting:0,failed:1,working:2};
-const needRank=f=>f.landing?0:f.held?2:(NEED_RANK[f.status]??3);
+const needRank=f=>f.landing==="install"?-1:f.landing?0:f.held?2:(NEED_RANK[f.status]??3);
 const sortOpen=(fs,now)=>fs.map((f,i)=>[f,i]).sort((a,b)=>{
   const ra=needRank(a[0]),rb=needRank(b[0]);
   if(ra!==rb)return ra-rb;
-  if(ra===0){const d=waitedS(b[0],now)-waitedS(a[0],now);if(d)return d;}
+  if(ra<=0){const d=waitedS(b[0],now)-waitedS(a[0],now);if(d)return d;}
   return a[1]-b[1];}).map(x=>x[0]);
 // how many things need the user: cards to decide, failed cards and workers stuck on a prompt
 const needsYou=s=>(s.features||[]).filter(decides).length+(s.alerts||[]).filter(a=>a.kind==="blocked").length;
@@ -3409,13 +3410,16 @@ async function featClick(e){
   if(act==="cardtoggle"){const u0=fui(id);u0.collapsed=!u0.collapsed;renderFeatures(lastFs,lastFiltering);return;}
   if(act==="integrate-cancel"){delete fui(id).plan;featHtml="";doneHtml="";await load();return;}
   if(act==="integrate"){                        // first click: the plan; the click on «Confirm» authorises exactly that plan
-    const ui=fui(id),go=b.dataset.go==="1";
+    const ui=fui(id),go=b.dataset.go==="1";let done=false;
     document.querySelectorAll(`#feats [data-id="${id}"].btn,#featsDone [data-id="${id}"].btn`).forEach(x=>x.disabled=true);
     try{
-      if(go){await api(`/api/features/${encodeURIComponent(id)}/integrate`,{confirm:true,expect:ui.plan.expect});delete ui.plan;toast(tt("Integrated."));}
+      if(go){await api(`/api/features/${encodeURIComponent(id)}/integrate`,{confirm:true,expect:ui.plan.expect});delete ui.plan;done=true;}
       else ui.plan=(await api(`/api/features/${encodeURIComponent(id)}/integrate`,{})).plan;
     }catch(err){delete ui.plan;toast(err.message,true);}
-    featHtml="";doneHtml="";await load();return;}
+    featHtml="";doneHtml="";await load();
+    if(done){const left=((S.features||[]).find(x=>x.id===id)||{}).landing==="install";
+      toast(left?tt("Integrated. What is left is to install it: see the card."):tt("Integrated."));if(left)followCard(id);}
+    return;}
   if(act==="land-cancel"){delete fui(id).iplan;featHtml="";await load();return;}
   if(act==="land-install"){                     // the same two clicks as on the project page: the plan, then exactly that plan
     const ui=fui(id),name=((S.features||[]).find(x=>x.id===id)||{}).project;
@@ -3462,7 +3466,13 @@ async function featClick(e){
     if(b.dataset.then==="integrate")u.plan=(await api(`/api/features/${encodeURIComponent(id)}/integrate`,{})).plan;
   }catch(err){toast(err.message,true);}
   featHtml="";doneHtml="";await load();
+  if(act==="approve"&&((S.features||[]).find(x=>x.id===id)||{}).landing)followCard(id);
   if(act==="ask"){const ta=document.getElementById("ask-"+id);if(ta)ta.focus();}
+}
+// a card that moved in the list when its next step opened: bring that step into view
+function followCard(id){
+  const c=document.querySelector(`#feats article[data-fid="${CSS.escape(id)}"]`),n=c&&(c.querySelector(".finish")||c);if(!n)return;
+  const r=n.getBoundingClientRect();if(r.top<0||r.bottom>innerHeight)n.scrollIntoView({block:"center"});
 }
 $("feats").addEventListener("click",featClick);
 $("featsDone").addEventListener("click",e=>{if(e.target.closest("[data-act='ask'],[data-act='cleanup'],[data-act='followup'],[data-act='integrate'],[data-act='integrate-cancel']"))featClick(e);});
