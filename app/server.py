@@ -76,6 +76,7 @@ import projectpage  # noqa: E402
 import projectview  # noqa: E402
 import report  # noqa: E402
 import usage  # noqa: E402
+import workerask  # noqa: E402
 
 if DEMO:                              # swap `claude`, the GitHub CLI, terminals and cloning for harmless stand-ins
     demo_runtime = demo.install(chief, settings)
@@ -530,6 +531,7 @@ def _build_state_uncached() -> dict:
     state["features_hash"] = hashlib.sha1(json.dumps(in_scope, sort_keys=True, ensure_ascii=False).encode("utf-8"), usedforsecurity=False).hexdigest()[:16]
     state["earlier_closed"] = earlier
     # the workers' history is this session's: workers still running are always shown, finished ones only if launched in this session
+    askers = [w for w in state["workers"] if w["project"] in visible or w["project"] == chief.CURATION_PROJECT]   # the vault's workers ask too
     state["workers"] = [w for w in state["workers"] if w["project"] in visible and (w.get("state") in chief.ACTIVE or w.get("session") == cur)]
     state["pending"] = [x for x in PENDING.list() if x["project"] in visible]
     state["proposals"] = [x for x in PROPOSALS.list() if x["project"] in visible]
@@ -542,7 +544,8 @@ def _build_state_uncached() -> dict:
     state["vault_map"] = MAPPER.status() if chief.vault_enabled() and not DEMO else None
     state["plan"] = _plan_block(LEDGER.load())
     state["limits"] = _limited_workers(sess or [])
-    shown, fresh = ALERTS.update(Alerts.items(state["workers"], in_scope))
+    states = None if sess is None else {s["id"]: chief.session_state(s) for s in sess}
+    shown, fresh = ALERTS.update(Alerts.items(askers, in_scope, workerask.pending(chief.STATE / "asks", states)))
     state["alerts"] = shown
     if chief.vault_enabled() and not DEMO and not trust.is_trusted(chief.VAULT):
         # `claude --bg --add-dir <vault>` is refused until the user trusts it: say so now, not after the first worker has failed
@@ -608,6 +611,12 @@ class Handler(BaseHTTPRequestHandler):
             if not _token_ok(parse_qs(u.query), self.headers):
                 return self._send(403, b"token", "text/plain")
             return self._json(200, {"checks": chief.doctor_checks()})
+        if u.path == "/api/worker/terminal":       # the end of a waiting worker's screen, when what it asks is not known
+            q = parse_qs(u.query)
+            if not _token_ok(q, self.headers):
+                return self._send(403, b"token", "text/plain")
+            text = chief.worker_terminal(q.get("id", [""])[0])
+            return self._json(200, {"text": text}) if text is not None else self._json(404, {"error": "worker not found"})
         if u.path == "/api/costs":
             if not _token_ok(parse_qs(u.query), self.headers):
                 return self._send(403, b"token", "text/plain")
@@ -849,6 +858,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise FeatureError("this is the demo: it deletes its sample folder when it stops, so stop it and start it again by hand")
             threading.Thread(target=_end_server, args=(restart,), daemon=True).start()
             return {"ok": True, "restarting": restart}
+        if parts[:2] == ["api", "asks"] and parts[3:] == ["answer"]:         # what a worker asks: allow, refuse or answer that one request
+            try:
+                workerask.answer(chief.STATE / "asks", parts[2], body)
+            except ValueError as e:
+                raise FeatureError(str(e)) from e
+            return {"ok": True}
+        if parts[:2] == ["api", "workers"] and parts[3:] == ["stop"]:
+            if not any(w.get("id") == parts[2] for w in chief.load_workers()) or not chief.stop_worker(parts[2]):
+                raise FeatureError("the worker could not be stopped: it may have ended already")
+            return {"ok": True}
         if parts == ["api", "trust", "grant"]:
             return self._trust_grant(body)
         if parts == ["api", "session", "end"]:

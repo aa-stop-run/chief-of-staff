@@ -35,6 +35,7 @@ from pathlib import Path
 import atomicio
 import control
 import finish
+import workerask
 import home
 import migrations
 import planusage
@@ -1113,7 +1114,7 @@ def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, e
         cmd += ["--add-dir", str(VAULT)]
     for d in extra_dirs:
         cmd += ["--add-dir", str(d)]
-    cmd += ["--permission-mode", mode]
+    cmd += ["--permission-mode", mode, "--plugin-dir", str(workerask.plugin(STATE))]     # a plugin, so a model profile keeps its only --settings
     profile = model_profiles().get(model) if model else None
     if profile:                                # another endpoint: its own settings file says where and with which model
         cmd += ["--settings", profile["settings"]]
@@ -1269,7 +1270,7 @@ BG_NO_ISOLATION = '{"worktree": {"bgIsolation": "none"}}'
 def curator_command(vault, prompt):
     """The curator's launch: (command, folder). It starts INSIDE the vault (which Claude Code must trust), so its edits are plain edits of
     its own working folder: started elsewhere with `--add-dir`, a session may refuse to write the vault and work in a copy instead."""
-    return ["claude", "--bg", "-n", "cos-curation", "--permission-mode", "auto", "--settings", BG_NO_ISOLATION,
+    return ["claude", "--bg", "-n", "cos-curation", "--permission-mode", "auto", "--plugin-dir", str(workerask.plugin(STATE)), "--settings", BG_NO_ISOLATION,
             "--disallowedTools=" + ",".join(fixed_deny()), "--", prompt], str(vault)
 
 
@@ -1294,7 +1295,7 @@ def launch_curator(prompt):
 def launch_sanitizer(prompt, stage):
     """Launch the vault audit: a read-only `claude --bg` started in the folder that holds the throw-away `stage` folders of copies (never
     the vault). The same folder every time, so Claude Code's trust has to be given once."""
-    cmd = ["claude", "--bg", "-n", "cos-sanitize", "--permission-mode", "auto", "--settings", BG_NO_ISOLATION, "--disallowedTools=" + ",".join(fixed_deny()), "--", prompt]
+    cmd = ["claude", "--bg", "-n", "cos-sanitize", "--permission-mode", "auto", "--plugin-dir", str(workerask.plugin(STATE)), "--settings", BG_NO_ISOLATION, "--disallowedTools=" + ",".join(fixed_deny()), "--", prompt]
     model = (CFG.get("phase_models") or {}).get("sanitize")
     if isinstance(model, str) and re.fullmatch(r"[\w.\-\[\]]{1,64}", model):
         cmd[1:1] = ["--model", model]
@@ -1442,6 +1443,26 @@ def stop_worker(worker_id):
     except (OSError, subprocess.SubprocessError):
         return False
     return getattr(r, "returncode", 0) == 0
+
+
+_CURSOR_RIGHT, _CURSOR_MOVE = re.compile(r"\x1b\[\d*C"), re.compile(r"\x1b\[\d*(?:;\d*)?[HfBE]")
+_ESCAPE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b.|[\x00-\x08\x0b-\x1f]")
+TERMINAL_LINES = 40
+
+
+def worker_terminal(worker_id) -> "str | None":
+    """The end of what a worker's terminal shows, as plain text without credentials. None: not one of this Chief's workers, or it could not
+    be read. It is a picture of a screen, so spaces and repeated lines may be off: good enough to see what it is waiting for."""
+    if not any(w.get("id") == worker_id for w in load_workers()):
+        return None
+    try:
+        r = subprocess.run(["claude", "logs", worker_id], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+                           creationflags=NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    text = _ESCAPE.sub("", _CURSOR_MOVE.sub("\n", _CURSOR_RIGHT.sub(" ", (r.stdout or "").replace("\r", "\n"))))
+    lines = [ln.rstrip() for ln in workerask.SECRET_RE.sub("[removed]", text).splitlines()]
+    return "\n".join([ln for ln in lines if len(ln.strip()) > 3][-TERMINAL_LINES:])
 
 
 def cmd_workers(_):

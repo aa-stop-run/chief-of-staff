@@ -298,6 +298,9 @@ dialog .end{display:flex;justify-content:flex-end;gap:8px}
 .toast{position:fixed;inset:auto auto 22px 50%;margin:0;border:0;overflow:visible;font-weight:500;translate:-50% 0;z-index:20;max-width:min(520px,calc(100vw - 28px));padding:10px 16px;
   border-radius:var(--rs);background:var(--ink);color:var(--bg);font-size:13px;box-shadow:0 8px 30px rgba(0,0,0,.4)}
 .toast.err{background:var(--bad);color:#fff}
+.ask{margin:12px 0 0;padding:12px 14px;border:1px solid color-mix(in srgb,var(--acc) 55%,var(--line));background:color-mix(in srgb,var(--acc) 7%,transparent);border-radius:var(--rs);font-size:13px}
+.ask h3{margin:0 0 8px;font-size:14px}.ask h3 span{font-weight:400;color:var(--mute)}.ask pre{margin:6px 0;padding:10px;max-height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:var(--rs)}
+.ask fieldset{border:0;margin:0 0 8px;padding:0;display:grid;gap:6px}.ask legend{padding:0;font-weight:600;margin-bottom:6px}.ask .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.ask textarea{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:8px 10px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:var(--rs);resize:vertical}
 .banner.demo{border-color:color-mix(in srgb,var(--acc) 50%,transparent);background:color-mix(in srgb,var(--acc) 9%,transparent);color:var(--ink)}
 .banner{margin:12px 0 0;padding:9px 14px;border:1px solid color-mix(in srgb,var(--bad) 50%,transparent);background:color-mix(in srgb,var(--bad) 8%,transparent);border-radius:var(--rs);color:var(--bad);font-size:13px}
 
@@ -664,6 +667,7 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
 <main>
   <div id="phoneFilter"></div>
   <div id="banner"></div>
+  <div id="asks" aria-live="polite"></div>
   <div id="todayView">
   <div class="fhead"><h2>Requests <em id="nFeat"></em></h2><button class="btn sm ghost" id="collAll" type="button" hidden></button><button class="btn pri" id="newBtn" type="button">+ New request</button></div>
   <div class="feats" id="feats"></div>
@@ -1106,6 +1110,31 @@ const PT = {
   "Session ended: {d} active, about {c}.":"Sessão terminada: {d} ativos, cerca de {c}.",
   "Run until the review: approve the spec and the plan by itself when the worker leaves no questions and the plan is validated. Accepting the implementation stays yours.":"Seguir até à revisão: aprova sozinho a spec e o plano quando o worker não deixa perguntas e o plano está validado. Aceitar a implementação continua a ser contigo.",
   "Worker waiting for you":"Worker à tua espera",
+  "It wants to run:":"Quer correr:",
+  "It wants to use {t}:":"Quer usar {t}:",
+  "Its reason: {w}":"Para quê: {w}",
+  "Credentials are hidden: [removed].":"As credenciais estão escondidas: [removed].",
+  "It is too long to show whole. To read all of it:":"É demasiado longo para mostrar inteiro. Para o leres todo:",
+  "If you refuse, what should it do instead? (optional)":"Se recusares, o que deve fazer em vez disso? (opcional)",
+  "Allow once":"Permitir uma vez",
+  "Refuse":"Recusar",
+  "Stop the worker":"Parar o worker",
+  "Send the answer":"Enviar a resposta",
+  "Your own words (optional)":"Pelas tuas palavras (opcional)",
+  "Show its screen":"Mostrar o ecrã dele",
+  "Refresh its screen":"Atualizar o ecrã dele",
+  "The Chief does not know what it is asking (it was started before this version, or the prompt is of another kind). Look at its screen, and answer in a terminal on that machine:":"O Chief não sabe o que ele está a pedir (arrancou antes desta versão, ou o pedido é de outro tipo). Vê o ecrã dele e responde num terminal dessa máquina:",
+  "{l}: the worker asks you something.":"{l}: o worker está a pedir-te uma coisa.",
+  "Answer it":"Responder",
+  "A worker asks you something: {t}":"Um worker está a pedir-te uma coisa: {t}",
+  "Open the dashboard to answer it.":"Abre o dashboard para responderes.",
+  "This stops the worker; its request can then be tried again.":"Isto pára o worker; depois podes voltar a tentar o pedido.",
+  "Answer every question first.":"Responde primeiro a todas as perguntas.",
+  "You are not seeing the whole command.":"Não estás a ver o comando todo.",
+  "I could not read its screen.":"Não consegui ler o ecrã dele.",
+  "Worker stopped.":"Worker parado.",
+  "Refused: the worker was told.":"Recusado: o worker foi avisado.",
+  "Sent: the worker continues.":"Enviado: o worker continua.",
   "Request failed":"Pedido falhado",
   "the worker stopped without the result":"o worker parou sem o resultado",
   "Demo mode: sample data and simulated workers. Nothing here runs a real worker or touches your projects.":"Modo de demonstração: dados de exemplo e workers simulados. Nada aqui lança workers a sério nem toca nos teus projetos.",
@@ -1835,6 +1864,19 @@ const reviewWords=kind=>kind==="analysis"
     note:"This only corrects the report; it never changes the project's code. To act on what it found, accept the analysis and then use «Create request from this analysis»."}
   :{head:"Findings: choose what to fix and what you accept as is",fix:"Fix {n} finding{s}",ask:"Ask for fixes",
     extra:"Extra instructions for the fixes (optional)",pick:"Fix",follow:"Create follow-up request",note:""};
+// what a worker asks (a permission or a question): the answers to send, null until every question has an option or words
+function askAnswers(k,d){
+  const out={};
+  for(const [i,q] of (k.questions||[]).entries()){
+    const v=[((d.opt||{})[i]||[]).join(", "),((d.note||{})[i]||"").trim()].filter(Boolean).join(" — ");
+    if(!v)return null;
+    out[q.question]=v;
+  }
+  return out;
+}
+const asksOf=list=>(list||[]).filter(a=>a.kind==="blocked");
+const asksKey=list=>asksOf(list).map(a=>a.key).join("|");
+const newAsks=(list,seen)=>asksOf(list).filter(a=>!seen.has(a.key));
 // </review>
 let ROUTE={view:"today",q:""};
 function readHash(){
@@ -1893,7 +1935,37 @@ function trustBanner(list){
     <button class="btn pri" type="button" data-trust="${esc(i.path)}" data-id="${esc(i.path)}">${tt("Trust this folder")}</button></p>`).join("");
 }
 function alertBanner(list){
-  return (list||[]).map(a=>`<p class="banner">${a.kind==="blocked"?tt("Worker waiting for you"):tt("Request failed")}: <b>${esc(cap(a.project))}</b> · ${esc(a.title)} — ${esc(a.kind==="blocked"?(a.detail||""):tt("the worker stopped without the result"))} (${Math.max(1,Math.round((a.for_s||0)/60))} min)</p>`).join("");
+  return (list||[]).filter(a=>a.kind!=="blocked").map(a=>`<p class="banner">${tt("Request failed")}: <b>${esc(cap(a.project))}</b> · ${esc(a.title)} — ${tt("the worker stopped without the result")} (${Math.max(1,Math.round((a.for_s||0)/60))} min)</p>`).join("");
+}
+// a worker that stopped to ask: the exact command or question, answered here (the server hands the answer to Claude Code)
+const ASKS={key:null,seen:null,draft:{}};
+const askDraft=key=>ASKS.draft[key]=ASKS.draft[key]||{opt:{},note:{},msg:"",term:null};
+function askHtml(a){
+  const k=a.ask,id=esc(a.key),d=askDraft(a.key);
+  const head=`<h3>${tt("Worker waiting for you")}: ${esc(cap(a.project))} · ${esc(a.title)} <span>${a.name===a.title?"":esc(a.name||"")}</span></h3>`;
+  const stop=`<button class="btn ghost" type="button" data-askdo="stop" data-id="${id}">${tt("Stop the worker")}</button>`;
+  const btn=(act,label,cls)=>`<button class="btn ${cls}" type="button" data-askdo="${act}" data-id="${id}">${tt(label)}</button>`;
+  const msg=label=>`<label>${tt(label)}<textarea rows="2" maxlength="2000" data-askmsg="${id}">${esc(d.msg)}</textarea></label>`;
+  if(!k)return `<section class="ask">${head}<p>${tt("The Chief does not know what it is asking (it was started before this version, or the prompt is of another kind). Look at its screen, and answer in a terminal on that machine:")} ${cp("claude attach "+a.worker)}</p>
+    ${d.term===null?"":`<pre>${esc(d.term)}</pre>`}<div class="acts">${btn("term",d.term===null?"Show its screen":"Refresh its screen","")}${stop}</div></section>`;
+  if(k.kind==="question")return `<section class="ask">${head}${k.questions.map((q,i)=>`<fieldset><legend>${esc(q.question)}</legend>
+      ${q.options.map(o=>`<label class="opt"><input type="${q.multi?"checkbox":"radio"}" name="ask-${id}-${i}" data-askopt="${i}" data-id="${id}" value="${esc(o.label)}"${(d.opt[i]||[]).includes(o.label)?" checked":""}> <span><b>${esc(o.label)}</b> ${esc(o.description)}</span></label>`).join("")}
+      <textarea rows="1" maxlength="1500" data-asknote="${i}" data-id="${id}" aria-label="${esc(tt("Your own words (optional)"))}" placeholder="${esc(tt("Your own words (optional)"))}">${esc(d.note[i]||"")}</textarea></fieldset>`).join("")}
+    <div class="acts">${btn("answer","Send the answer","pri")}${stop}</div></section>`;
+  return `<section class="ask">${head}<p>${k.tool==="Bash"||k.tool==="PowerShell"?tt("It wants to run:"):esc(tt("It wants to use {t}:",{t:k.tool}))}</p><pre>${esc(k.what)}</pre>
+    ${k.why?`<p>${esc(tt("Its reason: {w}",{w:k.why}))}</p>`:""}${k.hidden?`<p class="cnote2">${tt("Credentials are hidden: [removed].")}</p>`:""}${k.cut?`<p class="cnote2 warn">${tt("It is too long to show whole. To read all of it:")} ${cp("claude attach "+a.worker)}</p>`:""}
+    ${msg("If you refuse, what should it do instead? (optional)")}
+    <div class="acts">${btn("allow","Allow once","pri")}${btn("deny","Refuse","")}${stop}</div></section>`;
+}
+function renderAsks(force){
+  const list=asksOf(S.alerts),key=asksKey(S.alerts)+"|"+LANG,el=$("asks");
+  if(!force&&key===ASKS.key)return;            // nothing new is asked: what the user is typing is left alone
+  ASKS.key=key;
+  const live=new Set(list.map(a=>a.key));for(const k of Object.keys(ASKS.draft))if(!live.has(k))delete ASKS.draft[k];
+  const ae=document.activeElement,ds=ae&&el.contains(ae)?ae.dataset:null,at=ds&&ae.selectionStart;
+  const sel=!ds?"":ds.askmsg?`[data-askmsg="${CSS.escape(ds.askmsg)}"]`:ds.asknote?`[data-asknote="${CSS.escape(ds.asknote)}"][data-id="${CSS.escape(ds.id)}"]`:"";
+  el.innerHTML=list.map(askHtml).join("");
+  const n=sel&&el.querySelector(sel);if(n){n.focus();n.setSelectionRange(at,at);}
 }
 // GET with the token and the language; null when the token is stale (the page reloads itself)
 async function getJson(path){
@@ -2429,11 +2501,12 @@ function render(){
 
   const fts=(S.features||[]).filter(f=>filtering?names.has(f.project):true);
   const pds=(S.pending||[]).filter(x=>filtering?names.has(x.project):true);
-  const waiting=(S.features||[]).filter(waits).length;
+  const waiting=(S.features||[]).filter(waits).length+asksOf(S.alerts).length;
   $("apNote").hidden=!S.vault;
   $("banner").innerHTML=(S.demo?`<p class="banner demo">${tt("Demo mode: sample data and simulated workers. Nothing here runs a real worker or touches your projects.")}</p>`:"")
     +limitBanner(S.limits)+trustBanner(S.trust)+alertBanner(S.alerts)
     +(S.claude_ok===false?`<p class="banner">${tt("I cannot talk to <b>claude</b> (agents). Worker status may be out of date.")}</p>`:"");
+  renderAsks();
   const act=S.workers.filter(w=>["working","running"].includes(w.state)).length;
   const parados=S.workers.filter(w=>["blocked","idle","waiting"].includes(w.state)).length;
   $("stats").innerHTML=
@@ -2517,6 +2590,7 @@ function statusLine(f){
   const checking=(f.stage==="plan"&&f.pv&&f.pv.checking)||(f.stage==="concept"&&f.cv&&f.cv.checking);
   const working=f.queued?tt("{l}: waiting in the queue",{l})
     :f.stage==="build"&&f.auto&&f.auto.fixes>0&&!parado?tt("{l}: fixing the review findings (round {n} of 3){w}",{l,n:f.auto.fixes,w})
+    :f.worker_id&&typeof S!=="undefined"&&S&&asksOf(S.alerts).some(a=>a.worker===f.worker_id)?`${tt("{l}: the worker asks you something.",{l})} <button class="btn" type="button" data-goask="${esc(f.worker_id)}">${tt("Answer it")}</button>${w}`
     :parado?tt("{l}: the worker is idle waiting for you (permission or question){w}",{l,w})
     :tt("{l}: {what}{w}",{l,w,what:f.stage==="review"?tt("An independent reviewer is analysing the code")
       :checking?(f.stage==="concept"?tt("An independent validator is checking the concept against the request and the code"):tt("An independent validator is checking the plan against the spec and the code"))
@@ -3264,6 +3338,33 @@ function armed(b,msg){
   armedKey=key;clearTimeout(armedT);armedT=setTimeout(()=>{armedKey="";},5000);
   toast(msg+" "+tt("Click again to confirm."),true);return false;
 }
+$("asks").addEventListener("input",e=>{
+  const t=e.target,ds=t.dataset;
+  if(ds.askmsg)askDraft(ds.askmsg).msg=t.value;
+  else if(ds.asknote)askDraft(ds.id).note[ds.asknote]=t.value;
+  else if(ds.askopt)askDraft(ds.id).opt[ds.askopt]=[...$("asks").querySelectorAll(`input[name="${CSS.escape(t.name)}"]:checked`)].map(x=>x.value);
+});
+$("asks").addEventListener("click",async e=>{
+  const b=e.target.closest("[data-askdo]");if(!b)return;
+  const a=asksOf(S.alerts).find(x=>x.key===b.dataset.id),act=b.dataset.askdo;if(!a)return;
+  const d=askDraft(a.key);let path=a.ask?`/api/asks/${encodeURIComponent(a.ask.id)}/answer`:"",body={};
+  if(act==="stop"){if(!armed(b,tt("This stops the worker; its request can then be tried again.")))return;path=`/api/workers/${encodeURIComponent(a.worker)}/stop`;}
+  else if(act==="answer"){const x=askAnswers(a.ask,d);if(!x){toast(tt("Answer every question first."),true);return;}body={decision:"allow",answers:x};}
+  else if(act==="allow"){if(a.ask.cut&&!armed(b,tt("You are not seeing the whole command.")))return;body={decision:"allow"};}
+  else if(act==="deny")body={decision:"deny",message:d.msg};
+  b.disabled=true;
+  try{
+    if(act==="term"){const r=await getJson("/api/worker/terminal?id="+encodeURIComponent(a.worker));if(!r)return;
+      d.term=r.ok&&r.data.text?r.data.text:tt("I could not read its screen.");renderAsks(true);return;}
+    await api(path,body);
+    S={...S,alerts:S.alerts.filter(x=>x.key!==a.key)};renderAsks();
+    toast(tt(act==="stop"?"Worker stopped.":act==="deny"?"Refused: the worker was told.":"Sent: the worker continues."));load();
+  }catch(err){toast(err.message,true);b.disabled=false;load();}
+});
+document.addEventListener("click",e=>{
+  const b=e.target.closest&&e.target.closest("[data-goask]");if(!b)return;
+  const el=$("asks");el.scrollIntoView({block:"start"});const n=el.querySelector("button,input,textarea");if(n)n.focus({preventScroll:true});
+});
 document.addEventListener("click",async ev=>{
   const b=ev.target.closest&&ev.target.closest("[data-trust]");if(!b)return;
   if(!armed(b,tt("This adds the folder to the trusted folders of your Claude Code (a backup of its settings file is kept next to it)."))){return;}
@@ -3830,6 +3931,11 @@ function noteWaiting(){
       try{new Notification(tt("Claude Code does not trust {t}",{t:i.name}),{body:tt("Open the dashboard and trust the folder so its workers can start."),tag:"trust:"+i.path});}catch(_){notifyFailed();break;}}
   }
   trustSeen=new Set(tr.map(i=>i.path));
+  if(ASKS.seen&&NOTIFY_OK&&NOTIFY&&document.hidden&&Notification.permission==="granted"){
+    for(const a of newAsks(S.alerts,ASKS.seen)){
+      try{new Notification(tt("A worker asks you something: {t}",{t:a.title}),{body:tt("Open the dashboard to answer it."),tag:a.key});}catch(_){notifyFailed();break;}}
+  }
+  ASKS.seen=new Set(asksOf(S.alerts).map(a=>a.key));
   document.title=pageTitle(needsYou(S)+tr.length);
 }
 // ---- recent sessions that have no to-do card yet ----
