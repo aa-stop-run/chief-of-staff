@@ -68,7 +68,9 @@ from onboarding import Onboarding  # noqa: E402
 from pending import Pending, PendingError  # noqa: E402
 from proposals import ProposalError, Proposals  # noqa: E402
 import dockerstack  # noqa: E402
+import finish  # noqa: E402
 import install  # noqa: E402
+import landing  # noqa: E402
 import planusage  # noqa: E402
 import projectpage  # noqa: E402
 import projectview  # noqa: E402
@@ -108,7 +110,8 @@ FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_
                     route=chief.route, tools=chief.tools_for, live_known=lambda: _live["map"] is not None,
                     route_step=chief.route_step, tools_for_step=chief.tools_for_step,
                     cleaner=lambda *a: chief.cleanup_request(*a), integrator=lambda *a: chief.integrate_request(*a), pipeline_home=lambda: chief.HOME,
-                    slots=chief.profile_slots, polish=chief.review_polish, resolve=chief.resolve_profile)
+                    slots=chief.profile_slots, polish=chief.review_polish, resolve=chief.resolve_profile,
+                    installable=lambda path: _installable(path))
 TICK_S = 10
 PENDING = Pending(chief.STATE)
 def _trust_target(path) -> str:
@@ -285,7 +288,7 @@ def _costs_report() -> dict:
 
 GIT_CACHE = projectpage.GitCache()   # git is never run per row per refresh: 60 s per project
 STACKS = dockerstack.Stacks()        # «Docker services»: compose state (10 s cache) and Start/Stop, run by the server
-INSTALLS = install.Installer(other_busy=STACKS.busy, on_done=STACKS.invalidate)   # «Install on this server»
+INSTALLS = install.Installer(other_busy=STACKS.busy, on_done=lambda path: _install_done(path))   # «Install on this server»
 STACKS.blocked = INSTALLS.busy       # Start/Stop wait while the project is being installed
 
 
@@ -304,6 +307,25 @@ def install_block(p: dict, lang: str) -> dict | None:
                            "steps": [translate(s, lang) for s in st["last"].get("steps") or []]}
     return {"method": install.method_of(p["path"], entry), "command": " ".join(entry.get("command") or []),
             "error": translate(err, lang), "busy": st["busy"], "last": last}
+
+
+def _install_done(path: str) -> None:
+    """An install ended: the Docker state is read again and, when it worked, the requests it contains are over."""
+    STACKS.invalidate(path)
+    last = INSTALLS.status(path)["last"] or {}
+    if last.get("ok"):
+        FEATURES.installed(path, last["started"])
+    invalidate_cache()
+
+
+def _project_at(path) -> dict | None:
+    return next((p for p in chief.load_projects() if p.get("path") and Path(p["path"]) == Path(path)), None)
+
+
+def _installable(path) -> bool:
+    """Can the project in this folder be installed on this machine? Never in the demo, nor without a compose file or a command."""
+    p = _project_at(path)
+    return bool(((install_block(p, "en") if p else None) or {}).get("method"))
 
 
 def install_plan(p: dict, lang: str) -> dict:
@@ -334,7 +356,7 @@ def find_project(name: str) -> dict | None:
 
 def _feats_with_cost(ledger: dict) -> list:
     costs = usage.request_costs(ledger)
-    return [{**f, "cost": costs.get(f["id"])} for f in FEATURES.list()]
+    return [{**_with_landing(f), "cost": costs.get(f["id"])} for f in FEATURES.list()]
 
 
 def project_rows() -> list:
@@ -373,6 +395,40 @@ CARD_FACTS = projectpage.TtlCache(ttl_s=30)      # git facts of a card (what it 
 CLOSED = ("done", "cancelled")
 
 
+def _finish_of(f: dict) -> dict:
+    """What a closed request left in its project's repo (git is asked at most once every 30 s per request)."""
+    work = chief.STATE / "features" / f["id"] / "work"
+    return CARD_FACTS.get(("finish", f["id"]), lambda: chief.request_finish(f["path"], work, f["id"]))
+
+
+def _landing_of(f: dict) -> str:
+    """The step a finished request still misses: "integrate", "install" or "". One git call per project says which branches
+    still exist; only those are looked at closer. A problem with one request is said and never hides the others."""
+    if not landing.candidate(f):
+        return ""
+    try:
+        if f.get("landing") == landing.INSTALL:
+            return landing.step(f, None, CARD_FACTS.get(("installable", f["path"]), lambda: _installable(f["path"])))
+        branches = CARD_FACTS.get(("branches", f["path"]), lambda: finish.request_branches(f["path"]))
+        return landing.step(f, _finish_of(f), False) if finish.branch_of(f["id"]) in branches else ""
+    except Exception:  # noqa: BLE001 - git or the configuration: this request alone goes to «Done» until the next refresh
+        traceback.print_exc(file=sys.stderr)
+        return ""
+
+
+def _with_landing(f: dict) -> dict:
+    """A copy of the request whose `landing` is the step it misses now (absent: none), not what is stored."""
+    step = _landing_of(f)
+    return {**{k: v for k, v in f.items() if k != "landing"}, **({"landing": step} if step else {})}
+
+
+def _shown(every: list, visible: set, session_id: str) -> tuple:
+    """(the requests the dashboard shows, how many closed ones are only in past sessions)."""
+    mine = [_with_landing(f) for f in every if f["project"] in visible]
+    shown = [f for f in mine if f.get("landing") or _in_scope(f, session_id, every)]
+    return shown, len(mine) - len(shown)
+
+
 def _card_extras(f: dict, titles: dict, every=()) -> dict:
     """What a card shows beyond the request itself: the size its plan declares, why its worker failed, the size of the change
     under review, and, once it is closed, what it left in the project's repo. Each is left out when there is nothing to say."""
@@ -404,9 +460,14 @@ def _card_extras(f: dict, titles: dict, every=()) -> dict:
             out["last_message"] = said
     committed = any(h["event"] == "committed" for h in f["history"])
     if f["status"] in CLOSED and f.get("path") and (work.is_dir() or committed):
-        fin = CARD_FACTS.get(("finish", f["id"]), lambda: chief.request_finish(f["path"], work, f["id"]))
+        fin = _finish_of(f)
         if fin["worktree"] or fin["exists"]:
             out["finish"] = {**fin, "merged": bool(fin["merged"] and committed), "committed": committed}
+    if f.get("landing") == landing.INSTALL:
+        p = _project_at(f["path"])
+        block = install_block(p, "en") if p else None
+        if block:
+            out["install"] = block
     if f["status"] not in CLOSED and f["stage"] in ("build", "review") and (work.is_dir() or DEMO):
         diff = CARD_FACTS.get(("diff", f["id"]), lambda: chief.request_diff(work))
         if diff:
@@ -451,10 +512,11 @@ def _build_state_uncached() -> dict:
     every = FEATURES.list()
     visible = {p["name"] for p in state["projects"]}  # projects in hidden domains appear nowhere
     cur = SESSIONS.current_id()
+    shown_requests, earlier = _shown(every, visible, cur)
     # artifacts, questions and answers are read only for the requests the dashboard shows, not for every request ever made
     in_scope = [{**f, "worker_state": (_live["map"] or {}).get(f["worker_id"], ""), "cost": request_costs.get(f["id"]),
                  "artifacts": FEATURES.artifacts(f["id"]), "questions": FEATURES.questions(f["id"]), "qa": FEATURES.qa_of(f)}
-                for f in every[::-1] if f["project"] in visible and _in_scope(f, cur, every)]
+                for f in shown_requests[::-1]]
     titles = {f["id"]: f["title"] for f in every}
     for f in in_scope:
         try:
@@ -464,7 +526,7 @@ def _build_state_uncached() -> dict:
     state["features"] = in_scope
     # the page sends this back: while the cards are the same, the next answer leaves them out (they are most of the payload)
     state["features_hash"] = hashlib.sha1(json.dumps(in_scope, sort_keys=True, ensure_ascii=False).encode("utf-8"), usedforsecurity=False).hexdigest()[:16]
-    state["earlier_closed"] = sum(1 for f in every if f["project"] in visible and not _in_scope(f, cur, every))
+    state["earlier_closed"] = earlier
     # the workers' history is this session's: workers still running are always shown, finished ones only if launched in this session
     state["workers"] = [w for w in state["workers"] if w["project"] in visible and (w.get("state") in chief.ACTIVE or w.get("session") == cur)]
     state["pending"] = [x for x in PENDING.list() if x["project"] in visible]
@@ -868,6 +930,7 @@ class Handler(BaseHTTPRequestHandler):
                   "ask": lambda: FEATURES.ask(fid, str(body.get("question", ""))),
                   "retry": lambda: FEATURES.retry(fid),
                   "cancel": lambda: FEATURES.cancel(fid),
+                  "land-skip": lambda: FEATURES.skip_landing(fid, str(body.get("step", ""))),
                   "kind": lambda: FEATURES.set_kind(fid, str(body.get("kind", ""))),
                   "models": lambda: _set_request_models(fid, body.get("phase_models"))}
         if action in simple:

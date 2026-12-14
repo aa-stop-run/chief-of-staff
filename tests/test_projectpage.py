@@ -170,3 +170,18 @@ def test_git_for_paths_refreshes_in_parallel():
     took = time.perf_counter() - t0
     assert took < 0.2 * 4 and [out[p]["branch"] for p in paths] == paths
     assert projectpage.git_for_paths(projectpage.GitCache(), [], slow) == {}
+
+
+def test_a_finished_request_still_to_land_is_open_and_needs_attention():
+    feats = [{"id": "1", "project": "Alpha", "status": "done", "landing": "install"}, {"id": "2", "project": "Alpha", "status": "working"},
+             {"id": "3", "project": "Alpha", "status": "done", "landing": "closed"}]
+    row = projectpage.project_row(P, {"git": False}, feats, 0, 0)
+    assert (row["open"], row["attention"]) == (2, 0)
+
+
+def test_the_requests_of_a_project_list_what_is_still_to_land_as_open():
+    import projectview
+    feats = [{"id": "1", "project": "p", "title": "a", "status": "done", "landing": "integrate"}, {"id": "2", "project": "p", "title": "b", "status": "done"}]
+    view = projectview.requests_view("p", feats)
+    assert [(r["id"], r["landing"]) for r in view["open"]] == [("1", "integrate")]
+    assert [(r["id"], r["landing"]) for r in view["closed"]] == [("2", "")]

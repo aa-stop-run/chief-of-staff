@@ -12,6 +12,7 @@ import sys
 import time
 from pathlib import Path
 
+import landing
 from sessions import _PRIVATE_IP, _SECRET
 
 MAX_DOC = 200_000
@@ -332,7 +333,6 @@ def tools(root: Path) -> dict:
 
 MAX_FINDING = 300
 _FINDING = re.compile(r"\*\*\[\s*(CRITICAL|HIGH)\s*\]")
-_CLOSED = {"done", "cancelled"}
 _FIXABLE = {"awaiting", "failed", "blocked"}
 
 
@@ -408,14 +408,14 @@ def fixes(project: str, feats: list, artifacts, pending: list) -> list[dict]:
 
 
 def requests_view(project: str, feats: list) -> dict:
-    """Requests of a project split into open and closed (done/cancelled)."""
+    """Requests of a project split into open (a finished one that is still to land included) and closed."""
     view = {"open": [], "closed": []}
     for f in feats:
         if f.get("project") != project:
             continue
         cost = f.get("cost")
         row = {"id": f.get("id"), "title": redact(str(f.get("title", ""))), "kind": f.get("kind"),
-               "stage": f.get("stage"), "status": f.get("status"),
+               "stage": f.get("stage"), "status": f.get("status"), "landing": f.get("landing", "") if landing.is_open(f) else "",
                "cost_usd": cost.get("cost_usd") if isinstance(cost, dict) else None}
-        view["closed" if f.get("status") in _CLOSED else "open"].append(row)
+        view["open" if landing.is_open(f) else "closed"].append(row)
     return view

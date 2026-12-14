@@ -31,6 +31,13 @@ def _out(r) -> str:
     return r.stdout.strip() if r is not None and r.returncode == 0 else ""
 
 
+def request_branches(repo) -> set:
+    """The request branches (`feat/...`) a repo still has, in one git call. Empty when the repo cannot be read."""
+    if not Path(repo).is_dir():
+        return set()
+    return set(_out(_git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/feat/")).split())
+
+
 def status(repo, work, branch: str) -> dict:
     """What a request left behind: {branch, exists, merged, into, worktree, dirty}.
 

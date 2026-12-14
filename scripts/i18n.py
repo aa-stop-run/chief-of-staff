@@ -115,6 +115,7 @@ PAIRS = [
     ("Docker gave an answer the Chief cannot read", "o Docker deu uma resposta que o Chief não consegue ler"),
     ("this project's services run from another folder ({0}): start and stop them there",
      "os serviços deste projeto correm a partir de outra pasta ({0}): liga-os e desliga-os lá"),
+    ("this request is not waiting for that step: reload the page", "este pedido não está à espera desse passo: recarrega a página"),
     # «Install on this server»
     ("installing is disabled in the demo", "a instalação está desativada na demo"),
     ("the project is being installed: wait for it to end", "o projeto está a ser instalado: espera que acabe"),

@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
+import landing
 import projectview
 
 NO_ATTENTION = 4
@@ -105,13 +106,13 @@ def _mine(p: dict, feats: list) -> list:
 
 
 def project_row(p: dict, git: dict, feats: list, fixes_n: int, cost_usd: float, ambiguous: bool = False) -> dict:
-    open_ = [f for f in _mine(p, feats) if f.get("status") not in _CLOSED]
+    open_ = [f for f in _mine(p, feats) if landing.is_open(f)]
     has_git = bool(git.get("git"))
     return {"name": p.get("name"), "domain": p.get("domain"), "path": p.get("path"),
             "branch": projectview.redact(str(git.get("branch"))) if has_git and git.get("branch") else None,
             "dirty": git.get("dirty") if has_git else None,
             "last_date": git.get("last_date") if has_git else None,
-            "open": len(open_), "attention": rank([f.get("status") for f in open_]),
+            "open": len(open_), "attention": rank(["awaiting" if f.get("status") in _CLOSED else f.get("status") for f in open_]),
             "fixes": fixes_n, "cost_usd": cost_usd,
             "git_age_s": git.get("age_s") if has_git else None, "ambiguous": ambiguous}
 

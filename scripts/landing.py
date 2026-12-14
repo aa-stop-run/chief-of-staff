@@ -13,6 +13,11 @@ def candidate(f: dict) -> bool:
             and f.get("landing") != CLOSED and any(h["event"] == "committed" for h in f.get("history", [])))
 
 
+def is_open(f: dict) -> bool:
+    """Is there still something to do or to decide on this request? `landing` is the missing step, as `step` returned it."""
+    return f.get("status") not in ("done", "cancelled") or f.get("landing") in (INTEGRATE, INSTALL)
+
+
 def _push_pending(f: dict) -> bool:
     """The last integration failed: after a rejected push the branch is merged here, but not on the remote."""
     tried = [h["event"] for h in f["history"] if h["event"] in ("integrated", "integration failed")]
