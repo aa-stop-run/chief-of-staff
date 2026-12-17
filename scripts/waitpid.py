@@ -25,5 +25,17 @@ def wait_for_exit(pid: int, timeout: float = 20.0) -> bool:
             return True
         except PermissionError:
             pass
+        if _zombie(pid):                                             # it has ended; only its parent has not collected it yet
+            return True
         time.sleep(0.1)
     return False
+
+
+def _zombie(pid: int) -> bool:
+    """Has `pid` ended and only wait for its parent to read its exit status (Linux, from /proc)? Never reaps it."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            stat = f.read()
+        return stat[stat.rindex(b")") + 2:][:1] == b"Z"           # the state follows «(name) », and a name may hold «)»
+    except (OSError, ValueError):
+        return False

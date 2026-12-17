@@ -69,7 +69,8 @@ def test_notes_may_not_hold_a_secret():
 
 def test_a_symlinked_pipeline_file_is_refused(tmp_path):
     import json
-    real = tmp_path / "real.json"
+    real = tmp_path / "real" / "demo.json"                       # the file name must match the pipeline's id
+    real.parent.mkdir()
     real.write_text(json.dumps(good()), encoding="utf-8")
     link = tmp_path / "demo.json"
     try:

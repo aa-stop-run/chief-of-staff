@@ -1,5 +1,6 @@
 """“+ Add project”: validates the folder, adds it to `extras` in projects.json and leaves a note in the inbox."""
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -86,8 +87,9 @@ def test_rejects_duplicates_and_folders_already_covered(env):
     tmp, _, _, proj_root = env
     with pytest.raises(ValueError, match="already"):
         chief.add_project(str(proj_root / "already-there"))                     # already shows up (inside a root)
-    with pytest.raises(ValueError, match="already"):
-        chief.add_project(str(proj_root / "already-there").upper())             # Windows ignores case
+    if os.name == "nt":                                                         # Windows ignores case; elsewhere it is another folder
+        with pytest.raises(ValueError, match="already"):
+            chief.add_project(str(proj_root / "already-there").upper())
     sub = proj_root / "already-there" / "sub"
     sub.mkdir()
     with pytest.raises(ValueError, match="already"):

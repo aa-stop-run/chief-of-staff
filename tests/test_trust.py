@@ -32,11 +32,16 @@ def test_the_refusal_and_the_folder_it_names_are_recognised():
 
 # ------------------------------------------------------------------ reading the trust flags only
 
-def test_a_folder_is_trusted_when_it_or_a_folder_above_it_is(cfg, tmp_path):
-    assert trust.is_trusted("D:/Chief", cfg) and trust.is_trusted("D:\\Chief", cfg)
-    assert trust.is_trusted("D:/Chief/scripts/deep", cfg)                                # below a trusted folder
-    assert not trust.is_trusted("D:/Vault", cfg) and not trust.is_trusted("D:/ChiefOther", cfg)
-    assert not trust.is_trusted("D:/Chief", tmp_path / "missing.json")                   # no config: nothing is trusted
+def test_a_folder_is_trusted_when_it_or_a_folder_above_it_is(tmp_path):
+    home = tmp_path / "Chief"                                     # real folders of this machine (not inside a git repository)
+    cfg = tmp_path / "claude.json"
+    cfg.write_text(json.dumps({"projects": {trust.norm(home): {"hasTrustDialogAccepted": True}}}), encoding="utf-8")
+    assert trust.is_trusted(str(home), cfg) and trust.is_trusted(home.as_posix(), cfg)
+    if sys.platform == "win32":
+        assert trust.is_trusted(str(home).replace("/", "\\"), cfg) and trust.is_trusted(str(home).upper(), cfg)
+    assert trust.is_trusted(str(home / "scripts" / "deep"), cfg)                       # below a trusted folder
+    assert not trust.is_trusted(str(tmp_path / "Vault"), cfg) and not trust.is_trusted(str(tmp_path / "ChiefOther"), cfg)
+    assert not trust.is_trusted(str(home), tmp_path / "missing.json")                  # no config: nothing is trusted
 
 
 def test_an_entry_that_is_not_accepted_does_not_count(tmp_path):
