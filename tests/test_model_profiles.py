@@ -89,7 +89,7 @@ def test_a_profile_launches_with_its_settings_file_and_no_model_flag(profiles):
 
 
 def test_a_profile_worker_gets_no_second_settings_flag(profiles):
-    """A second `--settings` makes Claude Code drop the profile's endpoint and run on the Anthropic login (seen on lexius,
+    """A second `--settings` makes Claude Code drop the profile's endpoint and run on the Anthropic login (seen on the server,
     2026-12-11: every «qwen» worker ran on Opus). So a profile worker gets only its own file, without the test-slot guard."""
     _, settings = profiles
     _, cmd, _ = chief.build_command(P, "task", "auto", "qwen", (), "x")
@@ -190,7 +190,7 @@ def test_a_second_build_on_the_profile_waits_and_starts_when_the_first_ends(tmp_
 
 def test_a_phase_queues_behind_requests_already_waiting_for_the_same_model(tmp_path):
     """First come, first served: a request whose phase ended does not take the slot it freed for its next phase while others
-    wait for the same model (seen on lexius: two busy requests kept the two Qwen slots and the queue never moved)."""
+    wait for the same model (seen on the server: two busy requests kept the two Qwen slots and the queue never moved)."""
     from test_auto_review import REVIEW_BLOCKED
     fs, fake, calls = _world(tmp_path)
     a = _to_build(fs, fake, tmp_path, "One")                       # holds qwen's only slot

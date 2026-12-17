@@ -262,7 +262,7 @@ def test_every_worker_is_launched_with_it_a_model_profile_too(tmp_path, monkeypa
 
 # ---- the alert ----
 def test_the_alert_carries_the_request_at_once_and_names_the_request(tmp_path):
-    w = {"id": "7de46424", "state": "blocked", "project": "LexIA", "name": "add-build-15", "request": "r-1", "waiting_for": "permission prompt"}
+    w = {"id": "7de46424", "state": "blocked", "project": "demo-app", "name": "add-build-15", "request": "r-1", "waiting_for": "permission prompt"}
     put(tmp_path)
     put(tmp_path, ASK)
     asks = wa.pending(tmp_path, {"7de46424": "blocked"})
@@ -272,7 +272,7 @@ def test_the_alert_carries_the_request_at_once_and_names_the_request(tmp_path):
 
 
 def test_a_stuck_worker_whose_request_is_not_known_still_says_which_worker_it_is():
-    w = {"id": "7de46424", "state": "blocked", "project": "LexIA", "name": "old", "waiting_for": "permission prompt"}
+    w = {"id": "7de46424", "state": "blocked", "project": "demo-app", "name": "old", "waiting_for": "permission prompt"}
     al = Alerts()
     al.update(Alerts.items([w], []), now=0.0)
     (a,), _ = al.update(Alerts.items([w], []), now=500.0)

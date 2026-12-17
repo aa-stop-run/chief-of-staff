@@ -67,7 +67,7 @@ def test_the_block_is_on_the_project_page_and_posts_only_up_or_stop():
 
 def test_services_from_another_folder_are_shown_without_buttons():
     v = view({**dk(running=0, available=False, error="Docker did not answer: x", total=0),
-              "elsewhere": [{"name": "fcporto-tracker", "folder": "/home/u/docker/fcporto-tracker", "state": "running"}]})
+              "elsewhere": [{"name": "tracker-app", "folder": "/home/u/docker/tracker-app", "state": "running"}]})
     assert v["state"] == "elsewhere" and not v["canUp"] and not v["canStop"]
 
 

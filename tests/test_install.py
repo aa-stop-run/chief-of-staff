@@ -361,9 +361,9 @@ def test_after_an_install_the_docker_state_is_read_again(proj):
 
 def test_a_container_started_from_another_folder_blocks_a_compose_install(proj):
     root, _ = proj
-    clash = [{"name": "fcporto-tracker", "folder": "/home/u/docker/fcporto-tracker", "state": "running"}]
+    clash = [{"name": "tracker-app", "folder": "/home/u/docker/tracker-app", "state": "running"}]
     p = install.plan(root, {}, conflicts=lambda path: clash)
-    assert not p["ok"] and any("fcporto-tracker" in x and "/home/u/docker/fcporto-tracker" in x and "install command" in x
+    assert not p["ok"] and any("tracker-app" in x and "/home/u/docker/tracker-app" in x and "install command" in x
                                for x in p["problems"])
     p = install.plan(root, {"command": ["./deploy.sh"], "timeout": 60}, conflicts=lambda path: clash)
     assert p["ok"]                                    # with its own command the project says where it really runs

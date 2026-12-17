@@ -2,7 +2,7 @@
 `fallback` chain, or on Anthropic when none answers. A busy profile never makes a phase switch: it waits, as before.
 
 A profile in projects.json: {"qwen": {"settings": "<path>", "max_running": 2, "health": "http://pc:8080/v1/models",
-"fallback": "qwen-portatil"}}. `health` is probed with a plain GET (3 s, cached 30 s); any HTTP answer, a 401 included, means up."""
+"fallback": "qwen-laptop"}}. `health` is probed with a plain GET (3 s, cached 30 s); any HTTP answer, a 401 included, means up."""
 import http.server
 import socket
 import sys
@@ -40,12 +40,12 @@ def _ups(monkeypatch, table: dict):
 # ---------------------------------------------------------------- configuration
 def test_health_and_fallback_are_parsed_and_bad_values_dropped(profiles):
     set_, s = profiles
-    set_({"qwen": {"settings": s, "health": HEALTH, "fallback": "qwen-portatil"},
+    set_({"qwen": {"settings": s, "health": HEALTH, "fallback": "qwen-laptop"},
           "creds": {"settings": s, "health": "http://user:pw@h/", "fallback": 3},
           "ftp": {"settings": s, "health": "ftp://h", "fallback": "bad name; rm"},
           "last": {"settings": s, "fallback": ""}})
     got = chief.model_profiles()
-    assert got["qwen"]["health"] == HEALTH and got["qwen"]["fallback"] == "qwen-portatil"
+    assert got["qwen"]["health"] == HEALTH and got["qwen"]["fallback"] == "qwen-laptop"
     assert "health" not in got["creds"] and "fallback" not in got["creds"]
     assert "health" not in got["ftp"] and "fallback" not in got["ftp"]
     assert got["last"]["fallback"] == "" and "health" not in got["last"]
@@ -124,14 +124,14 @@ def test_a_profile_without_health_is_up_and_never_probed(profiles, monkeypatch):
 # ---------------------------------------------------------------- the chain
 def test_resolve_walks_the_chain(profiles, monkeypatch):
     set_, s = profiles
-    set_({"qwen": {"settings": s, "health": HEALTH, "fallback": "qwen-portatil"},
-          "qwen-portatil": {"settings": s, "health": HEALTH, "fallback": ""}})
+    set_({"qwen": {"settings": s, "health": HEALTH, "fallback": "qwen-laptop"},
+          "qwen-laptop": {"settings": s, "health": HEALTH, "fallback": ""}})
     _ups(monkeypatch, {"qwen": True})
     assert chief.resolve_profile("qwen") == ("qwen", [])
-    _ups(monkeypatch, {"qwen": False, "qwen-portatil": True})
-    assert chief.resolve_profile("qwen") == ("qwen-portatil", ["qwen"])
-    _ups(monkeypatch, {"qwen": False, "qwen-portatil": False})
-    assert chief.resolve_profile("qwen") == ("", ["qwen", "qwen-portatil"])
+    _ups(monkeypatch, {"qwen": False, "qwen-laptop": True})
+    assert chief.resolve_profile("qwen") == ("qwen-laptop", ["qwen"])
+    _ups(monkeypatch, {"qwen": False, "qwen-laptop": False})
+    assert chief.resolve_profile("qwen") == ("", ["qwen", "qwen-laptop"])
     assert chief.resolve_profile("opus") == ("opus", [])
     assert chief.resolve_profile(None) == (None, [])
 
@@ -158,7 +158,7 @@ def _world(tmp_path, table, cap=None):
         return fake.launch(project, task, model, extra_dirs, label=label)
 
     route_step = lambda step, m="", kind="": ("qwen" if step.get("phase") == "build" else (m or None), None)  # noqa: E731
-    caps = cap or {"qwen": 2, "qwen-portatil": 1}
+    caps = cap or {"qwen": 2, "qwen-laptop": 1}
     fs = Features(tmp_path, launch, fake.is_active, auto_review=True, route_step=route_step, slots=caps.get,
                   resolve=lambda m: table.get(m, (m, [])))
     return fs, fake, calls
@@ -176,16 +176,16 @@ def test_a_phase_runs_on_qwen_when_it_is_up(tmp_path):
 
 
 def test_qwen_down_runs_on_the_laptop_and_says_so(tmp_path):
-    fs, fake, calls = _world(tmp_path, {"qwen": ("qwen-portatil", ["qwen"])})
+    fs, fake, calls = _world(tmp_path, {"qwen": ("qwen-laptop", ["qwen"])})
     a = _to_build(fs, fake, tmp_path, "One")
-    assert calls[-1] == ("one-build", "qwen-portatil") and a["profile"] == "qwen-portatil"
+    assert calls[-1] == ("one-build", "qwen-laptop") and a["profile"] == "qwen-laptop"
     notes = [h["note"] for h in a["history"] if h["event"] == "model unavailable"]
-    assert notes == ["qwen unavailable → qwen-portatil"]
+    assert notes == ["qwen unavailable → qwen-laptop"]
 
 
 @pytest.mark.parametrize("request_model, launched", [("sonnet", "sonnet"), (None, None), ("qwen", None)])
 def test_both_down_runs_on_the_request_model_or_claude_default(tmp_path, request_model, launched):
-    down = ("", ["qwen", "qwen-portatil"])
+    down = ("", ["qwen", "qwen-laptop"])
     fs, fake, calls = _world(tmp_path, {"qwen": down})
     f = fs.create("Alfa", "One", "x", request_model, kind="maintenance")
     from test_auto_review import REVIEW_OK, finish_stage
@@ -194,7 +194,7 @@ def test_both_down_runs_on_the_request_model_or_claude_default(tmp_path, request
     fs.approve(f["id"])
     f = _get(fs, f["id"])
     assert calls[-1] == ("one-build", launched) and "profile" not in f
-    assert any(h["note"] == f"qwen, qwen-portatil unavailable → {launched or 'Anthropic'}" for h in f["history"])
+    assert any(h["note"] == f"qwen, qwen-laptop unavailable → {launched or 'Anthropic'}" for h in f["history"])
 
 
 def test_busy_qwen_makes_the_phase_wait_not_switch(tmp_path):
@@ -213,28 +213,28 @@ def test_a_phase_waiting_for_qwen_moves_on_when_qwen_goes_down(tmp_path):
     _to_build(fs, fake, tmp_path, "Two")
     c = _to_build(fs, fake, tmp_path, "Three")
     assert c.get("queued")
-    table["qwen"] = ("qwen-portatil", ["qwen"])                   # the PC goes off while both builds still "run"
+    table["qwen"] = ("qwen-laptop", ["qwen"])                   # the PC goes off while both builds still "run"
     assert fs.start_queued() == [c["id"]]
-    assert calls[-1] == ("three-build", "qwen-portatil")
-    assert _get(fs, c["id"])["profile"] == "qwen-portatil"
+    assert calls[-1] == ("three-build", "qwen-laptop")
+    assert _get(fs, c["id"])["profile"] == "qwen-laptop"
 
 
 def test_a_phase_waiting_for_the_laptop_moves_to_anthropic_when_it_goes_down(tmp_path):
-    table = {"qwen": ("qwen-portatil", ["qwen"])}
+    table = {"qwen": ("qwen-laptop", ["qwen"])}
     fs, fake, calls = _world(tmp_path, table)
     _to_build(fs, fake, tmp_path, "One")                          # holds the laptop's only slot
     b = _to_build(fs, fake, tmp_path, "Two")
-    assert b["queued"]["model"] == "qwen-portatil" and b["queued"]["routed"] == "qwen"
-    table["qwen"] = ("", ["qwen", "qwen-portatil"])
+    assert b["queued"]["model"] == "qwen-laptop" and b["queued"]["routed"] == "qwen"
+    table["qwen"] = ("", ["qwen", "qwen-laptop"])
     assert fs.start_queued() == [b["id"]]
     assert calls[-1] == ("two-build", None)
 
 
 def test_ask_the_worker_is_resolved_too(tmp_path):
-    fs, fake, calls = _world(tmp_path, {"qwen": ("qwen-portatil", ["qwen"])})
+    fs, fake, calls = _world(tmp_path, {"qwen": ("qwen-laptop", ["qwen"])})
     f = fs.create("Alfa", "One", "x", "qwen", kind="maintenance")
     fs.ask(f["id"], "What is it about?")
-    assert calls[-1][1] == "qwen-portatil"
+    assert calls[-1][1] == "qwen-laptop"
 
 
 def test_without_resolve_nothing_changes(tmp_path):
@@ -280,8 +280,8 @@ def test_the_probe_has_a_hard_deadline_whatever_blocks(monkeypatch):
 
 def test_refresh_health_warms_the_cache_so_resolving_never_probes(profiles, monkeypatch):
     set_, s = profiles
-    set_({"qwen": {"settings": s, "health": HEALTH, "fallback": "qwen-portatil"},
-          "qwen-portatil": {"settings": s, "health": "http://laptop:8080/v1/models", "fallback": ""}})
+    set_({"qwen": {"settings": s, "health": HEALTH, "fallback": "qwen-laptop"},
+          "qwen-laptop": {"settings": s, "health": "http://laptop:8080/v1/models", "fallback": ""}})
     seen = []
     monkeypatch.setattr(chief, "_probe", lambda url, timeout=chief.HEALTH_TIMEOUT_S: seen.append(url) or url == HEALTH)
     chief.refresh_health()
@@ -298,11 +298,11 @@ def test_a_fallback_may_name_a_built_in_model(profiles, monkeypatch):
 
 
 def test_a_queued_phase_says_what_it_now_waits_for(tmp_path):
-    table = {"qwen": ("qwen-portatil", ["qwen"])}
-    fs, fake, calls = _world(tmp_path, table, cap={"qwen": 1, "qwen-portatil": 1})
+    table = {"qwen": ("qwen-laptop", ["qwen"])}
+    fs, fake, calls = _world(tmp_path, table, cap={"qwen": 1, "qwen-laptop": 1})
     _to_build(fs, fake, tmp_path, "One")                          # the PC is off: holds the laptop's only slot
     b = _to_build(fs, fake, tmp_path, "Two")
-    assert b["queued"]["model"] == "qwen-portatil"
+    assert b["queued"]["model"] == "qwen-laptop"
     table["qwen"] = ("qwen", [])                                   # the PC is back...
     c = _to_build(fs, fake, tmp_path, "Three")                    # ...and a newer request takes its only slot first
     assert c["profile"] == "qwen"

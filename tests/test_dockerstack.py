@@ -33,7 +33,7 @@ class FakeDocker:
         assert cmd[1] == "compose"
         sub = cmd[2:]
         if sub[:2] == ["config", "--no-interpolate"]:
-            return R(0, json.dumps({"name": "lexia", "services": {s: {} for s in self.services}}))
+            return R(0, json.dumps({"name": "demoapp", "services": {s: {} for s in self.services}}))
         if sub == ["config", "--services"]:
             return R(0, "\n".join(self.services) + "\n")
         if sub[:2] == ["ps", "-a"]:
@@ -60,7 +60,7 @@ def inline(target, daemon=True):
 
 @pytest.fixture
 def proj(tmp_path):
-    p = tmp_path / "lexia"
+    p = tmp_path / "demoapp"
     p.mkdir()
     (p / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
     return p
@@ -296,30 +296,30 @@ def _fake(config, rows, config_rc=0):
 
 
 def test_a_fixed_container_name_started_from_another_folder_is_found(proj):
-    config = {"name": "lexia", "services": {"tracker": {"container_name": "fcporto-tracker"}}}
-    rows = [{"Names": "fcporto-tracker", "State": "running", "Labels": _labels("fcporto-tracker", "/home/u/docker/fcporto-tracker")},
+    config = {"name": "demoapp", "services": {"tracker": {"container_name": "tracker-app"}}}
+    rows = [{"Names": "tracker-app", "State": "running", "Labels": _labels("tracker-app", "/home/u/docker/tracker-app")},
             {"Names": "other-db-1", "State": "running", "Labels": _labels("other", "/x")}]
     run, _ = _fake(config, rows)
     assert dockerstack.foreign_containers(proj, run=run, docker=lambda: "docker") == [
-        {"name": "fcporto-tracker", "folder": "/home/u/docker/fcporto-tracker", "state": "running"}]
+        {"name": "tracker-app", "folder": "/home/u/docker/tracker-app", "state": "running"}]
 
 
 def test_the_same_compose_project_from_another_folder_is_found(proj):
-    rows = [{"Names": "lexia-web-1", "State": "exited", "Labels": _labels("lexia", "/elsewhere/lexia")}]
-    run, _ = _fake({"name": "lexia", "services": {"web": {}}}, rows)
-    assert [c["name"] for c in dockerstack.foreign_containers(proj, run=run, docker=lambda: "docker")] == ["lexia-web-1"]
+    rows = [{"Names": "demoapp-web-1", "State": "exited", "Labels": _labels("demoapp", "/elsewhere/demoapp")}]
+    run, _ = _fake({"name": "demoapp", "services": {"web": {}}}, rows)
+    assert [c["name"] for c in dockerstack.foreign_containers(proj, run=run, docker=lambda: "docker")] == ["demoapp-web-1"]
 
 
 def test_containers_of_this_folder_and_unrelated_ones_are_not_a_conflict(proj):
-    rows = [{"Names": "lexia-web-1", "State": "running", "Labels": _labels("lexia", str(proj))},
+    rows = [{"Names": "demoapp-web-1", "State": "running", "Labels": _labels("demoapp", str(proj))},
             {"Names": "paperless", "State": "running", "Labels": ""}]
-    run, _ = _fake({"name": "lexia", "services": {"web": {}}}, rows)
+    run, _ = _fake({"name": "demoapp", "services": {"web": {}}}, rows)
     assert dockerstack.foreign_containers(proj, run=run, docker=lambda: "docker") == []
 
 
 def test_a_container_with_the_name_not_made_by_compose_is_a_conflict(proj):
     rows = [{"Names": "fixed", "State": "running", "Labels": ""}]
-    run, _ = _fake({"name": "lexia", "services": {"web": {"container_name": "fixed"}}}, rows)
+    run, _ = _fake({"name": "demoapp", "services": {"web": {"container_name": "fixed"}}}, rows)
     assert dockerstack.foreign_containers(proj, run=run, docker=lambda: "docker") == [{"name": "fixed", "folder": "", "state": "running"}]
 
 
@@ -330,24 +330,24 @@ def test_when_docker_cannot_tell_there_is_no_conflict_reported(proj):
 
 
 # ---- a project whose services run from another folder (a copy deployed by hand): shown, never started or stopped here
-ELSEWHERE = [{"Names": "lexia-web-1", "State": "running", "Status": "Up 2 days",
-              "Labels": "com.docker.compose.project.working_dir=/home/u/docker/lexia,com.docker.compose.project=lexia"}]
+ELSEWHERE = [{"Names": "demoapp-web-1", "State": "running", "Status": "Up 2 days",
+              "Labels": "com.docker.compose.project.working_dir=/home/u/docker/demoapp,com.docker.compose.project=demoapp"}]
 
 
 def test_services_running_from_another_folder_are_shown_with_that_folder(proj):
     st = stacks(FakeDocker(elsewhere=ELSEWHERE)).status(str(proj))
-    assert st["elsewhere"] == [{"name": "lexia-web-1", "folder": "/home/u/docker/lexia", "state": "running"}]
+    assert st["elsewhere"] == [{"name": "demoapp-web-1", "folder": "/home/u/docker/demoapp", "state": "running"}]
 
 
 def test_even_when_this_folder_cannot_be_read_the_other_folder_explains_it(proj):
     fake = FakeDocker(elsewhere=ELSEWHERE)
 
-    def run(cmd, **kw):                      # this folder has no .env: compose fails here, like FCPorto on the server
+    def run(cmd, **kw):                      # this folder has no .env: compose fails here, like a project on the server
         if cmd[1] == "compose" and (cmd[2:] == ["config", "--services"] or cmd[2:4] == ["ps", "-a"]):
             return R(1, "", "required variable TAILSCALE_IP is missing a value\n")
         return fake(cmd, **kw)
     st = stacks(run).status(str(proj))
-    assert st["elsewhere"] and st["elsewhere"][0]["folder"] == "/home/u/docker/lexia"
+    assert st["elsewhere"] and st["elsewhere"][0]["folder"] == "/home/u/docker/demoapp"
 
 
 def test_start_and_stop_are_refused_when_the_services_run_from_another_folder(proj):
