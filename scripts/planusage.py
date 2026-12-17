@@ -14,6 +14,7 @@ import re
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import atomicio
 
@@ -24,8 +25,12 @@ TAIL_BYTES = 262_144           # the notice is always near the end of a log: onl
 
 _NOTICE = re.compile(r"Usage limit reached|You've hit your ([\w-]+(?: [\w-]+)?) limit", re.I)
 _MODELS = ("opus", "sonnet", "fable", "mythos", "haiku")
-_TIME = re.compile(r"(?:continuing automatically at|resets)\s+(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)", re.I)
+_TIME = re.compile(r"(?:continuing automatically at|resets)\s+"
+                   r"(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\s+"                                     # «resets Mon 12:00am»
+                   r"|(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?"  # «resets Dec 16, 5pm»
+                   r"(\d{1,2})(?::(\d{2}))?\s*([ap]m)(?:\s*\(([A-Za-z_]+(?:/[A-Za-z0-9_+-]+)*)\))?", re.I)   # «(UTC)»
 _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
 
 def _iso(d: datetime) -> str:
@@ -105,20 +110,44 @@ def parse_notice(text: str, at: datetime):
     low = text.lower()
     name = (m.group(1) or "").lower()
     kind = "weekly" if "weekly" in low or "7-day" in name or "week" in name else "model" if name.split(" ")[0] in _MODELS else "session"
-    resume = None
     t = _TIME.search(text)
-    if t and at:
-        day, hour, minute, ampm = t.groups()
-        h = int(hour) % 12 + (12 if ampm.lower() == "pm" else 0)
-        resume = at.replace(hour=h, minute=int(minute or 0), second=0, microsecond=0)
-        if day:
-            ahead = (_DAYS.index(day[:3].lower()) - at.weekday()) % 7
-            resume += timedelta(days=ahead)
-            if resume <= at:
-                resume += timedelta(days=7)
-        elif resume <= at:
-            resume += timedelta(days=1)
+    resume = _resume_time(t, at) if t and at else None
     return {"kind": kind, "auto": "continuing automatically" in low, "resume_at": _iso(resume) if resume else None, "text": text.strip()[:200]}
+
+
+def _zone(name):
+    """The time zone a notice names («(UTC)», «(Europe/Lisbon)»), or None when there is none or it is unknown (then: local)."""
+    if not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+
+
+def _resume_time(t: re.Match, at: datetime) -> datetime:
+    """When a limit resets, as a naive local datetime, from the matched clock time (with a weekday or a date, and a zone, if
+    given) and the moment the notice was written (naive local)."""
+    day, month, mday, hour, minute, ampm, zone_name = t.groups()
+    zone = _zone(zone_name)
+    now = at.astimezone(zone).replace(tzinfo=None) if zone else at        # the notice's own wall clock
+    h = int(hour) % 12 + (12 if ampm.lower() == "pm" else 0)
+    resume = now.replace(hour=h, minute=int(minute or 0), second=0, microsecond=0)
+    if month:
+        try:
+            resume = resume.replace(month=_MONTHS.index(month[:3].lower()) + 1, day=int(mday))
+        except ValueError:                                                 # «Feb 30»: keep today's date
+            pass
+        else:
+            if resume < now - timedelta(days=1):                           # «Jan 2» written in December
+                resume = resume.replace(year=resume.year + 1)
+    elif day:
+        resume += timedelta(days=(_DAYS.index(day[:3].lower()) - now.weekday()) % 7)
+        if resume <= now:
+            resume += timedelta(days=7)
+    elif resume <= now:
+        resume += timedelta(days=1)
+    return resume.replace(tzinfo=zone).astimezone().replace(tzinfo=None) if zone else resume
 
 
 def _notice_text(o: dict):

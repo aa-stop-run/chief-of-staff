@@ -3,6 +3,7 @@ import json
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -126,6 +127,22 @@ def test_the_kind_of_limit_and_whether_claude_code_continues_by_itself():
     assert planusage.parse_notice("You've hit your weekly limit · resets Mon 12:00am", AT)["kind"] == "weekly"
     assert planusage.parse_notice("You've hit your Opus limit · resets 3:45pm", AT)["kind"] == "model"
     assert planusage.parse_notice("Usage limit reached", AT)["resume_at"] is None                      # no time given
+
+
+def _local_from(zone: str, *parts) -> str:
+    """A wall-clock time in a named zone, as the naive local time parse_notice returns."""
+    return datetime(*parts, tzinfo=ZoneInfo(zone)).astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
+
+
+@pytest.mark.parametrize("text,at,resume", [
+    # the weekly notice gives a date, not a weekday (seen on 2026-12-14: no resume time, so the request was never restarted)
+    ("You've hit your weekly limit · resets Dec 16, 5pm (UTC)", datetime(2026, 12, 14, 16, 13), _local_from("UTC", 2026, 12, 16, 17)),
+    ("You've hit your weekly limit · resets Dec 16 at 5:30pm (UTC)", datetime(2026, 12, 14, 16, 13),
+     _local_from("UTC", 2026, 12, 16, 17, 30)),
+    ("You've hit your weekly limit · resets Jan 2, 9am (UTC)", datetime(2026, 12, 30, 10, 0), _local_from("UTC", 2027, 1, 2, 9)),
+    ("You've hit your weekly limit · resets Dec 16, 5pm (Not/AZone)", datetime(2026, 12, 14, 16, 13), "2026-12-16T17:00:00")])  # unknown zone: local
+def test_a_reset_date_and_the_time_zone_in_the_message_are_honoured(text, at, resume):
+    assert planusage.parse_notice(text, at)["resume_at"] == resume
 
 
 @pytest.mark.parametrize("text", ["", "all good", "You've used 85% of your session limit · resets 3:45pm", None])
