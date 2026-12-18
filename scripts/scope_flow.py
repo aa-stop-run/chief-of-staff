@@ -9,6 +9,14 @@ DECISION_FILE = "scope.json"
 CHECKED_NOTE = "scope already checked: independent"   # the feedback of a phase relaunched after an unusable decision
 
 
+def held_reason(f: dict) -> str:
+    """Why a held request cannot be started or approved: a scope hold waits for requests to be integrated, a split part for the
+    parts it follows."""
+    if f.get("hold") == "scope":
+        return f"this request is waiting for {', '.join(f.get('follows') or [])} to be integrated"
+    return "this part is waiting for the part it follows"
+
+
 class ScopeFlow:
     """`Features` inherits this; it needs `self._scope_check`, `self._landed`, `self._touched`, `self._dir`, `self._lang` and the
     flow's own helpers (`_start`, `_release`, `_log`, `_settle`, `_closed`, `_cur`, `_pipe`, `questions`, `_request_changes`)."""
@@ -43,6 +51,8 @@ class ScopeFlow:
                 return False                       # still at work (or failed): nothing to apply yet
             self._independent(fs, f, relaunch=False)   # it wrote the phase's artifact without a decision: it found no overlap
             return True
+        if decision is None and self._is_active(f["worker_id"]):
+            return False                           # unreadable while the worker runs: it may still be writing it
         if decision is None or decision["decision"] == "independent":
             self._independent(fs, f, relaunch=decision is None)
             return True

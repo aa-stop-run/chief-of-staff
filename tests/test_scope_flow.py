@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import prompts_pt  # noqa: E402
-from features import Features  # noqa: E402
+from features import FeatureError, Features  # noqa: E402
 from test_auto_review import REVIEW_OK, Fake, finish_stage  # noqa: E402
 
 
@@ -157,6 +157,7 @@ def test_an_invalid_decision_relaunches_as_independent(tmp_path, decision):
     fs.create("LexIA", "A", "x", None, kind="fix")
     n = fs.create("LexIA", "N", "z", None, kind="fix")
     _decide(tmp_path, n, decision)
+    fake.active.discard(n["worker_id"])                       # it ended after writing it
     n2 = _get(fs, n["id"])
     assert n2["scope"] == {"checking": False, "decision": "independent"} and n2["status"] == "working"
     assert n2["worker_id"] != n["worker_id"] and n["worker_id"] in fake.stopped
@@ -212,3 +213,31 @@ def test_a_fresh_instance_applies_a_decision_left_before_a_restart(tmp_path):
     again = Features(tmp_path, fake.launch, fake.is_active, auto_review=True, scope_check=True, on_release=fake.stopped.append)
     n2 = next(f for f in again.list() if f["id"] == n["id"])
     assert n2["status"] == "cancelled" and n2["joined_into"] == x["id"]
+
+
+def test_a_scope_held_request_cannot_change_kind_nor_be_approved(tmp_path):
+    fs, fake = _world(tmp_path)
+    a = fs.create("LexIA", "A", "x", None, kind="fix")
+    n = fs.create("LexIA", "N", "z", None, kind="fix")
+    _decide(tmp_path, n, {"decision": "overlap", "requests": [a["id"]], "reason": "r"})
+    _get(fs, n["id"])
+    calls = len(fake.calls)
+    with pytest.raises(FeatureError, match=f"waiting for {a['id']} to be integrated"):
+        fs.set_kind(n["id"], "feature")
+    with pytest.raises(FeatureError, match=f"waiting for {a['id']} to be integrated"):
+        fs.approve(n["id"])
+    n2 = _get(fs, n["id"])
+    assert len(fake.calls) == calls and n2["held"] and n2["kind"] == "fix"
+
+
+def test_an_invalid_file_waits_while_the_worker_is_active(tmp_path):
+    fs, fake = _world(tmp_path)
+    fs.create("LexIA", "A", "x", None, kind="fix")
+    n = fs.create("LexIA", "N", "z", None, kind="fix")
+    _decide(tmp_path, n, '{"decision": "sa')                 # half written
+    calls = len(fake.calls)
+    assert _get(fs, n["id"])["scope"] == {"checking": True} and len(fake.calls) == calls
+    fake.active.discard(n["worker_id"])
+    n2 = _get(fs, n["id"])
+    assert n2["scope"] == {"checking": False, "decision": "independent"} and len(fake.calls) == calls + 1
+    assert "scope already checked: independent" in fake.calls[-1]["task"]

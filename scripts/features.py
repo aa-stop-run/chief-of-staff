@@ -33,7 +33,7 @@ import prompts_pt
 import pipelines_store
 import prompts_qa
 import splitplan
-from scope_flow import ScopeFlow
+from scope_flow import ScopeFlow, held_reason
 from feature_checks import (AWAITING, CANCELLED, CHECK_EVENTS, CONCEPT_REVIEW, DONE, FAILED, GATE_REASONS, PLAN_REVIEW, SUBCHECK_OF, SUBCHECKS, WORKING,  # noqa: F401,E501
                            CheckFlow, COMMIT_TYPES, FeatureError, _now, _slug, commit_message)  # noqa: F401
 
@@ -1112,6 +1112,8 @@ class Features(CheckFlow, ScopeFlow):
                 raise FeatureError("this kind of request cannot be converted")
             if old == kind:
                 raise FeatureError("the request already is of that kind")
+            if f.get("held"):
+                raise FeatureError(held_reason(f))
             if f["status"] not in (AWAITING, FAILED) or f["stage"] != p.steps[0]["phase"]:
                 raise FeatureError("the kind can only be changed while the request waits on its first phase")
             self._log(f, "kind changed", f["stage"], f"{old} -> {kind}")
@@ -1294,7 +1296,7 @@ class Features(CheckFlow, ScopeFlow):
     @staticmethod
     def _need(f: dict, status: str) -> None:
         if f.get("held") and status == AWAITING:
-            raise FeatureError("this part is waiting for the part it follows")
+            raise FeatureError(held_reason(f))
         if f["status"] != status:
             raise FeatureError(f"current state «{f['status']}»; this action needs «{status}»")
 
