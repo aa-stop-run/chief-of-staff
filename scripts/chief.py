@@ -432,6 +432,11 @@ def model_profiles() -> dict:
 REVIEW_SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
 
 
+def scope_check() -> bool:
+    """Whether a new request is checked against the project's earlier open requests (on unless `scope_check` is false)."""
+    return CFG.get("scope_check") is not False
+
+
 def review_polish() -> "tuple | None":
     """`review_until_clean` in projects.json: a review that passes but still lists findings at or above `severity` sends them
     back to the implementer by itself, up to `max_rounds` times, before the user is asked (default MEDIUM, 3; at most 10).

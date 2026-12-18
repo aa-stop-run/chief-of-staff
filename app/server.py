@@ -50,6 +50,7 @@ import home  # noqa: E402
 import sessions  # noqa: E402
 import settings  # noqa: E402
 import fanout  # noqa: E402
+import scope  # noqa: E402
 import gates  # noqa: E402
 import pipelines  # noqa: E402
 import pipelines_store  # noqa: E402
@@ -104,6 +105,26 @@ def _is_busy(worker_id: str) -> bool:
 
 SESSIONS = chief.work_sessions()                  # work sessions: what "Done" and the history are scoped to
 LEDGER = usage.Ledger(chief.STATE / "usage.json")  # what each worker cost, measured from the Claude Code logs
+def _landed(f: dict) -> bool:
+    """Whether a request's work has reached the project (installed or closed, or its branch is gone); any doubt means «no»."""
+    try:
+        if f.get("landing") in ("install", "closed"):
+            return True
+        if not f.get("path"):
+            return False
+        return finish.branch_of(f["id"]) not in chief.request_branches(f["path"])
+    except Exception:
+        return False
+
+
+def _touched(f: dict) -> list:
+    """The files a request touches or plans to touch; any failure means none."""
+    try:
+        return scope.touched_files(f, Path(f["path"]), chief.STATE / "features" / f["id"])
+    except Exception:
+        return []
+
+
 FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_S, is_busy=_is_busy,
                     on_release=chief.stop_worker, auto_review=True, committer=chief.commit_worktree,
                     publisher=chief.archive_doc, note_lang=chief.SCHEMA["name"],
@@ -112,7 +133,8 @@ FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_
                     route_step=chief.route_step, tools_for_step=chief.tools_for_step,
                     cleaner=lambda *a: chief.cleanup_request(*a), integrator=lambda *a: chief.integrate_request(*a), pipeline_home=lambda: chief.HOME,
                     slots=chief.profile_slots, polish=chief.review_polish, resolve=chief.resolve_profile,
-                    installable=lambda path: _installable(path))
+                    installable=lambda path: _installable(path),
+                    scope_check=chief.scope_check() and not DEMO, landed=lambda f: _landed(f), touched=lambda f: _touched(f))
 TICK_S = 10
 PENDING = Pending(chief.STATE)
 def _trust_target(path) -> str:
@@ -962,6 +984,8 @@ class Handler(BaseHTTPRequestHandler):
                   "ask": lambda: FEATURES.ask(fid, str(body.get("question", ""))),
                   "retry": lambda: FEATURES.retry(fid),
                   "cancel": lambda: FEATURES.cancel(fid),
+                  "start-now": lambda: FEATURES.start_now(fid),
+                  "recreate": lambda: FEATURES.recreate(fid),
                   "land-skip": lambda: FEATURES.skip_landing(fid, str(body.get("step", ""))),
                   "kind": lambda: FEATURES.set_kind(fid, str(body.get("kind", ""))),
                   "models": lambda: _set_request_models(fid, body.get("phase_models"))}
