@@ -859,6 +859,10 @@ const PT = {
   "What will run, in {b}:":"O que vai correr, em {b}:","{n} new commit(s) from {u}":"{n} commit(s) novo(s) de {u}",
   "The code is up to date with {u}.":"O código está igual a {u}.","Installing the project on this server…":"A instalar o projeto neste servidor…",
   "To integrate":"Por integrar","To install":"Por instalar","finished without integrating":"terminado sem integrar","finished without installing":"terminado sem instalar","installed":"instalado",
+  "Create as an independent request":"Criar como pedido independente","Start now":"Começar já",
+  "Create this request again as an independent one, without the scope check?":"Criar este pedido de novo, como independente e sem verificar o âmbito?",
+  "Start now, without waiting for the other request to be integrated?":"Começar já, sem esperar que o outro pedido seja integrado?",
+  "Created as an independent request.":"Criado como pedido independente.","Started.":"Arrancou.",
   "Finish without integrating":"Terminar sem integrar","Finish without installing":"Terminar sem instalar",
   "Accept and integrate…":"Aceitar e integrar…","Accept only":"Só aceitar",
   "Finish this request without integrating it? Its branch and worktree stay in the project.":"Terminar este pedido sem o integrar? O ramo e o worktree ficam no projeto.",
@@ -1842,6 +1846,14 @@ const heldLine=(f,t)=>{if(!f||!f.held)return null;
   if(f.held_error)return {text:t("This part cannot start yet: {e}",{e:f.held_error}),warn:true};
   const w=(f.held_for||[]).map(x=>"«"+x+"»").join(", ");
   return {text:w?t("Waiting for {w} to be committed and reviewed; it starts by itself after that.",{w}):t("Starting soon: the parts it follows are ready."),warn:false};};
+// scope check: when a request was joined into another, waits for another to be integrated, or has scope added (the text is already in `lang`)
+const SCOPE_PT={joined:"Juntado a «{t}»",wait:"À espera de {t} ser integrado",added:"Âmbito acrescentado, entra quando a fase acabar"};
+const scopeLine=(f,byId,lang)=>{if(!f)return null;
+  const title=id=>((byId||{})[id]||{}).title||id,pt=lang==="pt",fill=(en,k,t)=>(pt?SCOPE_PT[k]:en).replace("{t}",t);
+  if(f.joined_into)return {text:fill("Joined into «{t}»","joined",title(f.joined_into)),action:f.recreated_as?null:"recreate"};
+  if(f.held&&f.hold==="scope")return {text:fill("Waiting for {t} to be integrated","wait",(f.follows||[]).map(x=>"«"+title(x)+"»").join(", ")),action:"start-now"};
+  if((f.pending_additions||[]).length)return {text:fill("Scope added, applied when this phase ends","added",""),action:null};
+  return null;};
 // a held part is not waiting for the user: it does not count as a decision and sorts with the work under way
 const waits=f=>(f.status==="awaiting"&&!f.held)||!!f.landing;
 const decides=f=>waits(f)||f.status==="failed";
@@ -3150,7 +3162,10 @@ function patchQa(root,f){
 const lastWords=f=>f.last_message&&f.last_message.text?`</p><p class="lastmsg"><b>${esc(f.last_message.mark?tt("The worker's last words"):tt("The worker was cut off before finishing. Its last message"))}:</b> ${esc(f.last_message.text)}`:"";
 const waitChip=f=>waits(f)&&waitedS(f,Date.now())>=60?`<span class="wait" title="${esc(tt("How long this request has been waiting for your decision"))}">${esc(tt("waiting {t}",{t:fmtDuration(waitedS(f,Date.now()))}))}</span>`:"";
 const parentLine=f=>f.parent_title?`<p class="cnote2">${esc(tt("Follows: {t}",{t:f.parent_title}))}</p>`:"";
-const heldNote=f=>{const h=heldLine(f,tt);return h?`<p class="cnote2${h.warn?" warn":""}">${esc(h.text)}</p>`:"";};
+const scopeNote=f=>{const byId=Object.fromEntries((S.features||[]).map(x=>[x.id,x]));const l=scopeLine(f,byId,LANG);if(!l)return "";
+  const w={recreate:"Create as an independent request","start-now":"Start now"}[l.action],id=esc(f.id);
+  return `<p class="cnote2">${esc(l.text)}</p>`+(w?`<div class="acts"><button class="btn" data-act="${l.action}" data-id="${id}" type="button">${tt(w)}</button></div>`:"");};
+const heldNote=f=>{if(f.hold==="scope")return "";const h=heldLine(f,tt);return h?`<p class="cnote2${h.warn?" warn":""}">${esc(h.text)}</p>`:"";};
 const heldActions=f=>`<div class="decide"><div class="dfoot"><span class="dhint">${tt("This part starts by itself when the parts it follows are ready")}</span>
   <button class="btn ghost" data-act="cancel" data-id="${esc(f.id)}" type="button">${tt("Cancel request")}</button></div></div>`;
 const splitNote=f=>{const s=splitLabel(f,tt);return s?`<p class="cnote2${s.warn?" warn":""}">${esc(s.text)}</p>`:"";};
@@ -3219,7 +3234,7 @@ function featCard(f){
   const shut=!!fui(f.id).collapsed;
   return `<article class="feat s-${esc(f.status)}${shut?" collapsed":""}" data-fid="${esc(f.id)}"${f.landing?` data-land="${esc(f.landing)}"`:""}><div class="ftop"><h3>${esc(f.title)}</h3>${projLink(f.project)}<span class="kind">${esc(KIND_LABEL[f.kind]||KIND_LABEL.feature)}</span>${f.pipeline_name?`<span class="kind" title="${esc(tt("Your pipeline"))}">${esc(f.pipeline_name)}</span>`:""}${costChip(f)}${(()=>{const pr=S.projects.find(q=>q.name===f.project),d=pr?dom(pr):"other";return `<span class="dom d-${esc(d)}">${esc(cap(d))}</span>`;})()}
     ${waitChip(f)}<span class="fst">${esc(f.landing?tt(landWords(f).status):f.held?tt("Waiting"):(ST_LABEL[f.status]||f.status))}</span><button class="cardtg" type="button" data-act="cardtoggle" data-id="${esc(f.id)}" aria-expanded="${shut?"false":"true"}" title="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}" aria-label="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}">${shut?"▸":"▾"}</button></div>
-    <p class="fdesc">${esc(f.desc)}</p>${parentLine(f)}${stepper(f)}${f.held?heldNote(f):statusLine(f)}${queuedNote(f)}${modelsNote(f)}${pmEdit(f)}${pausedNote(f)}${sizeNote(f)}${splitNote(f)}${splitBlock(f)}${diffLine(f)}${diffWarnLine(f)}${threadHtml(f)}${artifacts(f)}${kindSwitch(f)}${finishHtml(f)}${actions(f)}${qaHtml(f)}
+    <p class="fdesc">${esc(f.desc)}</p>${parentLine(f)}${stepper(f)}${scopeNote(f)}${f.held?heldNote(f):statusLine(f)}${queuedNote(f)}${modelsNote(f)}${pmEdit(f)}${pausedNote(f)}${sizeNote(f)}${splitNote(f)}${splitBlock(f)}${diffLine(f)}${diffWarnLine(f)}${threadHtml(f)}${artifacts(f)}${kindSwitch(f)}${finishHtml(f)}${actions(f)}${qaHtml(f)}
     <details class="hist"><summary>${tt("History")}</summary><ul>${hist}</ul></details></article>`;
 }
 let featHtml="";
@@ -3454,6 +3469,8 @@ async function featClick(e){
       +(fa.cost&&fa.cost.cost_usd?" "+tt("Estimated cost of this request so far: {c}",{c:"≈ "+fmtMoney(fa.cost.cost_usd)}):""));
     if(why.length&&!armed(b,why.join(" ")))return;}
   if(act==="land-skip"){if(!armed(b,tt(landWords({landing:b.dataset.step}).ask)))return;body.step=b.dataset.step;delete u.plan;delete u.iplan;}
+  if(act==="recreate"&&!armed(b,tt("Create this request again as an independent one, without the scope check?")))return;
+  if(act==="start-now"&&!armed(b,tt("Start now, without waiting for the other request to be integrated?")))return;
   if(act==="models"){body.phase_models={...((u.pm||{}).sel||{})};}
   if(act==="ask"){body.question=(u.ask||"").trim();if(!body.question){toast(tt("Write a question first."),true);return;}}
   document.querySelectorAll(`#feats [data-id="${id}"].btn,#featsDone [data-id="${id}"].btn`).forEach(x=>x.disabled=true);
@@ -3462,7 +3479,7 @@ async function featClick(e){
     if(act==="fix"){u.comment="";u.qa={};u.fx={};}
     if(act==="ask"){u.ask="";u.askOpen=true;}
     if(act==="models"){u.pmOpen=false;delete u.pm;}
-    toast(tt({models:"Models saved: they apply from the next launch of each phase.",fix:((S.features||[]).find(x=>x.id===id)||{}).kind==="analysis"?"Corrections sent to the analysis worker.":"Fixes sent to the implementation worker.",approve:"Approved: next worker launched.",revise:"Changes sent to the worker.",rerun:"Regression launched again.",retry:"Worker relaunched.",cancel:"Cancelled.",ask:"Question sent: the answer appears here.",cleanup:"Cleaned up.","land-skip":"Finished."}[b.dataset.then?"":act]||"Accepted: check the integration plan."));
+    toast(tt({models:"Models saved: they apply from the next launch of each phase.",fix:((S.features||[]).find(x=>x.id===id)||{}).kind==="analysis"?"Corrections sent to the analysis worker.":"Fixes sent to the implementation worker.",approve:"Approved: next worker launched.",revise:"Changes sent to the worker.",rerun:"Regression launched again.",retry:"Worker relaunched.",cancel:"Cancelled.",ask:"Question sent: the answer appears here.",cleanup:"Cleaned up.","land-skip":"Finished.",recreate:"Created as an independent request.","start-now":"Started."}[b.dataset.then?"":act]||"Accepted: check the integration plan."));
     if(b.dataset.then==="integrate")u.plan=(await api(`/api/features/${encodeURIComponent(id)}/integrate`,{})).plan;
   }catch(err){toast(err.message,true);}
   featHtml="";doneHtml="";await load();
