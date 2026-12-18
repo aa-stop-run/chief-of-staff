@@ -125,7 +125,10 @@ class ScopeFlow:
     def _apply_additions(self, fs: list, f: dict) -> bool:
         """X's phase has just ended: when it left no open questions the stored additions relaunch it (instead of moving on).
         Without a readable `questions.json` (or with questions) they stay stored and go with the user's next relaunch."""
-        if not f.get("pending_additions") or f.get("held") or self.questions(f["id"]) != []:
+        if not f.get("pending_additions") or f.get("held") or f["status"] != AWAITING or self._checking(f):
+            return False
+        step = self._cur(f)
+        if step is None or step["type"] == "check" or self.questions(f["id"]) != []:
             return False
         try:
             self._request_changes(fs, f, self._take_additions(f), "scope added")
@@ -133,3 +136,8 @@ class ScopeFlow:
             f["status"] = FAILED
             self._log(f, "failed", f["stage"], str(e))
         return True
+
+    def _ends_check(self, f: dict) -> bool:
+        """The step that just finished is a check (a validation of the plan or the concept, or the code review), not a worker."""
+        step = self._cur(f)
+        return bool(self._checking(f)) or (step is not None and step["type"] == "check")

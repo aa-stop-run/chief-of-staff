@@ -313,3 +313,39 @@ def test_approving_clears_the_additions_the_description_already_carries(tmp_path
     got = _get(fs, x["id"])
     assert not got.get("pending_additions")
     assert any(h["event"] == "scope added" and h["note"] == "carried in the description" for h in got["history"])
+
+
+def _store_addition(fs, fid, text="Added by request «B2» (f-x): do more"):
+    with fs._lock:
+        data = fs._load()
+        next(f for f in data if f["id"] == fid)["pending_additions"] = [text]
+        fs._save(data)
+
+
+@pytest.mark.with_concept
+def test_an_addition_stored_while_the_concept_is_validated_is_applied_after_the_check(tmp_path):
+    from test_concept_flow import CONCEPT
+    fs, fake = _world(tmp_path)
+    x = fs.create("LexIA", "F1", "x", None, kind="feature")
+    assert x["stage"] == "concept"
+    finish_stage(fs, fake, tmp_path, x["id"], "concept.md", CONCEPT)          # its validation is now running
+    assert _get(fs, x["id"])["cv"]["checking"] is True
+    _store_addition(fs, x["id"])
+    (tmp_path / "features" / x["id"] / "questions.json").write_text("[]", encoding="utf-8")
+    got = finish_stage(fs, fake, tmp_path, x["id"], "concept-review.md", REVIEW_OK)
+    assert got["status"] == "working" and got["stage"] == "concept"
+    assert not (got.get("cv") or {}).get("checking") and not (got.get("pv") or {}).get("checking")
+    assert "do more" in fake.calls[-1]["task"] and not got.get("pending_additions")
+    assert any(h["event"] == "changes requested" and h["note"] == "scope added" for h in got["history"])
+
+
+def test_a_code_review_that_ends_never_relaunches_with_the_addition(tmp_path):
+    fs, fake = _world(tmp_path)
+    x = _in_build(fs, fake, tmp_path, "B1")
+    (tmp_path / "features" / x["id"] / "work").mkdir(parents=True, exist_ok=True)
+    finish_stage(fs, fake, tmp_path, x["id"], "report.md", "## Execution status\nEXECUTED AND VERIFIED\n")
+    _store_addition(fs, x["id"])
+    calls = len(fake.calls)
+    got = finish_stage(fs, fake, tmp_path, x["id"], "review.md", REVIEW_OK)
+    assert all("do more" not in c["task"] for c in fake.calls[calls:])
+    assert got["stage"] == "review" and got.get("pending_additions")

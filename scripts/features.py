@@ -254,10 +254,13 @@ class Features(CheckFlow, ScopeFlow):
                 changed = True
                 if new == AWAITING:
                     f.pop("limit_resumes", None)                    # the phase is done: a later limit is a new episode
-                if new == AWAITING and self._apply_additions(fs, f):
+                ended_check = new == AWAITING and self._ends_check(f)
+                if new == AWAITING and not ended_check and self._apply_additions(fs, f):
                     continue                                        # relaunched with what was added: nothing moves on over it
                 if new == AWAITING and self._auto_review:
                     self._advance(fs, f)
+                if ended_check:
+                    self._apply_additions(fs, f)                    # a check's own flow went first; a worker step may be waiting now
         return changed
 
     # ---- usage limits: a subscription's allowance can run out in the middle of a phase ----
