@@ -158,7 +158,7 @@ class ScopeFlow:
         """Take `f` out of its hold and start it from HEAD; with `recheck` its scope is looked at again first."""
         for key in ("held", "hold", "scope"):
             f.pop(key, None)
-        self._log(f, "held released", f["stage"], f["id"])
+        self._log(f, "held released", f["stage"], ", ".join(f.get("follows") or []))
         if recheck:
             self._begin_scope(fs, f)
         f.update(status=WORKING, worker_id="", worker_name="")

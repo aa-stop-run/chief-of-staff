@@ -381,7 +381,7 @@ def test_a_held_request_starts_when_x_lands(tmp_path):
     n2 = _get(fs, n["id"])
     assert not n2.get("held") and not n2.get("hold") and (n2.get("scope") or {}).get("decision") != "overlap"
     assert n2["status"] == "working" and not n2.get("base") and n2["worker_id"]
-    assert any(h["event"] == "held released" and h["note"] == n["id"] for h in n2["history"])
+    assert any(h["event"] == "held released" and h["note"] == x["id"] for h in n2["history"])
 
 
 def test_cancelling_x_releases_failing_x_does_not(tmp_path):
