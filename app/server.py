@@ -105,6 +105,30 @@ def _is_busy(worker_id: str) -> bool:
 
 SESSIONS = chief.work_sessions()                  # work sessions: what "Done" and the history are scoped to
 LEDGER = usage.Ledger(chief.STATE / "usage.json")  # what each worker cost, measured from the Claude Code logs
+_BRANCHES: dict = {}                              # project path -> (time, branches): only successful reads are kept
+_BRANCHES_TTL_S = 30
+
+
+def _repo_branches(path) -> "set | None":
+    """The `feat/*` branches the repo has, or None when git cannot be read (missing folder, timeout, git error)."""
+    key = str(path)
+    hit = _BRANCHES.get(key)
+    if hit and time.monotonic() - hit[0] < _BRANCHES_TTL_S:
+        return hit[1]
+    try:
+        if not Path(path).is_dir():
+            return None
+        r = subprocess.run(["git", "-C", str(path), "for-each-ref", "--format=%(refname:short)", "refs/heads/feat/"],
+                           capture_output=True, text=True, timeout=10)
+        if r.returncode != 0:
+            return None
+        found = set(r.stdout.split())
+    except (OSError, subprocess.SubprocessError):
+        return None
+    _BRANCHES[key] = (time.monotonic(), found)
+    return found
+
+
 def _landed(f: dict) -> bool:
     """Whether a request's work has reached the project (installed or closed, or its branch is gone); any doubt means «no»."""
     try:
@@ -112,7 +136,8 @@ def _landed(f: dict) -> bool:
             return True
         if not f.get("path"):
             return False
-        return finish.branch_of(f["id"]) not in chief.request_branches(f["path"])
+        branches = _repo_branches(f["path"])
+        return branches is not None and finish.branch_of(f["id"]) not in branches
     except Exception:
         return False
 
@@ -134,7 +159,7 @@ FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_
                     cleaner=lambda *a: chief.cleanup_request(*a), integrator=lambda *a: chief.integrate_request(*a), pipeline_home=lambda: chief.HOME,
                     slots=chief.profile_slots, polish=chief.review_polish, resolve=chief.resolve_profile,
                     installable=lambda path: _installable(path),
-                    scope_check=chief.scope_check() and not DEMO, landed=lambda f: _landed(f), touched=lambda f: _touched(f))
+                    scope_check=chief.scope_check() and not DEMO, landed=_landed, touched=_touched)
 TICK_S = 10
 PENDING = Pending(chief.STATE)
 def _trust_target(path) -> str:

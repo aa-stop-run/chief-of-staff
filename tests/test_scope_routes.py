@@ -1,6 +1,7 @@
 """The server turns the scope check on and offers «start now» and «recreate» (app/server.py, in process)."""
 import http.client
 import json
+import subprocess
 import sys
 import threading
 from http.server import ThreadingHTTPServer
@@ -13,7 +14,6 @@ for sub in ("scripts", "app"):
     if str(ROOT / sub) not in sys.path:
         sys.path.insert(0, str(ROOT / sub))
 import chief  # noqa: E402
-import finish  # noqa: E402
 from features import FeatureError  # noqa: E402
 
 
@@ -84,14 +84,43 @@ def test_scope_check_is_on_unless_switched_off(monkeypatch):
     assert chief.scope_check() is True
 
 
-def test_landed_is_true_for_an_installed_card_or_a_gone_branch(monkeypatch):
+@pytest.fixture
+def repo_with_branch(tmp_path):
     import server as s
-    monkeypatch.setattr(chief, "request_branches", lambda p: {"feat/b-1"})
-    assert s._landed({"id": "a-1", "path": "/p", "landing": "install"}) is True
-    assert s._landed({"id": "a-1", "path": "/p", "landing": "closed"}) is True
-    assert s._landed({"id": "a-1", "path": "/p"}) is True                # branch gone from the repo
-    assert s._landed({"id": "b-1", "path": "/p"}) is False               # branch still there
+    s._BRANCHES.clear()
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "branch", "feat/b-1"], check=True)
+    yield tmp_path
+    s._BRANCHES.clear()
+
+
+def test_landed_is_true_for_an_installed_card_or_a_gone_branch(repo_with_branch):
+    import server as s
+    p = str(repo_with_branch)
+    assert s._landed({"id": "a-1", "path": "/nowhere", "landing": "install"}) is True
+    assert s._landed({"id": "a-1", "path": "/nowhere", "landing": "closed"}) is True
+    assert s._landed({"id": "a-1", "path": p}) is True                   # branch gone from the repo
+    assert s._landed({"id": "b-1", "path": p}) is False                  # branch still there
     assert s._landed({"id": "b-1"}) is False                             # no path: keeps waiting
+
+
+def test_landed_keeps_waiting_when_git_cannot_be_read(tmp_path, monkeypatch):
+    import server as s
+    s._BRANCHES.clear()
+    assert s._landed({"id": "a-1", "path": str(tmp_path / "missing")}) is False   # not a folder
+    assert s._landed({"id": "a-1", "path": str(tmp_path)}) is False               # not a repo: git fails
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired("git", 10)))
+    assert s._landed({"id": "a-1", "path": str(tmp_path)}) is False               # timeout
+    assert s._BRANCHES == {}                                                      # failures are never cached
+
+
+def test_the_branch_list_is_cached_per_project(repo_with_branch, monkeypatch):
+    import server as s
+    p = str(repo_with_branch)
+    assert s._repo_branches(p) == {"feat/b-1"}
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("asked git again")))
+    assert s._repo_branches(p) == {"feat/b-1"}
 
 
 def test_landed_and_touched_never_raise(monkeypatch):
@@ -99,7 +128,7 @@ def test_landed_and_touched_never_raise(monkeypatch):
 
     def boom(*a, **k):
         raise RuntimeError("git broke")
-    monkeypatch.setattr(chief, "request_branches", boom)
+    monkeypatch.setattr(s, "_repo_branches", boom)
     assert s._landed({"id": "a-1", "path": "/p"}) is False
     import scope
     monkeypatch.setattr(scope, "touched_files", boom)
@@ -114,4 +143,3 @@ def test_touched_passes_the_repo_and_the_request_folder(monkeypatch):
     monkeypatch.setattr(scope, "touched_files", lambda f, repo, d: seen.append((repo, d)) or ["x.py"])
     assert s._touched({"id": "a-1", "path": "/p"}) == ["x.py"]
     assert seen == [(Path("/p"), chief.STATE / "features" / "a-1")]
-    assert finish.branch_of("a-1")
