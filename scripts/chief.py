@@ -529,10 +529,17 @@ def refresh_health() -> None:
             _HEALTH[url] = (time.time(), up)
 
 
+def anthropic_fallback() -> bool:
+    """`anthropic_fallback` in projects.json (default true): whether a phase routed to a profile whose whole chain is down may
+    run on Anthropic. False: it waits until a profile of its chain answers (Anthropic only runs the phases routed to it)."""
+    return CFG.get("anthropic_fallback") is not False
+
+
 def resolve_profile(model) -> tuple:
     """(model to launch, profiles skipped because they are down). A model that is not a profile comes back unchanged. For a
     profile, the first of its `fallback` chain that is up; "" when none is (Anthropic), also when a down profile has no fallback,
-    names an unknown profile or the chain loops or grows past MAX_CHAIN."""
+    names an unknown profile or the chain loops or grows past MAX_CHAIN. With `anthropic_fallback` off, the chain never ends on
+    Anthropic (neither "" nor a model of the menu): the model is False, meaning «no model can take it now: wait»."""
     profiles = model_profiles()
     if not (isinstance(model, str) and model in profiles):
         return model, []
@@ -542,6 +549,8 @@ def resolve_profile(model) -> tuple:
             return name, skipped
         skipped.append(name)
         name = profiles[name].get("fallback", "")
+    if not anthropic_fallback():
+        return False, skipped
     if name and name not in profiles and name in models():   # a model of the menu (e.g. "sonnet") ends the chain on itself
         return name, skipped
     return "", skipped

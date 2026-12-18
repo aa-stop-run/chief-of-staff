@@ -311,3 +311,59 @@ def test_a_queued_phase_says_what_it_now_waits_for(tmp_path):
     assert b["queued"]["model"] == "qwen" and b["queued"]["routed"] == "qwen"
     assert fs.start_queued() == []
     assert [h["event"] for h in _get(fs, b["id"])["history"]].count("waiting for qwen") == 1
+
+
+# ---------------------------------------------------------------- no fallback to Anthropic: the phase waits
+def test_without_anthropic_fallback_a_chain_all_down_says_wait(profiles, monkeypatch):
+    set_, s = profiles
+    set_({"qwen": {"settings": s, "health": HEALTH, "fallback": "qwen-laptop"},
+          "qwen-laptop": {"settings": s, "health": HEALTH, "fallback": ""},
+          "q2": {"settings": s, "health": HEALTH, "fallback": "sonnet"}})
+    monkeypatch.setitem(chief.CFG, "anthropic_fallback", False)
+    _ups(monkeypatch, {"qwen": False, "qwen-laptop": False, "q2": False})
+    assert chief.resolve_profile("qwen") == (False, ["qwen", "qwen-laptop"])
+    assert chief.resolve_profile("q2") == (False, ["q2"])          # a menu model is Anthropic too
+    _ups(monkeypatch, {"qwen": False, "qwen-laptop": True})
+    assert chief.resolve_profile("qwen") == ("qwen-laptop", ["qwen"])
+    assert chief.resolve_profile("opus") == ("opus", [])          # a phase routed to Anthropic is untouched
+
+
+def test_anthropic_fallback_is_on_by_default(profiles, monkeypatch):
+    set_, s = profiles
+    set_({"qwen": {"settings": s, "health": HEALTH}})
+    monkeypatch.delitem(chief.CFG, "anthropic_fallback", raising=False)
+    _ups(monkeypatch, {"qwen": False})
+    assert chief.resolve_profile("qwen") == ("", ["qwen"])
+
+
+def test_all_down_without_anthropic_fallback_the_phase_waits_and_starts_when_one_is_back(tmp_path):
+    table = {"qwen": (False, ["qwen", "qwen-laptop"])}
+    fs, fake, calls = _world(tmp_path, table)
+    a = _to_build(fs, fake, tmp_path, "One")
+    assert not any(label == "one-build" for label, _ in calls)
+    assert a["status"] == WORKING and a["queued"]["routed"] == "qwen" and "profile" not in a
+    assert any(h["note"] == "qwen, qwen-laptop unavailable → waiting" for h in a["history"])
+    assert fs.start_queued() == []                                  # still down: nothing launched, nothing logged again
+    assert [h["event"] for h in _get(fs, a["id"])["history"]].count("model unavailable") == 1
+    table["qwen"] = ("qwen-laptop", ["qwen"])                        # the laptop comes back
+    assert fs.start_queued() == [a["id"]]
+    assert calls[-1] == ("one-build", "qwen-laptop") and _get(fs, a["id"])["profile"] == "qwen-laptop"
+
+
+def test_a_request_on_a_down_profile_does_not_fall_back_to_anthropic(tmp_path):
+    down = (False, ["qwen", "qwen-laptop"])
+    fs, fake, calls = _world(tmp_path, {"qwen": down})
+    f = fs.create("Alfa", "One", "x", "qwen", kind="maintenance")
+    assert not calls and _get(fs, f["id"]).get("queued")            # its first phase waits too
+
+
+def test_ask_the_worker_refuses_when_no_profile_is_up(tmp_path):
+    from features import FeatureError
+    fs, fake, calls = _world(tmp_path, {"qwen": (False, ["qwen"])})
+    f = fs.create("Alfa", "One", "x", None, kind="maintenance")
+    fs2 = Features(tmp_path, fs._launch, fake.is_active, route=lambda phase, m="": ("qwen", None),
+                   resolve=lambda m: {"qwen": (False, ["qwen"])}.get(m, (m, [])))
+    n = len(calls)
+    with pytest.raises(FeatureError, match="unavailable"):
+        fs2.ask(f["id"], "What is it about?")
+    assert len(calls) == n

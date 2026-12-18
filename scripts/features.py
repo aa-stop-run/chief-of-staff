@@ -1298,6 +1298,11 @@ class Features(CheckFlow):
         stage = f["stage"]
         routed = self._route_for(f, stage)[0] if (self._slots or self._resolve) else None   # only a host with model profiles
         model, skipped = self._resolve_model(f, routed)
+        if model is False:                       # every profile of its chain is down and Anthropic is not a fallback: it waits
+            if not f.get("queued"):
+                self._log(f, "model unavailable", stage, f"{', '.join(skipped)} unavailable → waiting")
+            self._wait_for(f, stage, routed, feedback, routed)
+            return
         if skipped:
             self._log(f, "model unavailable", stage, f"{', '.join(skipped)} unavailable → {model or 'Anthropic'}")
         if self._slot_taken(fs, f, model):
@@ -1373,10 +1378,13 @@ class Features(CheckFlow):
 
     def _resolve_model(self, f: dict, model) -> tuple:
         """(model to launch, profiles skipped because their server is down). A profile whose chain is all down falls back to
-        Anthropic: the request's own model (resolved too, so a request on a down profile gets Claude Code's default)."""
+        Anthropic: the request's own model (resolved too, so a request on a down profile gets Claude Code's default). False: no
+        model can take it now (the resolver allows no fallback to Anthropic); the phase waits."""
         if not (self._resolve and model):
             return model, []
         target, skipped = self._resolve(model)
+        if target is False:
+            return False, skipped
         if target == "":
             target = (self._resolve(f["model"])[0] if f.get("model") else None) or None
         return target, skipped
@@ -1411,6 +1419,8 @@ class Features(CheckFlow):
                     continue
                 q = f["queued"]
                 target = self._resolve_model(f, q.get("routed") or q.get("model"))[0]   # its server may have gone down meanwhile
+                if target is False:                   # still no server of its chain answers: it keeps its place and waits
+                    continue
                 if self._slot_taken(fs, f, target):
                     if target != q.get("model"):          # it now waits for another model (its server went off, or came back)
                         self._log(f, f"waiting for {target}", q.get("stage", f["stage"]))
@@ -1437,7 +1447,9 @@ class Features(CheckFlow):
         step = None if phase == "qa" else self._step_by_phase(f, phase)
         routed, effort = self._route_for(f, phase)
         if model is _ROUTE:
-            model = self._resolve_model(f, routed)[0]
+            model, skipped = self._resolve_model(f, routed)
+            if model is False:
+                raise RuntimeError(f"{', '.join(skipped)} unavailable and Anthropic is not a fallback: try again later")
         extra = {"effort": effort} if effort else {}
         kind = f.get("kind", "feature")
         if self._tools_for_step and step:
