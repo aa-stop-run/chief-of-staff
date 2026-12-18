@@ -136,3 +136,12 @@ def test_touched_files_caps_at_max_files(git_repo):
     for i in range(scope.MAX_FILES + 5):
         (work / f"f{i:03d}.py").write_text("x")
     assert len(scope.touched_files({"id": fid}, git_repo, work.parent)) == scope.MAX_FILES
+
+
+def test_cited_paths_reject_absolute_and_parent_segments(git_repo, tmp_path):
+    (tmp_path / "secret.txt").write_text("x")
+    (git_repo / "ok.py").write_text("x")
+    d = tmp_path / "req"
+    d.mkdir()
+    (d / "plan.md").write_text(f"`../secret.txt` `{tmp_path.as_posix()}/secret.txt` `ok.py`")
+    assert scope.touched_files({"id": "nope"}, git_repo, d) == ["ok.py"]

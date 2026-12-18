@@ -125,6 +125,8 @@ def _cited_paths(repo: Path, request_dir: Path) -> set:
             continue
         for m in _PATH_RE.finditer(text):
             rel = m.group(1)
+            if rel.startswith(("/", "\\")) or ".." in rel.split("/") or (len(rel) > 1 and rel[1] == ":"):
+                continue
             try:
                 if (Path(repo) / rel).is_file():
                     found.add(rel)
@@ -141,7 +143,7 @@ def touched_files(f: dict, repo: Path, request_dir: Path) -> list:
         found = set()
         fid = f.get("id") or ""
         if fid and _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/feat/{fid}").strip():
-            found.update(p for p in _git(repo, "diff", "--name-only", f"HEAD...feat/{fid}").splitlines() if p)
+            found.update(p for p in _git(repo, "diff", "--name-only", "-z", f"HEAD...feat/{fid}").split("\0") if p)
         work = request_dir / "work"
         if work.is_dir():
             found.update(_status_paths(work))
