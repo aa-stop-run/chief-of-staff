@@ -1,12 +1,16 @@
 """Scope check of a new request: pure helpers to find the earlier open requests of the same project it must be compared with,
 to read the worker's decision and to render the open requests for its prompt."""
 import json
+import re
+import subprocess
 from pathlib import Path
 
 CHECKED_KINDS = frozenset({"feature", "fix", "maintenance"})
 MAX_CANDIDATES = 15
 MAX_FILES = 40
 DECISIONS = ("independent", "same", "overlap")
+GIT_TIMEOUT_S = 20
+_PATH_RE = re.compile(r"`?([\w./-]+\.\w{1,6})`?")
 
 _LABELS = {
     "en": {"kind": "Type", "stage": "Phase", "status": "Status", "desc": "Description", "files": "Files", "none": "(none known)"},
@@ -85,3 +89,64 @@ def render_open_requests(cands: list, files_of, lang: str) -> str:
             f"- {t['kind']}: {f.get('kind', '')}\n- {t['stage']}: {f.get('stage', '')}\n- {t['status']}: {f.get('status', '')}\n"
             f"- {t['desc']}: {f.get('desc', '')}\n- {t['files']}:\n{listing}")
     return "\n\n".join(blocks)
+
+
+def _git(cwd, *args) -> str:
+    """Output of a git command; any failure (no git, not a repo, timeout) is an empty string."""
+    try:
+        r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, timeout=GIT_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return ""
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
+
+
+def _status_paths(work: Path) -> set:
+    """Changed and new files of a worktree (`status --porcelain -z`; for a rename, the new path)."""
+    out = _git(work, "status", "--porcelain", "-z", "--untracked-files=all")
+    entries = out.split("\0")
+    paths, i = set(), 0
+    while i < len(entries):
+        e = entries[i]
+        i += 1
+        if len(e) < 4:
+            continue
+        paths.add(e[3:])
+        if e[0] in "RC":
+            i += 1                      # the next entry is the original path
+    return paths
+
+
+def _cited_paths(repo: Path, request_dir: Path) -> set:
+    found = set()
+    for name in ("plan.md", "spec.md"):
+        try:
+            text = (Path(request_dir) / name).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for m in _PATH_RE.finditer(text):
+            rel = m.group(1)
+            try:
+                if (Path(repo) / rel).is_file():
+                    found.add(rel)
+            except (OSError, ValueError):
+                continue
+    return found
+
+
+def touched_files(f: dict, repo: Path, request_dir: Path) -> list:
+    """Files an open request touches: its branch's diff against HEAD plus the uncommitted work in its worktree; only when
+    both are empty, the existing paths its plan and spec cite. Sorted, capped at MAX_FILES; never raises."""
+    try:
+        repo, request_dir = Path(repo), Path(request_dir)
+        found = set()
+        fid = f.get("id") or ""
+        if fid and _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/feat/{fid}").strip():
+            found.update(p for p in _git(repo, "diff", "--name-only", f"HEAD...feat/{fid}").splitlines() if p)
+        work = request_dir / "work"
+        if work.is_dir():
+            found.update(_status_paths(work))
+        if not found:
+            found = _cited_paths(repo, request_dir)
+        return sorted(p.replace("\\", "/") for p in found)[:MAX_FILES]
+    except Exception:  # never let a scope check break the pipeline
+        return []

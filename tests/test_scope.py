@@ -1,4 +1,5 @@
 """Scope check helpers: which earlier open requests a new request must be compared with."""
+import subprocess
 import sys
 from pathlib import Path
 
@@ -68,3 +69,70 @@ def test_render_lists_each_candidate_with_its_files_capped():
     text = scope.render_open_requests([_req("x1", title="B1 proxy")],
                                       lambda f: [f"f{i}.py" for i in range(50)], "en")
     assert "x1" in text and "B1 proxy" in text and "f39.py" in text and "f40.py" not in text
+
+
+def _git(cwd, *args):
+    r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(cwd), *args],
+                       capture_output=True, text=True, check=True)
+    return r.stdout
+
+
+@pytest.fixture
+def git_repo(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    (repo / "base.txt").write_text("b")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "base")
+    return repo
+
+
+def _commit_on_branch(repo, branch, rel):
+    """A commit on `branch` (created from main) adding `rel`, leaving main checked out."""
+    _git(repo, "branch", branch, "main")
+    wt = repo.parent / ("tmpwt-" + branch.replace("/", "-"))
+    _git(repo, "worktree", "add", str(wt), branch)
+    (wt / rel).parent.mkdir(parents=True, exist_ok=True)
+    (wt / rel).write_text("x")
+    _git(wt, "add", "-A")
+    _git(wt, "commit", "-m", "work")
+    _git(repo, "worktree", "remove", "--force", str(wt))
+
+
+def _worktree(repo, fid):
+    work = repo.parent / f"req-{fid}" / "work"
+    work.parent.mkdir(parents=True, exist_ok=True)
+    _git(repo, "worktree", "add", str(work), f"feat/{fid}")
+    return work
+
+
+def test_touched_files_from_branch_and_uncommitted_worktree(git_repo):
+    repo, fid = git_repo, "x-1"
+    _commit_on_branch(repo, f"feat/{fid}", "gateway/proxy.py")
+    work = _worktree(repo, fid)
+    (work / "services" / "leads.py").parent.mkdir(parents=True)
+    (work / "services" / "leads.py").write_text("x")
+    got = scope.touched_files({"id": fid}, repo, work.parent)
+    assert got == ["gateway/proxy.py", "services/leads.py"]
+
+
+def test_touched_files_falls_back_to_paths_cited_in_the_plan(git_repo, tmp_path):
+    (git_repo / "README.md").write_text("x")
+    d = tmp_path / "req"
+    d.mkdir()
+    (d / "plan.md").write_text("Change `README.md` and ghost/none.py")
+    assert scope.touched_files({"id": "nope"}, git_repo, d) == ["README.md"]
+
+
+def test_touched_files_never_raises_outside_a_repo(tmp_path):
+    assert scope.touched_files({"id": "x"}, tmp_path / "missing", tmp_path) == []
+
+
+def test_touched_files_caps_at_max_files(git_repo):
+    fid = "x-2"
+    _commit_on_branch(git_repo, f"feat/{fid}", "a.py")
+    work = _worktree(git_repo, fid)
+    for i in range(scope.MAX_FILES + 5):
+        (work / f"f{i:03d}.py").write_text("x")
+    assert len(scope.touched_files({"id": fid}, git_repo, work.parent)) == scope.MAX_FILES
