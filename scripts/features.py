@@ -33,6 +33,7 @@ import prompts_pt
 import pipelines_store
 import prompts_qa
 import splitplan
+from scope_flow import ScopeFlow
 from feature_checks import (AWAITING, CANCELLED, CHECK_EVENTS, CONCEPT_REVIEW, DONE, FAILED, GATE_REASONS, PLAN_REVIEW, SUBCHECK_OF, SUBCHECKS, WORKING,  # noqa: F401,E501
                            CheckFlow, COMMIT_TYPES, FeatureError, _now, _slug, commit_message)  # noqa: F401
 
@@ -153,11 +154,12 @@ def _queue_key(q: dict) -> tuple:
     return (q.get("since") or "", q.get("seq") or 0)
 
 
-class Features(CheckFlow):
+class Features(CheckFlow, ScopeFlow):
     def __init__(self, root, launcher, is_active, grace_s: int = 0, is_busy=None, on_release=None,
                  auto_review: bool = False, committer=None, publisher=None, note_lang: str = "English", has_vault: bool = True,
                  session=None, on_launch=None, limit=None, route=None, tools=None, route_step=None, tools_for_step=None,
-                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, resolve=None, installable=None):
+                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, resolve=None, installable=None,
+                 scope_check: bool = False, landed=None, touched=None):
         """is_active: the worker session exists; is_busy: it is really working (defaults to is_active).
 
         A worker may finish the phase and keep the session open waiting for input: active, but not busy."""
@@ -188,6 +190,9 @@ class Features(CheckFlow):
         self._cleaner = cleaner          # cleaner(project_path, worktree, branch, force) -> (ok, info): removes what a request left in git
         self._integrator = integrator    # integrator(project_path, worktree, branch, expect|None) -> plan dict (None) or result dict
         self._installable = installable or (lambda path: False)   # installable(project_path) -> can the project be installed on this machine?
+        self._scope_check = scope_check  # a new request is compared with the earlier open requests of its project by its first worker
+        self._landed = landed or (lambda f: f.get("landing") in ("install", "closed"))   # landed(f) -> nothing is left to do for a done request
+        self._touched = touched or (lambda f: [])   # touched(f) -> the files an open request changes or plans to change
         self._lock = threading.RLock()
 
     # ---- persistence ----
@@ -871,6 +876,8 @@ class Features(CheckFlow):
                 raise FeatureError(f"this type of request has no {stage} phase")
             f.update(stage=stage, step=step["id"])
         if start:
+            if not stage:
+                self._begin_scope(fs, f)
             self._start(fs, f, "")
             fs.append(f)
         else:
@@ -1533,7 +1540,10 @@ class Features(CheckFlow):
         ref = ((step or {}).get("prompt") or {}).get("ref")
         if not ref:
             raise FeatureError("this step has no built-in prompt")
-        return prompt_refs.render(ref, self._lang(f), {
+        text = prompt_refs.render(ref, self._lang(f), {
             "title": f["title"], "fid": f["id"], "project": f["project"], "desc": f["desc"], "dir": self._dir(f["id"]),
             "rev": f["rev"].get(f["stage"], 0), "feedback": feedback, "note_lang": self._note_lang, "has_vault": self._has_vault,
             "part": bool(f.get("part")), "base": f.get("base", "")})
+        if (f.get("scope") or {}).get("checking"):
+            text += self._prompts(f).SCOPE_BLOCK.format(dir=self._dir(f["id"]))
+        return text
