@@ -46,3 +46,9 @@ def test_the_buttons_are_translated_and_post_to_the_routes():
     pt = _pt_dict()
     assert pt["Create as an independent request"] == "Criar como pedido independente" and pt["Start now"] == "Começar já"
     assert 'act==="recreate"&&!armed' in SRC and 'act==="start-now"&&!armed' in SRC
+
+
+def test_the_closed_list_forwards_the_scope_buttons():
+    # a joined request is cancelled, so its card lives in #featsDone: the click must reach featClick
+    h = next(x for x in SRC.splitlines() if x.startswith('$("featsDone").addEventListener("click",e=>{if(e.target.closest("[data-act=\'ask\']'))
+    assert "[data-act='recreate']" in h and "[data-act='start-now']" in h and "featClick(e)" in h

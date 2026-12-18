@@ -3492,7 +3492,7 @@ function followCard(id){
   const r=n.getBoundingClientRect();if(r.top<0||r.bottom>innerHeight)n.scrollIntoView({block:"center"});
 }
 $("feats").addEventListener("click",featClick);
-$("featsDone").addEventListener("click",e=>{if(e.target.closest("[data-act='ask'],[data-act='cleanup'],[data-act='followup'],[data-act='integrate'],[data-act='integrate-cancel']"))featClick(e);});
+$("featsDone").addEventListener("click",e=>{if(e.target.closest("[data-act='ask'],[data-act='cleanup'],[data-act='followup'],[data-act='integrate'],[data-act='integrate-cancel'],[data-act='recreate'],[data-act='start-now']"))featClick(e);});
 $("feats").addEventListener("change",async e=>{
   const pm=e.target.closest("details.pmedit select[data-phase]");
   if(pm){const u=fui(pm.closest("details.pmedit").dataset.pm);if(u.pm&&u.pm.sel)u.pm.sel[pm.dataset.phase]=pm.value;return;}
