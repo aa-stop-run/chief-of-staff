@@ -116,3 +116,20 @@ class ScopeFlow:
         """The new request would change what the requests in `xs` change: it waits, without a worker, until they are integrated."""
         f.update(held=True, hold="scope", follows=list(xs), status=AWAITING, worker_id="", worker_name="")
         self._log(f, "held", f["stage"], f"waiting for {', '.join(xs)} to be integrated")
+
+    # ---- additions stored on a request that was at work ----
+    def _take_additions(self, f: dict) -> str:
+        """The additions stored on `f`, separated by a blank line; they are removed. Empty when there are none."""
+        return "\n\n".join(f.pop("pending_additions", None) or [])
+
+    def _apply_additions(self, fs: list, f: dict) -> bool:
+        """X's phase has just ended: when it left no open questions the stored additions relaunch it (instead of moving on).
+        Without a readable `questions.json` (or with questions) they stay stored and go with the user's next relaunch."""
+        if not f.get("pending_additions") or f.get("held") or self.questions(f["id"]) != []:
+            return False
+        try:
+            self._request_changes(fs, f, self._take_additions(f), "scope added")
+        except FeatureError as e:
+            f["status"] = FAILED
+            self._log(f, "failed", f["stage"], str(e))
+        return True

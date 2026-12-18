@@ -254,6 +254,8 @@ class Features(CheckFlow, ScopeFlow):
                 changed = True
                 if new == AWAITING:
                     f.pop("limit_resumes", None)                    # the phase is done: a later limit is a new episode
+                if new == AWAITING and self._apply_additions(fs, f):
+                    continue                                        # relaunched with what was added: nothing moves on over it
                 if new == AWAITING and self._auto_review:
                     self._advance(fs, f)
         return changed
@@ -890,6 +892,8 @@ class Features(CheckFlow, ScopeFlow):
             fs = self._load()
             f = self._get(fs, fid)
             self._need(f, AWAITING)
+            if self._take_additions(f):
+                self._log(f, "scope added", f["stage"], "carried in the description")
             self._approve(fs, f, by_user=True)
             self._save(fs)
             return f
@@ -1005,7 +1009,8 @@ class Features(CheckFlow, ScopeFlow):
             fs = self._load()
             f = self._get(fs, fid)
             self._need(f, AWAITING)
-            self._request_changes(fs, f, comment, comment)
+            extra = self._take_additions(f)
+            self._request_changes(fs, f, comment + ("\n\n" + extra if extra else ""), comment)
             self._save(fs)
             return f
 
@@ -1030,7 +1035,8 @@ class Features(CheckFlow, ScopeFlow):
             if self._checking(f):
                 self._start_subcheck(fs, f, self._checking(f))
             else:
-                self._start(fs, f, self._pending_feedback(f))
+                extra = self._take_additions(f)
+                self._start(fs, f, "\n\n".join(t for t in (self._pending_feedback(f), extra) if t))
             self._save(fs)
             return f
 

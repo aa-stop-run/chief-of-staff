@@ -241,3 +241,75 @@ def test_an_invalid_file_waits_while_the_worker_is_active(tmp_path):
     n2 = _get(fs, n["id"])
     assert n2["scope"] == {"checking": False, "decision": "independent"} and len(fake.calls) == calls + 1
     assert "scope already checked: independent" in fake.calls[-1]["task"]
+
+
+def _x_working_with_addition(fs, fake, root, autopilot=False):
+    x = fs.create("LexIA", "B1", "x", None, kind="fix", autopilot=autopilot)
+    n = fs.create("LexIA", "B1 bis", "add the alert", None, kind="fix")
+    _decide(root, n, {"decision": "same", "request": x["id"], "reason": "r"})
+    assert _get(fs, x["id"])["pending_additions"]
+    return x
+
+
+def _finish_x(fs, fake, root, x):
+    """X's own worker ends (the fake only ends the last launched one) and the artifact appears."""
+    fake.active.discard(_get(fs, x["id"])["worker_id"])
+    return finish_stage(fs, fake, root, x["id"], _first_art(fs, x))
+
+
+def test_a_stored_addition_is_applied_when_x_finishes_without_questions(tmp_path):
+    fs, fake = _world(tmp_path)
+    x = _x_working_with_addition(fs, fake, tmp_path, autopilot=True)
+    (tmp_path / "features" / x["id"]).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "features" / x["id"] / "questions.json").write_text("[]", encoding="utf-8")
+    n_calls = len(fake.calls)
+    got = _finish_x(fs, fake, tmp_path, x)
+    assert got["status"] == "working" and got["stage"] == x["stage"] and len(fake.calls) == n_calls + 1
+    assert "add the alert" in fake.calls[-1]["task"] and not got.get("pending_additions")
+    assert any(h["event"] == "changes requested" and h["note"] == "scope added" for h in got["history"])
+    assert not any(h["event"] == "approved automatically" for h in got["history"])
+
+
+def _first_art(fs, x):
+    from features import ARTIFACT
+    return ARTIFACT[_get(fs, x["id"])["stage"]]
+
+
+def test_with_open_questions_the_addition_waits_and_goes_with_the_users_answer(tmp_path):
+    fs, fake = _world(tmp_path)
+    x = _x_working_with_addition(fs, fake, tmp_path)
+    q = [{"id": "q1", "title": "T", "text": "?", "options": [{"label": "A", "recommended": True}, {"label": "B"}]}]
+    (tmp_path / "features" / x["id"]).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "features" / x["id"] / "questions.json").write_text(json.dumps(q), encoding="utf-8")
+    got = _finish_x(fs, fake, tmp_path, x)
+    assert got["status"] == "awaiting" and got["pending_additions"]
+    fs.revise(x["id"], "answer A")
+    task = fake.calls[-1]["task"]
+    assert "answer A" in task and "add the alert" in task and not _get(fs, x["id"]).get("pending_additions")
+
+
+def test_a_missing_questions_file_keeps_the_addition_stored(tmp_path):
+    fs, fake = _world(tmp_path)
+    x = _x_working_with_addition(fs, fake, tmp_path)
+    got = _finish_x(fs, fake, tmp_path, x)
+    assert got["status"] == "awaiting" and got["pending_additions"]
+
+
+def test_try_again_carries_the_addition(tmp_path):
+    fs, fake = _world(tmp_path)
+    x = _x_working_with_addition(fs, fake, tmp_path)
+    fake.active.clear()                                  # the worker is gone and left nothing
+    assert _get(fs, x["id"])["status"] == "failed"
+    fs.retry(x["id"])
+    assert "add the alert" in fake.calls[-1]["task"] and not _get(fs, x["id"]).get("pending_additions")
+
+
+def test_approving_clears_the_additions_the_description_already_carries(tmp_path):
+    fs, fake = _world(tmp_path)
+    x = _x_working_with_addition(fs, fake, tmp_path)
+    got = _finish_x(fs, fake, tmp_path, x)
+    assert got["status"] == "awaiting"
+    fs.approve(x["id"])
+    got = _get(fs, x["id"])
+    assert not got.get("pending_additions")
+    assert any(h["event"] == "scope added" and h["note"] == "carried in the description" for h in got["history"])
