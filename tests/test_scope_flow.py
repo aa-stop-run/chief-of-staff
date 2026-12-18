@@ -345,6 +345,7 @@ def test_a_code_review_that_ends_never_relaunches_with_the_addition(tmp_path):
     (tmp_path / "features" / x["id"] / "work").mkdir(parents=True, exist_ok=True)
     finish_stage(fs, fake, tmp_path, x["id"], "report.md", "## Execution status\nEXECUTED AND VERIFIED\n")
     _store_addition(fs, x["id"])
+    (tmp_path / "features" / x["id"] / "questions.json").write_text("[]", encoding="utf-8")
     calls = len(fake.calls)
     got = finish_stage(fs, fake, tmp_path, x["id"], "review.md", REVIEW_OK)
     assert all("do more" not in c["task"] for c in fake.calls[calls:])
