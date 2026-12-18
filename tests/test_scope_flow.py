@@ -350,3 +350,78 @@ def test_a_code_review_that_ends_never_relaunches_with_the_addition(tmp_path):
     got = finish_stage(fs, fake, tmp_path, x["id"], "review.md", REVIEW_OK)
     assert all("do more" not in c["task"] for c in fake.calls[calls:])
     assert got["stage"] == "review" and got.get("pending_additions")
+
+
+# ---- release, «start now», «recreate as independent» ----
+def _held_behind(fs, root, x_title="X"):
+    x = fs.create("LexIA", x_title, "x", None, kind="fix")
+    n = fs.create("LexIA", "N", "z", None, kind="fix")
+    _decide(root, n, {"decision": "overlap", "requests": [x["id"]], "reason": "r"})
+    assert _get(fs, n["id"])["held"]
+    return x, n
+
+
+def _set(fs, fid, **kw):
+    with fs._lock:
+        data = fs._load()
+        next(f for f in data if f["id"] == fid).update(kw)
+        fs._save(data)
+
+
+def test_a_held_request_starts_when_x_lands(tmp_path):
+    landed = set()
+    fs, fake = _world(tmp_path, landed=lambda f: f["id"] in landed)
+    x, n = _held_behind(fs, tmp_path)
+    assert fs._release_scope_held() == [] and _get(fs, n["id"])["held"]
+    _set(fs, x["id"], status="done")                       # done, not integrated
+    fs.release_held()
+    assert _get(fs, n["id"])["held"]
+    landed.add(x["id"])
+    fs.release_held()
+    n2 = _get(fs, n["id"])
+    assert not n2.get("held") and not n2.get("hold") and (n2.get("scope") or {}).get("decision") != "overlap"
+    assert n2["status"] == "working" and not n2.get("base") and n2["worker_id"]
+    assert any(h["event"] == "held released" and h["note"] == n["id"] for h in n2["history"])
+
+
+def test_cancelling_x_releases_failing_x_does_not(tmp_path):
+    fs, fake = _world(tmp_path)
+    x, n = _held_behind(fs, tmp_path)
+    _set(fs, x["id"], status="failed")
+    assert fs._release_scope_held() == [] and _get(fs, n["id"])["held"]
+    _set(fs, x["id"], status="cancelled")
+    assert fs._release_scope_held() == [n["id"]]
+    assert _get(fs, n["id"])["status"] == "working"
+
+
+def test_an_absent_x_counts_as_released(tmp_path):
+    fs, fake = _world(tmp_path)
+    x, n = _held_behind(fs, tmp_path)
+    _set(fs, n["id"], follows=["gone-1"])
+    assert fs._release_scope_held() == [n["id"]]
+
+
+def test_start_now_releases_without_checking_again(tmp_path):
+    fs, fake = _world(tmp_path)
+    x, n = _held_behind(fs, tmp_path)
+    got = fs.start_now(n["id"])
+    assert not got.get("held") and got["scope_skip"] is True and got["status"] == "working"
+    assert any(h["event"] == "started without waiting" for h in got["history"])
+    assert not (got.get("scope") or {}).get("checking")
+    with pytest.raises(FeatureError, match="not waiting for another one"):
+        fs.start_now(x["id"])
+
+
+def test_recreate_makes_an_independent_copy(tmp_path):
+    fs, fake = _world(tmp_path)
+    x = _awaiting_plan(fs, fake, tmp_path, "B1")
+    n = fs.create("LexIA", "B1 bis", "y", None, kind="fix")
+    _decide(tmp_path, n, {"decision": "same", "request": x["id"], "reason": "r"})
+    assert _get(fs, n["id"])["joined_into"] == x["id"]
+    new = fs.recreate(n["id"])
+    assert new["id"] != n["id"] and new["scope_skip"] is True
+    assert (new["title"], new["desc"], new["kind"], new["project"]) == ("B1 bis", "y", "fix", "LexIA")
+    assert "scope" not in new or not new["scope"].get("checking")
+    assert any(h["event"] == "recreated as" and h["note"] == new["id"] for h in _get(fs, n["id"])["history"])
+    with pytest.raises(FeatureError, match="not joined into another one"):
+        fs.recreate(x["id"])

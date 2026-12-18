@@ -2,7 +2,7 @@
 writes (`scope.json`) is applied: independent, joined into an open request of the same scope, or held until that one is integrated."""
 import atomicio
 import scope
-from feature_checks import AWAITING, CANCELLED, FAILED, WORKING, FeatureError
+from feature_checks import AWAITING, CANCELLED, DONE, FAILED, WORKING, FeatureError
 
 OPEN_REQUESTS = "open-requests.md"
 DECISION_FILE = "scope.json"
@@ -141,3 +141,75 @@ class ScopeFlow:
         """The step that just finished is a check (a validation of the plan or the concept, or the code review), not a worker."""
         step = self._cur(f)
         return bool(self._checking(f)) or (step is not None and step["type"] == "check")
+
+    # ---- release of a request held for scope ----
+    def _scope_clear(self, fs: list, f: dict) -> bool:
+        """Every request `f` waits for is cancelled, gone, or done and landed (a failed one keeps it waiting)."""
+        for xid in f.get("follows") or []:
+            x = next((r for r in fs if r["id"] == xid), None)
+            if x is None or x["status"] == CANCELLED:
+                continue
+            if x["status"] == DONE and self._landed(x):
+                continue
+            return False
+        return True
+
+    def _release_scope(self, fs: list, f: dict, recheck: bool) -> None:
+        """Take `f` out of its hold and start it from HEAD; with `recheck` its scope is looked at again first."""
+        for key in ("held", "hold", "scope"):
+            f.pop(key, None)
+        self._log(f, "held released", f["stage"], f["id"])
+        if recheck:
+            self._begin_scope(fs, f)
+        f.update(status=WORKING, worker_id="", worker_name="")
+        try:
+            self._start(fs, f, "")
+        except FeatureError as e:
+            f["status"] = FAILED
+            self._log(f, "held part launch failed", f["stage"], str(e))
+
+    def _release_scope_held(self) -> list:
+        """Start the scope-held requests whose followed requests are all integrated (or cancelled, or gone). Returns their ids."""
+        released = []
+        with self._lock:
+            fs = self._load()
+            for f in fs:
+                if f.get("held") and f.get("hold") == "scope" and f["status"] == AWAITING and self._scope_clear(fs, f):
+                    self._release_scope(fs, f, recheck=True)
+                    released.append(f["id"])
+            if released:
+                self._save(fs)
+        return released
+
+    def start_now(self, fid: str) -> dict:
+        """The user's choice: do not wait for the requests it follows, and do not check the scope again."""
+        with self._lock:
+            fs = self._load()
+            f = self._get(fs, fid)
+            if not (f.get("held") and f.get("hold") == "scope" and f["status"] == AWAITING):
+                raise FeatureError("this request is not waiting for another one")
+            f["scope_skip"] = True
+            self._log(f, "started without waiting", f["stage"], ", ".join(f.get("follows") or []))
+            self._release_scope(fs, f, recheck=False)
+            self._save(fs)
+            return f
+
+    def recreate(self, fid: str) -> dict:
+        """A request that was joined into another one comes back as an independent request (no scope check)."""
+        with self._lock:
+            fs = self._load()
+            f = self._get(fs, fid)
+            if not f.get("joined_into"):
+                raise FeatureError("this request was not joined into another one")
+            taken = {r["id"] for r in fs}
+            n = 2
+            while f"{f['id']}-r{n}" in taken:
+                n += 1
+            fresh = f"{f['id']}-r{n}"
+            new = self._new_request(fs, f["project"], f["title"], f["desc"], f.get("model", ""), lang=f.get("lang", "en"),
+                                    kind=f["kind"], path=f.get("path", ""), fid=fresh, extra={"scope_skip": True})
+            if f.get("phase_models"):
+                new["phase_models"] = dict(f["phase_models"])
+            self._log(f, "recreated as", f["stage"], new["id"])
+            self._save(fs)
+            return new

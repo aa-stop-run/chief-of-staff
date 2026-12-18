@@ -562,6 +562,7 @@ class Features(CheckFlow, ScopeFlow):
     def release_held(self) -> None:
         """Release the held parts whose followed parts are all ready, cancel those whose followed part was cancelled. The git work
         (the base branch of a part that follows several parts) is done outside the lock."""
+        self._release_scope_held()
         todo = self._cancel_orphaned_held()
         if not todo:
             return
