@@ -159,6 +159,8 @@ class ScopeFlow:
         for key in ("held", "hold", "scope"):
             f.pop(key, None)
         self._log(f, "held released", f["stage"], ", ".join(f.get("follows") or []))
+        for name in (DECISION_FILE, OPEN_REQUESTS):          # the old decision would be read as the answer of the new check
+            (self._dir(f["id"]) / name).unlink(missing_ok=True)
         if recheck:
             self._begin_scope(fs, f)
         f.update(status=WORKING, worker_id="", worker_name="")
@@ -201,15 +203,21 @@ class ScopeFlow:
             f = self._get(fs, fid)
             if not f.get("joined_into"):
                 raise FeatureError("this request was not joined into another one")
+            if f.get("recreated_as"):
+                raise FeatureError(f"this request was already recreated as {f['recreated_as']}")
             taken = {r["id"] for r in fs}
             n = 2
             while f"{f['id']}-r{n}" in taken:
                 n += 1
             fresh = f"{f['id']}-r{n}"
+            mine = self._pipe(f)[0]
+            own = None if mine.builtin else mine          # one of the user's own pipelines is kept
             new = self._new_request(fs, f["project"], f["title"], f["desc"], f.get("model", ""), lang=f.get("lang", "en"),
-                                    kind=f["kind"], path=f.get("path", ""), fid=fresh, extra={"scope_skip": True})
+                                    kind=f["kind"], path=f.get("path", ""), fid=fresh, autopilot=bool(f.get("autopilot")),
+                                    extra={"scope_skip": True}, pipeline=own)
             if f.get("phase_models"):
                 new["phase_models"] = dict(f["phase_models"])
+            f["recreated_as"] = new["id"]
             self._log(f, "recreated as", f["stage"], new["id"])
             self._save(fs)
             return new

@@ -425,3 +425,30 @@ def test_recreate_makes_an_independent_copy(tmp_path):
     assert any(h["event"] == "recreated as" and h["note"] == new["id"] for h in _get(fs, n["id"])["history"])
     with pytest.raises(FeatureError, match="not joined into another one"):
         fs.recreate(x["id"])
+
+
+def test_release_rechecks_against_the_requests_open_then(tmp_path):
+    fs, fake = _world(tmp_path)
+    fs.create("LexIA", "Third", "t", None, kind="fix")             # earlier than N and still open at release time
+    x, n = _held_behind(fs, tmp_path)
+    _set(fs, x["id"], status="cancelled")
+    assert fs._release_scope_held() == [n["id"]]
+    fs.release_held()
+    n2 = _get(fs, n["id"])
+    assert n2["status"] == "working" and n2["scope"]["checking"] is True and n2["worker_id"]
+    assert not (tmp_path / "features" / n["id"] / "scope.json").exists()
+
+
+def test_recreate_twice_is_refused_and_carries_models_and_autopilot(tmp_path):
+    fs, fake = _world(tmp_path)
+    x = _awaiting_plan(fs, fake, tmp_path, "B1")
+    n = fs.create("LexIA", "B1 bis", "y", None, kind="fix", autopilot=True)
+    _set(fs, n["id"], phase_models={"plan": "opus"})
+    _decide(tmp_path, n, {"decision": "same", "request": x["id"], "reason": "r"})
+    assert _get(fs, n["id"])["joined_into"] == x["id"]
+    new = fs.recreate(n["id"])
+    assert new["phase_models"] == {"plan": "opus"} and new["autopilot"] is True
+    count = len(fs.list())
+    with pytest.raises(FeatureError, match=f"already recreated as {new['id']}"):
+        fs.recreate(n["id"])
+    assert len(fs.list()) == count
