@@ -1,12 +1,15 @@
 """Scope check, start: a new request's first worker gets the earlier open requests of its project."""
+import json
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import prompts_pt  # noqa: E402
 from features import Features  # noqa: E402
-from test_auto_review import Fake  # noqa: E402
+from test_auto_review import REVIEW_OK, Fake, finish_stage  # noqa: E402
 
 
 def _world(root, scope_check=True, touched=lambda f: [], landed=None):
@@ -46,3 +49,166 @@ def test_portuguese_requests_get_the_portuguese_block(tmp_path):
     fs.create("LexIA", "A", "x", None, kind="fix", lang="pt")
     fs.create("LexIA", "B", "y", None, kind="fix", lang="pt")
     assert prompts_pt.SCOPE_BLOCK.split("{")[0][:40] in fake.calls[-1]["task"]
+
+
+# ---- applying the decision ----
+def _get(fs, fid):
+    return next(x for x in fs.list() if x["id"] == fid)
+
+
+def _decide(root, f, data):
+    p = Path(root) / "features" / f["id"] / "scope.json"
+    p.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+
+
+def _awaiting_plan(fs, fake, root, title):
+    """A fix waiting for the approval of its validated plan, with no questions."""
+    x = fs.create("LexIA", title, "x", None, kind="fix")
+    finish_stage(fs, fake, root, x["id"], "spec.md")
+    fs.approve(x["id"])
+    finish_stage(fs, fake, root, x["id"], "plan.md")
+    finish_stage(fs, fake, root, x["id"], "plan-review.md", REVIEW_OK)
+    (Path(root) / "features" / x["id"] / "questions.json").write_text("[]", encoding="utf-8")
+    got = _get(fs, x["id"])
+    assert got["status"] == "awaiting" and got["stage"] == "plan"
+    return got
+
+
+def _in_build(fs, fake, root, title):
+    x = _awaiting_plan(fs, fake, root, title)
+    fs.approve(x["id"])
+    got = _get(fs, x["id"])
+    assert got["stage"] == "build" and got["status"] == "working"
+    return got
+
+
+def test_same_with_x_awaiting_its_plan_revises_x_and_closes_the_new_one(tmp_path):
+    fs, fake = _world(tmp_path)
+    x = _awaiting_plan(fs, fake, tmp_path, "B1")
+    n = fs.create("LexIA", "B1 bis", "add the alert", None, kind="fix")
+    _decide(tmp_path, n, {"decision": "same", "request": x["id"], "reason": "same B1"})
+    x2, n2 = _get(fs, x["id"]), _get(fs, n["id"])
+    assert n2["status"] == "cancelled" and n2["joined_into"] == x["id"] and fake.stopped[-1] == n["worker_id"]
+    assert n2["closed"] and n2["scope"]["checking"] is False
+    assert x2["status"] == "working" and "add the alert" in x2["desc"] and "add the alert" in fake.calls[-1]["task"]
+    assert any(h["event"] == "changes requested" and h["note"] == f"scope added by {n['id']}" for h in x2["history"])
+    assert any(h["event"] == "scope added" and h["note"] == n["id"] for h in x2["history"])
+    assert any(h["event"] == "joined into" and h["note"] == x["id"] for h in n2["history"])
+    assert not x2.get("pending_additions")
+
+
+def test_same_with_x_working_stores_the_addition(tmp_path):
+    fs, fake = _world(tmp_path)
+    x = fs.create("LexIA", "B1", "x", None, kind="fix")
+    n = fs.create("LexIA", "B1 bis", "add the alert", None, kind="fix")
+    calls = len(fake.calls)
+    _decide(tmp_path, n, {"decision": "same", "request": x["id"], "reason": "r"})
+    x2 = _get(fs, x["id"])
+    assert x2["pending_additions"] and "add the alert" in x2["pending_additions"][0] and "add the alert" in x2["desc"]
+    assert _get(fs, n["id"])["joined_into"] == x["id"] and len(fake.calls) == calls
+
+
+def test_the_addition_is_cut_to_the_description_limit(tmp_path):
+    fs, fake = _world(tmp_path)
+    x = fs.create("LexIA", "B1", "a" * 3990, None, kind="fix")
+    n = fs.create("LexIA", "B1 bis", "add the alert", None, kind="fix")
+    _decide(tmp_path, n, {"decision": "same", "request": x["id"], "reason": "r"})
+    assert len(_get(fs, x["id"])["desc"]) == 4000
+
+
+def test_same_with_x_in_build_holds_instead(tmp_path):
+    fs, fake = _world(tmp_path)
+    x = _in_build(fs, fake, tmp_path, "B1")
+    n = fs.create("LexIA", "B1 bis", "y", None, kind="fix")
+    _decide(tmp_path, n, {"decision": "same", "request": x["id"], "reason": "r"})
+    n2 = _get(fs, n["id"])
+    assert n2["held"] and n2["hold"] == "scope" and n2["follows"] == [x["id"]] and n2["status"] == "awaiting"
+    assert n2["worker_id"] == "" and fake.stopped[-1] == n["worker_id"] and n2["scope"]["checking"] is False
+    assert any(h["event"] == "held" and h["note"] == f"waiting for {x['id']} to be integrated" for h in n2["history"])
+    assert _get(fs, x["id"])["desc"] == "x" and not _get(fs, x["id"]).get("pending_additions")
+
+
+def test_overlap_holds_behind_every_named_request(tmp_path):
+    fs, fake = _world(tmp_path)
+    a = fs.create("LexIA", "A", "x", None, kind="fix")
+    b = fs.create("LexIA", "B", "y", None, kind="fix")
+    n = fs.create("LexIA", "N", "z", None, kind="fix")
+    _decide(tmp_path, n, {"decision": "overlap", "requests": [a["id"], b["id"]], "reason": "r"})
+    n2 = _get(fs, n["id"])
+    assert n2["held"] and n2["hold"] == "scope" and n2["follows"] == [a["id"], b["id"]] and n2["status"] == "awaiting"
+    with pytest.raises(Exception):
+        fs.approve(n["id"])
+
+
+def test_a_scope_hold_is_not_released_by_the_split_ticker(tmp_path):
+    fs, fake = _world(tmp_path)
+    a = fs.create("LexIA", "A", "x", None, kind="fix")
+    n = fs.create("LexIA", "N", "z", None, kind="fix")
+    _decide(tmp_path, n, {"decision": "overlap", "requests": [a["id"]], "reason": "r"})
+    calls = len(fake.calls)
+    _get(fs, n["id"])
+    fs.release_held()
+    assert _get(fs, n["id"])["held"] and len(fake.calls) == calls
+
+
+@pytest.mark.parametrize("decision", [{"decision": "same", "request": "ghost"}, "garbage"])
+def test_an_invalid_decision_relaunches_as_independent(tmp_path, decision):
+    fs, fake = _world(tmp_path)
+    fs.create("LexIA", "A", "x", None, kind="fix")
+    n = fs.create("LexIA", "N", "z", None, kind="fix")
+    _decide(tmp_path, n, decision)
+    n2 = _get(fs, n["id"])
+    assert n2["scope"] == {"checking": False, "decision": "independent"} and n2["status"] == "working"
+    assert n2["worker_id"] != n["worker_id"] and n["worker_id"] in fake.stopped
+    task = fake.calls[-1]["task"]
+    assert "scope already checked: independent" in task and "scope.json" not in task
+    assert any(h["event"] == "scope checked" and h["note"] == "independent" for h in n2["history"])
+
+
+def test_independent_leaves_the_worker_running(tmp_path):
+    fs, fake = _world(tmp_path)
+    fs.create("LexIA", "A", "x", None, kind="fix")
+    n = fs.create("LexIA", "N", "z", None, kind="fix")
+    calls = len(fake.calls)
+    _decide(tmp_path, n, {"decision": "independent"})
+    n2 = _get(fs, n["id"])
+    assert n2["scope"] == {"checking": False, "decision": "independent"} and n2["worker_id"] == n["worker_id"]
+    assert len(fake.calls) == calls and not fake.stopped
+
+
+def test_x_cancelled_before_the_decision_is_applied_counts_as_independent(tmp_path):
+    fs, fake = _world(tmp_path)
+    x = fs.create("LexIA", "A", "x", None, kind="fix")
+    n = fs.create("LexIA", "N", "z", None, kind="fix")
+    _decide(tmp_path, n, {"decision": "same", "request": x["id"], "reason": "r"})
+    fs.cancel(x["id"])
+    n2 = _get(fs, n["id"])
+    assert n2["scope"]["decision"] == "independent" and n2["status"] == "working" and not n2.get("joined_into")
+    assert "scope already checked: independent" in fake.calls[-1]["task"]
+
+
+def test_no_scope_file_but_the_artifact_written_goes_on_as_independent(tmp_path):
+    fs, fake = _world(tmp_path)
+    fs.create("LexIA", "A", "x", None, kind="fix")
+    n = fs.create("LexIA", "N", "z", None, kind="fix")
+    calls = len(fake.calls)
+    n2 = finish_stage(fs, fake, tmp_path, n["id"], "spec.md")
+    assert n2["status"] == "awaiting" and n2["scope"] == {"checking": False, "decision": "independent"}
+    assert len(fake.calls) == calls
+
+
+def test_still_running_without_a_scope_file_changes_nothing(tmp_path):
+    fs, fake = _world(tmp_path)
+    fs.create("LexIA", "A", "x", None, kind="fix")
+    n = fs.create("LexIA", "N", "z", None, kind="fix")
+    assert _get(fs, n["id"])["scope"] == {"checking": True}
+
+
+def test_a_fresh_instance_applies_a_decision_left_before_a_restart(tmp_path):
+    fs, fake = _world(tmp_path)
+    x = fs.create("LexIA", "A", "x", None, kind="fix")
+    n = fs.create("LexIA", "N", "z", None, kind="fix")
+    _decide(tmp_path, n, {"decision": "same", "request": x["id"], "reason": "r"})
+    again = Features(tmp_path, fake.launch, fake.is_active, auto_review=True, scope_check=True, on_release=fake.stopped.append)
+    n2 = next(f for f in again.list() if f["id"] == n["id"])
+    assert n2["status"] == "cancelled" and n2["joined_into"] == x["id"]

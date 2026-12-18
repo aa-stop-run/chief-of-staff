@@ -239,7 +239,7 @@ class Features(CheckFlow, ScopeFlow):
             return fs
 
     def _refresh(self, fs: list) -> bool:
-        changed = False
+        changed = self._apply_scopes(fs)          # a new request's scope decision first: it may join, hold or relaunch it
         for f in fs:
             if self._settle_qa(f):
                 changed = True
@@ -1005,16 +1005,20 @@ class Features(CheckFlow, ScopeFlow):
             fs = self._load()
             f = self._get(fs, fid)
             self._need(f, AWAITING)
-            f.pop("commit", None)
-            self._log(f, "changes requested", f["stage"], comment)
-            check = self._step_by_phase(f, SUBCHECK_OF.get(f["stage"], ""))
-            if check:
-                for v in ("blocked", "unknown", "clean"):
-                    self._rounds(f).pop(f"{check['id']}:{v}", None)
-                self._mirror(f)
-            self._start(fs, f, comment)
+            self._request_changes(fs, f, comment, comment)
             self._save(fs)
             return f
+
+    def _request_changes(self, fs: list, f: dict, comment: str, note: str) -> None:
+        """Relaunch the phase a request waits on with `comment`; its check's automatic rounds start again."""
+        f.pop("commit", None)
+        self._log(f, "changes requested", f["stage"], note)
+        check = self._step_by_phase(f, SUBCHECK_OF.get(f["stage"], ""))
+        if check:
+            for v in ("blocked", "unknown", "clean"):
+                self._rounds(f).pop(f"{check['id']}:{v}", None)
+            self._mirror(f)
+        self._start(fs, f, comment)
 
     def retry(self, fid: str) -> dict:
         with self._lock:
