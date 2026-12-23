@@ -1301,7 +1301,7 @@ class Features(CheckFlow):
         if model is False:                       # every profile of its chain is down and Anthropic is not a fallback: it waits
             if not f.get("queued"):
                 self._log(f, "model unavailable", stage, f"{', '.join(skipped)} unavailable → waiting")
-            self._wait_for(f, stage, routed, feedback, routed)
+            self._wait_for(f, stage, routed, feedback, routed, down=skipped)
             return
         if skipped:
             self._log(f, "model unavailable", stage, f"{', '.join(skipped)} unavailable → {model or 'Anthropic'}")
@@ -1360,8 +1360,9 @@ class Features(CheckFlow):
             model, effort = self._route_step(step, f["model"] or "", f.get("kind", "feature"))
         else:
             model, effort = self._route(phase, f["model"] or "") if self._route else (f["model"] or None, None)
-        chosen = (f.get("phase_models") or {}).get(phase) if phase != "qa" else None
-        return (chosen or model), effort                 # the user's choice on this request wins over every default
+        # The user's choice on this request wins over every default; «Ask the worker» follows the one for the current phase.
+        chosen = (f.get("phase_models") or {}).get(f.get("stage") if phase == "qa" else phase)
+        return (chosen or model), effort
 
     # ---- a model with few slots (a local model profile): its phases wait for a free one ----
     def _slot_taken(self, fs: list, f: dict, model) -> bool:
@@ -1389,13 +1390,16 @@ class Features(CheckFlow):
             target = (self._resolve(f["model"])[0] if f.get("model") else None) or None
         return target, skipped
 
-    def _wait_for(self, f: dict, stage: str, model: str, feedback: str, routed=None) -> None:
-        """The phase waits for a free slot of `model`; the ticker (start_queued) starts it. Nothing is launched or moved."""
+    def _wait_for(self, f: dict, stage: str, model: str, feedback: str, routed=None, down=None) -> None:
+        """The phase waits for a free slot of `model`, or (`down`: the profiles that did not answer) for one of its servers to come
+        back; the ticker (start_queued) starts it. Nothing is launched or moved."""
         if not (f.get("queued") or {}).get("model") == model:
             self._log(f, f"waiting for {model}", stage)
         old = f.get("queued") or {}
         f["queued"] = {"stage": stage, "model": model, "routed": routed or model, "feedback": feedback,
                        "since": old.get("since") or _now(), "seq": old.get("seq") or next(_QUEUE_SEQ)}
+        if down:
+            f["queued"]["down"] = list(down)               # the card says the servers are off, not that no slot is free
         f["feedback"] = {"stage": stage, "text": feedback}     # «Try again» repeats it even if the wait ends in a failure
         f["status"] = WORKING
         f.pop("profile", None)
@@ -1422,9 +1426,14 @@ class Features(CheckFlow):
                 if routed != q.get("routed"):
                     q["routed"] = routed
                     dirty = True
-                target = self._resolve_model(f, routed)[0]   # and resolved again: its server may have gone down meanwhile
+                target, skipped = self._resolve_model(f, routed)   # and resolved again: its server may have gone down meanwhile
                 if target is False:                   # still no server of its chain answers: it keeps its place and waits
+                    if q.get("down") != skipped:
+                        q["down"] = list(skipped)
+                        dirty = True
                     continue
+                if q.pop("down", None) is not None:   # a server of its chain answers again: now it only waits for a slot
+                    dirty = True
                 if self._slot_taken(fs, f, target):
                     if target != q.get("model"):          # it now waits for another model (its server went off, or came back)
                         self._log(f, f"waiting for {target}", q.get("stage", f["stage"]))

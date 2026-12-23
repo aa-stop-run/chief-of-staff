@@ -1054,6 +1054,7 @@ const PT = {
   "Restarted {n} time(s).":"Reiniciado {n} vez(es).",
   "paused by usage limit":"parado por limite de utilização",
   "Waiting for {m}: no slot is free yet; it starts in order of arrival.":"À espera do {m}: ainda não há vaga; arranca pela ordem de chegada.",
+  "Waiting: {m} off; it starts when one of them answers again.":"À espera: {m} desligado; arranca quando um deles voltar a responder.",
   "{l}: waiting in the queue":"{l}: à espera na fila",
   "Models per phase":"Modelos por fase",
   "from the pipeline":"do pipeline",
@@ -1891,6 +1892,9 @@ function keepDrafts(drafts,live,now){
 const asksOf=list=>(list||[]).filter(a=>a.kind==="blocked");
 const asksKey=list=>asksOf(list).map(a=>a.key).join("|");
 const newAsks=(list,seen)=>asksOf(list).filter(a=>!seen.has(a.key));
+// What a phase waiting in the queue says: the servers that are off, or that no slot of its model is free yet.
+const queuedWords=q=>q.down&&q.down.length?["Waiting: {m} off; it starts when one of them answers again.",{m:q.down.join(", ")}]
+  :["Waiting for {m}: no slot is free yet; it starts in order of arrival.",{m:q.model||""}];
 // </review>
 let ROUTE={view:"today",q:""};
 function readHash(){
@@ -2561,7 +2565,7 @@ function meter(k,w,tt){return `<span class="meter ${esc(w.level)}" title="${esc(
 function planMeters(p){if(!p||!p.connected)return "";return ["five_hour","seven_day"].map(k=>p.windows[k]?`<button class="meter-btn" type="button" id="plan_${k}" style="all:unset">${meter(k,p.windows[k],tt)}</button>`:"").join("");}
 function limitBanner(L){return (L||[]).length?`<p class="banner">${tt("{n} worker(s) paused by a usage limit.",{n:L.length})} ${L.map(x=>x.resumes_in_s==null?"":(x.auto?tt("Continues by itself in {t}.",{t:fmtDuration(x.resumes_in_s)}):tt("The Chief restarts the phase in {t}.",{t:fmtDuration(x.resumes_in_s)}))).filter((v,i,a)=>v&&a.indexOf(v)===i).join(" ")}</p>`:"";}
 const modelsNote=f=>{const pm=f.phase_models||{},k=Object.keys(pm);return k.length?`<p class="fdesc">${esc(tt("Models"))}: ${k.map(ph=>`${esc(PHASE_NAME(f.kind,ph))} → ${esc(pm[ph])}`).join(" · ")}</p>`:"";};
-const queuedNote=f=>f.queued&&f.status==="working"?`<p class="fdesc">⏳ ${tt("Waiting for {m}: no slot is free yet; it starts in order of arrival.",{m:esc(f.queued.model||"")})}</p>`:"";
+const queuedNote=f=>{if(!(f.queued&&f.status==="working"))return"";const[k,v]=queuedWords(f.queued);return`<p class="fdesc">⏳ ${tt(k,{m:esc(v.m)})}</p>`;};
 const pausedNote=f=>f.paused?`<p class="fdesc">⏸ ${tt("Paused by a usage limit")}${f.paused.until?"":""} — ${f.paused.auto?tt("Claude Code continues by itself."):tt("restarts once the limit has reset.")}${f.limit_resumes?" "+tt("Restarted {n} time(s).",{n:f.limit_resumes}):""}</p>`:"";
 const costChip=f=>f.cost&&f.cost.workers&&(f.cost.cost_usd>0||f.cost.unpriced)?`<span class="fcost" title="${esc(costTip(f.cost,tt))}">≈ ${esc(fmtMoney(f.cost.cost_usd))}${f.cost.unpriced?"+":""}</span>`:"";
 const STG=[["concept",tt("Concept")],["spec",tt("Spec")],["plan",tt("Plan")],["build",tt("Implementation")],["review",tt("Review")]];

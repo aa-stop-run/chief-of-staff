@@ -350,11 +350,62 @@ def test_all_down_without_anthropic_fallback_the_phase_waits_and_starts_when_one
     assert calls[-1] == ("one-build", "qwen-laptop") and _get(fs, a["id"])["profile"] == "qwen-laptop"
 
 
+def test_a_waiting_phase_says_which_servers_are_down_and_forgets_it_when_one_is_back(tmp_path):
+    """The card said «no slot is free yet» while both servers were off (seen on the server on 2026-12-23)."""
+    table = {"qwen": (False, ["qwen", "qwen-laptop"])}
+    fs, fake, calls = _world(tmp_path, table)
+    a = _to_build(fs, fake, tmp_path, "One")
+    assert a["queued"]["down"] == ["qwen", "qwen-laptop"]
+    table["qwen"] = ("qwen", [])                                     # back, but its slots are taken
+    fs._slots = lambda model: 0 if model == "qwen" else None
+    fs._slot_taken = lambda fs_, f, model: model == "qwen"
+    assert fs.start_queued() == []
+    assert "down" not in _get(fs, a["id"])["queued"]
+
+
+def test_a_phase_that_went_down_while_waiting_says_so(tmp_path):
+    table = {}
+    fs, fake, calls = _world(tmp_path, table, cap={"qwen": 1})
+    _to_build(fs, fake, tmp_path, "One")                             # holds qwen's slot
+    b = _to_build(fs, fake, tmp_path, "Two")
+    assert "down" not in b["queued"]
+    table["qwen"] = (False, ["qwen", "qwen-laptop"])
+    assert fs.start_queued() == []
+    assert _get(fs, b["id"])["queued"]["down"] == ["qwen", "qwen-laptop"]
+
+
 def test_a_request_on_a_down_profile_does_not_fall_back_to_anthropic(tmp_path):
     down = (False, ["qwen", "qwen-laptop"])
     fs, fake, calls = _world(tmp_path, {"qwen": down})
     f = fs.create("Alfa", "One", "x", "qwen", kind="maintenance")
     assert not calls and _get(fs, f["id"]).get("queued")            # its first phase waits too
+
+
+def test_ask_the_worker_follows_the_model_chosen_on_the_card_for_the_current_phase(tmp_path):
+    """Seen on the server: a request moved to opus refused «Ask the worker» because the `qa` routing still said qwen (down)."""
+    down = {"qwen": (False, ["qwen", "qwen-laptop"])}
+    calls, fake = [], Fake()
+
+    def launch(project, task, model, extra_dirs, label=None, **kw):
+        calls.append((label, model))
+        return fake.launch(project, task, model, extra_dirs, label=label)
+    fs = Features(tmp_path, launch, fake.is_active, route=lambda phase, m="": ("qwen" if phase == "qa" else (m or None), None),
+                  resolve=lambda m: down.get(m, (m, [])), slots={"qwen": 2}.get)
+    f = fs.create("Alfa", "One", "x", None, kind="maintenance", phase_models={"plan": "opus"})
+    fs.ask(f["id"], "What is it about?")
+    assert calls[-1][1] == "opus"
+
+
+def test_ask_the_worker_keeps_the_qa_routing_when_the_card_chose_nothing_for_the_phase(tmp_path):
+    calls, fake = [], Fake()
+
+    def launch(project, task, model, extra_dirs, label=None, **kw):
+        calls.append((label, model))
+        return fake.launch(project, task, model, extra_dirs, label=label)
+    fs = Features(tmp_path, launch, fake.is_active, route=lambda phase, m="": ("haiku" if phase == "qa" else (m or None), None))
+    f = fs.create("Alfa", "One", "x", None, kind="maintenance", phase_models={"build": "opus"})   # not its phase now
+    fs.ask(f["id"], "What is it about?")
+    assert calls[-1][1] == "haiku"
 
 
 def test_ask_the_worker_refuses_when_no_profile_is_up(tmp_path):

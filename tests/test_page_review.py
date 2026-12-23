@@ -189,3 +189,10 @@ def test_the_card_uses_the_words_and_not_the_literals():
     for literal in ('tt("Fix {n} finding{s}"', 'tt("Ask for fixes")', 'tt("Findings: choose what to fix'):
         assert literal not in body, literal
     assert "reviewWords(" in body and "reviewWords(" in SRC[SRC.index("function findingsHtml"):SRC.index("function reviewPanel")]
+
+
+def test_a_queued_phase_says_its_servers_are_off_rather_than_that_no_slot_is_free():
+    assert call("queuedWords({model:'qwen'})") == ["Waiting for {m}: no slot is free yet; it starts in order of arrival.", {"m": "qwen"}]
+    assert call("queuedWords({model:'qwen',down:['qwen','qwen-portatil']})") == [
+        "Waiting: {m} off; it starts when one of them answers again.", {"m": "qwen, qwen-portatil"}]
+    assert call("queuedWords({model:'qwen',down:[]})")[0].startswith("Waiting for {m}")
