@@ -1418,7 +1418,11 @@ class Features(CheckFlow):
                     dirty = True
                     continue
                 q = f["queued"]
-                target = self._resolve_model(f, q.get("routed") or q.get("model"))[0]   # its server may have gone down meanwhile
+                routed = self._route_for(f, q.get("stage", f["stage"]))[0]  # routed again: the user may have changed its model
+                if routed != q.get("routed"):
+                    q["routed"] = routed
+                    dirty = True
+                target = self._resolve_model(f, routed)[0]   # and resolved again: its server may have gone down meanwhile
                 if target is False:                   # still no server of its chain answers: it keeps its place and waits
                     continue
                 if self._slot_taken(fs, f, target):

@@ -236,6 +236,46 @@ def test_a_waiting_request_can_be_cancelled_and_never_starts(tmp_path):
     assert "queued" not in next(x for x in fs.list() if x["id"] == b["id"])
 
 
+def test_a_waiting_phase_moved_to_another_model_leaves_the_queue_and_starts(tmp_path):
+    """Seen on the server: the user switched a phase waiting for qwen to opus on its card and it kept waiting for qwen."""
+    fs, fake, calls = _world(tmp_path)
+    _to_build(fs, fake, tmp_path, "One")                                 # holds qwen's only slot
+    b = _to_build(fs, fake, tmp_path, "Two")
+    assert b["queued"]["model"] == "qwen"
+    fs.set_phase_models(b["id"], {"build": "opus"})
+    assert fs.start_queued() == [b["id"]]
+    b = next(x for x in fs.list() if x["id"] == b["id"])
+    assert "queued" not in b and calls[-1] == ("two-build", "opus") and not b.get("profile")
+
+
+def test_a_waiting_phase_routed_to_claude_codes_default_starts_on_it(tmp_path):
+    fs, fake, calls = _world(tmp_path)
+    _to_build(fs, fake, tmp_path, "One")
+    b = _to_build(fs, fake, tmp_path, "Two")
+    fs._route_step = lambda step, m="", kind="": (None, None)            # the configuration no longer sends builds to qwen
+    assert fs.start_queued() == [b["id"]] and calls[-1] == ("two-build", None)
+
+
+def test_a_waiting_phase_moved_to_another_busy_profile_waits_for_that_one(tmp_path):
+    calls, fake = [], Fake()
+
+    def launch(project, task, model, extra_dirs, label=None, **kw):
+        calls.append((label, model))
+        return fake.launch(project, task, model, extra_dirs, label=label)
+
+    route_step = lambda step, m="", kind="": ("qwen" if step.get("phase") == "build" else (m or None), None)  # noqa: E731
+    fs = Features(tmp_path, launch, fake.is_active, auto_review=True, route_step=route_step,
+                  slots=lambda model: 1 if model in ("qwen", "qwen-laptop") else None)
+    _to_build(fs, fake, tmp_path, "One")                                 # holds qwen
+    c = fs.create("Alfa", "Three", "x", None, kind="maintenance", phase_models={"plan": "qwen-laptop"})   # holds qwen-laptop
+    b = _to_build(fs, fake, tmp_path, "Two")
+    fs.set_phase_models(b["id"], {"build": "qwen-laptop"})
+    assert fs.start_queued() == []
+    b = next(x for x in fs.list() if x["id"] == b["id"])
+    assert b["queued"]["model"] == "qwen-laptop" and any(h["event"] == "waiting for qwen-laptop" for h in b["history"])
+    assert c["status"] == WORKING
+
+
 def test_without_slots_nothing_ever_waits(tmp_path):
     calls, fake = [], Fake()
     fs = Features(tmp_path, fake.launch, fake.is_active, route_step=lambda step, m="", kind="": ("qwen", None))
