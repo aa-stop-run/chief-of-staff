@@ -21,26 +21,27 @@ from pathlib import Path
 
 import atomicio
 
-PRICES_AS_OF = "2026-11-08"
+PRICES_AS_OF = "2026-12-23"
 PRICES_SOURCE = "https://platform.claude.com/docs/en/about-claude/pricing"
 LONG_PROMPT_TOKENS = 100_000          # Haiku 5.5 charges more for a request whose prompt is longer than this
 US_MULTIPLIER = 1.1                   # `inference_geo: "us"` on Claude 4.6 and later
-FAST_MULTIPLIER = 2.0                 # fast mode on Opus 5.5, Opus 5 and Opus 4.8 (published as exactly double)
+FAST_MULTIPLIER = 2.0                 # fast mode on the FAST_MODELS (published as exactly double)
 
 # (input, output, cache write 5 min, cache write 1 h, cache read), USD per million tokens
 DEFAULT_PRICES = {
+    "fable-5-2": (8, 40, 10, 16, 0.20), "mythos-5-2": (8, 40, 10, 16, 0.20),
     "fable-5-1": (10, 50, 12.5, 20, 0.25), "mythos-5-1": (10, 50, 12.5, 20, 0.25),
     "fable-5": (10, 50, 12.5, 20, 1), "mythos-5": (10, 50, 12.5, 20, 1),
-    "opus-5-5": (4, 20, 5, 8, 0.20),
+    "opus-5-6": (4, 20, 5, 8, 0.20), "opus-5-5": (4, 20, 5, 8, 0.20),
     "opus-5": (5, 25, 6.25, 10, 0.5), "opus-4-8": (5, 25, 6.25, 10, 0.5), "opus-4-7": (5, 25, 6.25, 10, 0.5),
     "opus-4-6": (5, 25, 6.25, 10, 0.5), "opus-4-5": (5, 25, 6.25, 10, 0.5),
     "opus-4-1": (15, 75, 18.75, 30, 1.5), "opus-4": (15, 75, 18.75, 30, 1.5),
-    "sonnet-5-5": (2, 10, 2.5, 4, 0.10), "sonnet-5": (2, 10, 2.5, 4, 0.20),
+    "sonnet-5-6": (2, 10, 2.5, 4, 0.10), "sonnet-5-5": (2, 10, 2.5, 4, 0.10), "sonnet-5": (2, 10, 2.5, 4, 0.20),
     "sonnet-4-6": (3, 15, 3.75, 6, 0.30), "sonnet-4-5": (3, 15, 3.75, 6, 0.30), "sonnet-4": (3, 15, 3.75, 6, 0.30),
     "haiku-5-5": (0.10, 0.50, 0.125, 0.20, 0.01), "haiku-4-5": (1, 5, 1.25, 2, 0.10),
 }
 HAIKU_5_5_LONG = (0.50, 2.50, 0.625, 1, 0.05)
-FAST_MODELS = ("opus-5-5", "opus-5", "opus-4-8")
+FAST_MODELS = ("fable-5-2", "mythos-5-2", "opus-5-6", "opus-5-5", "opus-5", "opus-4-8")
 NO_GEO_MODELS = ("opus-4-5", "opus-4-1", "opus-4", "sonnet-4-5", "sonnet-4", "haiku-4-5")      # older than 4.6: no `inference_geo`
 PRICE_FIELDS = ("input", "output", "cache_write_5m", "cache_write_1h", "cache_read")
 TOKEN_FIELDS = ("input", "output", "cache_write_5m", "cache_write_1h", "cache_read")
