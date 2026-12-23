@@ -70,6 +70,7 @@ from proposals import ProposalError, Proposals  # noqa: E402
 import dockerstack  # noqa: E402
 import finish  # noqa: E402
 import install  # noqa: E402
+import junction  # noqa: E402
 import landing  # noqa: E402
 import planusage  # noqa: E402
 import projectpage  # noqa: E402
@@ -104,6 +105,16 @@ def _is_busy(worker_id: str) -> bool:
 
 SESSIONS = chief.work_sessions()                  # work sessions: what "Done" and the history are scoped to
 LEDGER = usage.Ledger(chief.STATE / "usage.json")  # what each worker cost, measured from the Claude Code logs
+
+
+def _junction_update(fid: str, run: str, patch: dict) -> bool:
+    """A junction test says where it is or how it ended (called from its own thread)."""
+    kept = FEATURES.junction_update(fid, run, patch)
+    invalidate_cache()
+    return kept
+
+
+JUNCTIONS = None if DEMO else junction.Junctions(chief.HOME, on_update=_junction_update)   # tests the junction before «Integrate»; the demo runs nothing
 FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_S, is_busy=_is_busy,
                     on_release=chief.stop_worker, auto_review=True, committer=chief.commit_worktree,
                     publisher=chief.archive_doc, note_lang=chief.SCHEMA["name"],
@@ -112,7 +123,8 @@ FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_
                     route_step=chief.route_step, tools_for_step=chief.tools_for_step,
                     cleaner=lambda *a: chief.cleanup_request(*a), integrator=lambda *a: chief.integrate_request(*a), pipeline_home=lambda: chief.HOME,
                     slots=chief.profile_slots, polish=chief.review_polish, resolve=chief.resolve_profile,
-                    installable=lambda path: _installable(path))
+                    installable=lambda path: _installable(path),
+                    junctions=JUNCTIONS, tests_entry=lambda name: junction.read_entry(chief.HOME, name))
 TICK_S = 10
 PENDING = Pending(chief.STATE)
 def _trust_target(path) -> str:
@@ -335,7 +347,12 @@ def _installable(path) -> bool:
 def install_plan(p: dict, lang: str) -> dict:
     entry, err = _install_entry(p)
     pl = install.plan(p["path"], entry, config_error=err, conflicts=dockerstack.foreign_containers)
-    return {**pl, "problems": [translate(x, lang) for x in pl["problems"]], "notes": [translate(x, lang) for x in pl["notes"]]}
+    return _translated_plan(pl, lang)
+
+
+def _translated_plan(pl: dict, lang: str) -> dict:
+    """A plan of «Integrate» or «Install» with its problems and notes in the page's language."""
+    return {**pl, **{k: [translate(x, lang) for x in pl[k]] for k in ("problems", "notes") if k in pl}}
 
 
 def docker_block(p: dict, lang: str) -> dict | None:
@@ -421,15 +438,27 @@ def _landing_of(f: dict) -> str:
 
 
 def _with_landing(f: dict) -> dict:
-    """A copy of the request whose `landing` is the step it misses now (absent: none), not what is stored."""
+    """A copy of the request whose `landing` is the step it misses now (absent: none), not what is stored. `testing`: its junction
+    is being tested, so it does not wait for the user. The stored test stays out: it holds process data (see `_junction_view`)."""
     step = _landing_of(f)
-    return {**{k: v for k, v in f.items() if k != "landing"}, **({"landing": step} if step else {})}
+    testing = (f.get("junction") or {}).get("state") in junction.TESTING      # also in «Done»: «Integrate…» stays on that card
+    return {**{k: v for k, v in f.items() if k not in ("landing", "junction")}, **({"landing": step} if step else {}), **({"testing": True} if testing else {})}
+
+
+def _junction_view(f: dict) -> dict | None:
+    """The junction test for the card (`f`: the stored request), saying whether its result still holds for the project as it is now."""
+    rec = f.get("junction") or {}
+    if not rec.get("run"):
+        return None
+    entry, error = junction.read_entry(chief.HOME, f["project"])
+    now = {} if rec["state"] in junction.TESTING else CARD_FACTS.get(("heads", f["id"]), lambda: junction.heads(f["path"], finish.branch_of(f["id"])))
+    return junction.view(rec, now, entry, error)
 
 
 def _shown(every: list, visible: set, session_id: str) -> tuple:
     """(the requests the dashboard shows, how many closed ones are only in past sessions)."""
     mine = [_with_landing(f) for f in every if f["project"] in visible]
-    shown = [f for f in mine if f.get("landing") or _in_scope(f, session_id, every)]
+    shown = [f for f in mine if f.get("landing") or f.get("testing") or _in_scope(f, session_id, every)]
     return shown, len(mine) - len(shown)
 
 
@@ -467,6 +496,10 @@ def _card_extras(f: dict, titles: dict, every=()) -> dict:
         fin = _finish_of(f)
         if fin["worktree"] or fin["exists"]:
             out["finish"] = {**fin, "merged": bool(fin["merged"] and committed), "committed": committed}
+    if f.get("landing") == landing.INTEGRATE or f.get("testing") or (out.get("finish") or {}).get("merged") is False:      # its card offers «Integrate…»
+        shown = _junction_view(next((x for x in every if x["id"] == f["id"]), {}))
+        if shown:
+            out["junction"] = shown
     if f.get("landing") == landing.INSTALL:
         p = _project_at(f["path"])
         block = install_block(p, "en") if p else None
@@ -951,11 +984,16 @@ class Handler(BaseHTTPRequestHandler):
                                    parent=str(body.get("parent") or ""), pipeline=str(body.get("pipeline") or ""),
                                    phase_models=chosen)
         if len(parts) == 4:
-            return self._feature_action(parts[2], parts[3], body)
+            return self._feature_action(parts[2], parts[3], body, self._lang)
         return _NO_MATCH
 
     @staticmethod
-    def _feature_action(fid: str, action: str, body: dict):
+    def _feature_action(fid: str, action: str, body: dict, lang: str = "en"):
+        out = Handler._feature_result(fid, action, body, lang)
+        return {k: v for k, v in out.items() if k != "junction"} if isinstance(out, dict) else out      # process data: see `_with_landing`
+
+    @staticmethod
+    def _feature_result(fid: str, action: str, body: dict, lang: str):
         simple = {"approve": lambda: FEATURES.approve(fid),
                   "revise": lambda: FEATURES.revise(fid, str(body.get("comment", ""))),
                   "fix": lambda: FEATURES.request_fixes(fid, str(body.get("comment", "")), selected=bool(body.get("selected"))),
@@ -967,14 +1005,17 @@ class Handler(BaseHTTPRequestHandler):
                   "models": lambda: _set_request_models(fid, body.get("phase_models"))}
         if action in simple:
             return simple[action]()
-        if action in ("cleanup", "integrate"):
+        if action in ("cleanup", "integrate", "junction-cancel"):
+            only = lambda *names: {k: True for k in names if body.get(k) is True}      # noqa: E731 - nothing else counts as a yes
             global CARD_FACTS
             try:
                 if action == "cleanup":
                     return FEATURES.cleanup(fid, force=body.get("force") is True)
+                if action == "junction-cancel":
+                    return FEATURES.cancel_junction(fid)
                 if body.get("confirm") is True:              # the click that authorises the plan the user was shown
-                    return FEATURES.integrate(fid, body.get("expect") if isinstance(body.get("expect"), dict) else {})
-                return {"plan": FEATURES.integrate_plan(fid)}
+                    return FEATURES.integrate(fid, body.get("expect") if isinstance(body.get("expect"), dict) else {}, **only("anyway"))
+                return {"plan": _translated_plan(FEATURES.integrate_plan(fid, **only("again", "anyway")), lang)}
             finally:
                 CARD_FACTS = projectpage.TtlCache(ttl_s=30)        # what the card says about git is out of date now
                 invalidate_cache()                                 # also when it failed: the card shows why at once
@@ -1154,6 +1195,10 @@ def main() -> None:
     except Exception:  # noqa: BLE001 - archiving is an extra: it never prevents startup
         traceback.print_exc(file=sys.stderr)
     srv = SERVER = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    try:                              # only now: a second server on a busy port must not touch the tests of the one that is running
+        FEATURES.recover_junctions()
+    except Exception:  # noqa: BLE001 - a test left half-way never prevents startup
+        traceback.print_exc(file=sys.stderr)
     control.announce(chief.STATE, PORT, TOKEN)      # lets `chief.py requests | approve | ask` find this server
     atexit.register(control.withdraw, chief.STATE)
     print(f"Chief of Staff at http://127.0.0.1:{PORT}  (Ctrl+C to stop)\nData folder: {chief.HOME}"

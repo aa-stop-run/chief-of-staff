@@ -33,6 +33,7 @@ import prompts_pt
 import pipelines_store
 import prompts_qa
 import splitplan
+from junction_flow import JunctionFlow
 from feature_checks import (AWAITING, CANCELLED, CHECK_EVENTS, CONCEPT_REVIEW, DONE, FAILED, GATE_REASONS, PLAN_REVIEW, SUBCHECK_OF, SUBCHECKS, WORKING,  # noqa: F401,E501
                            CheckFlow, COMMIT_TYPES, FeatureError, _now, _slug, commit_message)  # noqa: F401
 
@@ -153,11 +154,12 @@ def _queue_key(q: dict) -> tuple:
     return (q.get("since") or "", q.get("seq") or 0)
 
 
-class Features(CheckFlow):
+class Features(CheckFlow, JunctionFlow):
     def __init__(self, root, launcher, is_active, grace_s: int = 0, is_busy=None, on_release=None,
                  auto_review: bool = False, committer=None, publisher=None, note_lang: str = "English", has_vault: bool = True,
                  session=None, on_launch=None, limit=None, route=None, tools=None, route_step=None, tools_for_step=None,
-                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, resolve=None, installable=None):
+                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, resolve=None, installable=None,
+                 junctions=None, tests_entry=None):
         """is_active: the worker session exists; is_busy: it is really working (defaults to is_active).
 
         A worker may finish the phase and keep the session open waiting for input: active, but not busy."""
@@ -188,6 +190,8 @@ class Features(CheckFlow):
         self._cleaner = cleaner          # cleaner(project_path, worktree, branch, force) -> (ok, info): removes what a request left in git
         self._integrator = integrator    # integrator(project_path, worktree, branch, expect|None) -> plan dict (None) or result dict
         self._installable = installable or (lambda path: False)   # installable(project_path) -> can the project be installed on this machine?
+        self._junctions = junctions      # junction.Junctions: tests the junction before «Integrate»; None = integrate without it (the demo)
+        self._tests_entry = tests_entry or (lambda project: ({}, ""))    # tests_entry(project name) -> (its test command, why it is invalid)
         self._lock = threading.RLock()
 
     # ---- persistence ----
@@ -1163,50 +1167,13 @@ class Features(CheckFlow):
                 raise FeatureError("only a finished or cancelled request can be cleaned up")
             if not self._cleaner or not f.get("path"):
                 raise FeatureError("this request's project folder is not known: remove the worktree by hand")
+            self._drop_junction(f)
             ok, info = self._cleaner(f["path"], self._dir(fid) / "work", f"feat/{fid}", bool(force))
             self._log(f, "cleaned up" if ok else "clean-up failed", f["stage"], info)
             self._save(fs)
             if not ok:
                 raise FeatureError(info)
             return f
-
-    # ---- integrate: merge the branch, push, clean up, after the user's confirmation of the exact plan ----
-    def integrate_plan(self, fid: str) -> dict:
-        """What «Integrate» would do for a finished request (reads only; nothing is changed)."""
-        with self._lock:
-            f = self._integrable(self._get(self._load(), fid))
-            return self._integrator(f["path"], self._dir(fid) / "work", f"feat/{fid}", None)
-
-    def integrate(self, fid: str, expect: dict) -> dict:
-        """The user confirmed the plan they were shown (`expect` is that plan's state): do it. Raises FeatureError with the reason
-        when it could not; the history records both outcomes."""
-        with self._lock:
-            fs = self._load()
-            f = self._integrable(self._get(fs, fid))
-            res = self._integrator(f["path"], self._dir(fid) / "work", f"feat/{fid}", expect)
-            if res["ok"]:
-                self._log(f, "integrated", f["stage"], "; ".join(res["steps"]))
-                f["landing"] = landing.INSTALL if self._installable(f["path"]) else landing.CLOSED
-                f["landed_at"] = time.time()
-                f.pop("push_failed", None)
-            else:
-                if res.get("push_failed"):
-                    f["push_failed"] = True        # merged here, not on the remote: the push can be retried
-                done = ("; ".join(res["steps"]) + "; ") if res["steps"] else ""
-                self._log(f, "integration failed", f["stage"], done + res["error"])
-            self._save(fs)
-            if not res["ok"]:
-                raise FeatureError(res["error"])
-            return f
-
-    def _integrable(self, f: dict) -> dict:
-        if f["status"] != DONE:
-            raise FeatureError("only a finished request can be integrated")
-        if not self._integrator or not f.get("path"):
-            raise FeatureError("this request's project folder is not known")
-        if not any(h["event"] == "committed" for h in f["history"]):
-            raise FeatureError("the pipeline did not commit this request: there is nothing to integrate")
-        return f
 
     # ---- landing: the card stays until its work is integrated and installed, or the user ends it there (scripts/landing.py) ----
     def skip_landing(self, fid: str, step: str) -> dict:
@@ -1217,6 +1184,7 @@ class Features(CheckFlow):
             waiting = landing.INSTALL if f.get("landing") == landing.INSTALL else landing.INTEGRATE
             if not landing.candidate(f) or step != waiting:
                 raise FeatureError("this request is not waiting for that step: reload the page")
+            self._drop_junction(f)
             f["landing"] = landing.CLOSED
             self._log(f, "finished without installing" if step == landing.INSTALL else "finished without integrating", f["stage"])
             self._save(fs)

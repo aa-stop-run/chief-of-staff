@@ -199,6 +199,16 @@ def test_the_backup_skips_git_worktrees(app):
     assert (dest / "state" / "features" / "f1" / "spec.md").is_file() and not (dest / "state" / "features" / "f1" / "work").exists()
 
 
+def test_the_backup_skips_junctions(app):
+    _, data = app
+    write(data / "projects.json", {"vault": "", "roots": []})
+    for name in ("junction", "junction-ab12"):                            # a worktree under test may link to a whole node_modules
+        write(data / "state" / "features" / "f1" / name / "big.bin", "x")
+    write(data / "state" / "features" / "f1" / "junction.log", "x")
+    d = home.backup(data, "test") / "state" / "features" / "f1"
+    assert [p.name for p in d.iterdir()] == ["junction.log"]
+
+
 def test_data_from_a_newer_version_is_refused_and_left_alone(app):
     _, data = app
     write(data / "projects.json", {"vault": "", "roots": []})

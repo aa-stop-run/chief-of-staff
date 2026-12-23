@@ -17,7 +17,8 @@ class CombineError(Exception):
 
 def _git(cwd: str, *args: str, timeout: int = TIMEOUT_S) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=timeout)
     except (OSError, subprocess.SubprocessError) as exc:
         raise CombineError(f"git {args[0] if args else ''} failed: {exc}") from exc
 
@@ -62,8 +63,8 @@ def run(repo: str, branches: list, dest: str) -> dict:
             if r.returncode == 0:
                 merged.append(branch)
                 continue
-            files = _git(dest, "diff", "--name-only", "--diff-filter=U").stdout.split()
-            conflicts[branch] = files
+            names = _git(dest, "diff", "--name-only", "-z", "--diff-filter=U").stdout        # -z: spaces and accents as they are
+            conflicts[branch] = [n for n in names.split("\0") if n]
             _git(dest, "merge", "--abort")
         head = _must(dest, "rev-parse", "HEAD")
     except CombineError:

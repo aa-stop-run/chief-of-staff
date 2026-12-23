@@ -65,6 +65,17 @@ def test_a_conflict_is_aborted_reported_and_does_not_stop_the_rest(repo, tmp_pat
     assert refs(repo) == before
 
 
+def test_conflicting_files_keep_their_real_names(repo, tmp_path):
+    names = ["ação.txt", "my file.txt"]
+    for branch in ("feat/c1", "feat/c2"):
+        git(repo, "switch", "-c", branch, "main")
+        for name in names:
+            commit_file(repo, name, branch, f"{branch}: {name}")
+        git(repo, "switch", "main")
+    res = combine.run(str(repo), ["feat/c1", "feat/c2"], str(tmp_path / "dest"))
+    assert sorted(res["conflicts"]["feat/c2"]) == sorted(names)
+
+
 def test_a_missing_branch_is_listed_and_the_rest_merged(repo, tmp_path):
     res = combine.run(str(repo), ["feat/a", "feat/nope", "feat/b"], str(tmp_path / "dest"))
     assert res["missing"] == ["feat/nope"] and res["merged"] == ["feat/a", "feat/b"]

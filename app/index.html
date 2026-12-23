@@ -246,8 +246,9 @@ dialog.wide{width:min(1040px,calc(100vw - 28px));max-height:calc(100vh - 40px);o
 .ptplc:hover,.ptplc:focus-visible{border-color:var(--acc)}.ptplc span{font-size:12.5px;color:var(--mute)}
 .lastmsg{margin:8px 0 0;padding:8px 12px;border-left:3px solid var(--bad);background:color-mix(in srgb,var(--bad) 6%,transparent);border-radius:0 var(--rs) var(--rs) 0;font-size:12.5px;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
 .lastmsg b{color:var(--bad);font-weight:600}
-.finish{margin:12px 0 0;padding:10px 14px;border:1px solid var(--line);border-radius:var(--rs);background:var(--panel-2);font-size:13px}
-.finish p{margin:0}.finish .acts{margin-top:10px}.finish .cmds{display:block;margin:6px 0;font:12px var(--font-mono)}.finish .cmds .cp{display:block;padding:2px 0}
+.finish{margin:12px 0 0;padding:10px 14px;border:1px solid var(--line);border-radius:var(--rs);background:var(--panel-2);font-size:13px;overflow-wrap:anywhere}
+.junc{margin:8px 0;padding:8px 10px;border-left:3px solid var(--line);font-size:12.5px;overflow-wrap:anywhere}.junc .pstt{white-space:normal;display:inline-block;max-width:100%;font-size:12px}.junc.warn{border-left-color:var(--warn)}.junc p+p{margin-top:4px}.junc ul{margin:6px 0;padding-left:18px}.junc code{font:12px var(--font-mono)}.jlog{color:var(--mute)}
+.finish p{margin:0}.finish .acts{margin-top:10px}.finish .cmds{display:block;margin:6px 0;font:12px var(--font-mono)}.finish .cmds .cp{display:block;padding:2px 0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
 .kindsw{margin:8px 0 0;font-size:12px;color:var(--mute)}.kindsw select{font:inherit;margin-left:6px}
 .scanrow{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}.scanrow>div{flex:1;min-width:0}
 .scanrow h4{margin:0 0 2px;font-size:13.5px}.scanrow p{margin:2px 0 0;font-size:12.5px;color:var(--mute);overflow-wrap:anywhere}
@@ -1466,6 +1467,50 @@ const PT = {
   "Then it is pushed to {r} ({u}), never forced.":"Depois é enviado (push) para {r} ({u}), nunca forçado.",
   "The project has no remote: nothing is pushed.":"O projeto não tem remoto: nada é enviado.",
   "What will run, into {into}:":"O que vai correr, em {into}:",
+  "Testing":"A testar",
+  "The junction test did not finish in time and was stopped.":"O teste da junção não acabou a tempo e foi parado.",
+  "The junction could not be made in a throw-away worktree.":"Não foi possível fazer a junção num worktree descartável.",
+  "The project moved while the junction was being made: nothing was tested.":"O projeto avançou enquanto a junção era feita: nada foi testado.",
+  "The project's test command could not be started.":"O comando de testes do projeto não arrancou.",
+  "The test process was ended from outside.":"O processo do teste foi terminado de fora.",
+  "The Chief was restarted in the middle of the junction test.":"O Chief reiniciou a meio do teste da junção.",
+  "The junction test stopped on an unexpected error (see the server's log).":"O teste da junção parou com um erro inesperado (vê o registo do servidor).",
+  "the tests entry of this project in projects.json is invalid: {why}":"a entrada de testes deste projeto no projects.json é inválida: {why}",
+  "«timeout» must be a number of seconds from 10 to {n}":"«timeout» tem de ser um número de segundos de 10 a {n}",
+  "expected an object with «command»":"esperado um objeto com «command»",
+  "«command» must be a non-empty string or list of strings":"«command» tem de ser um texto ou uma lista de textos não vazios",
+  "projects.json cannot be read: fix it before integrating":"não se consegue ler o projects.json: corrige-o antes de integrar",
+  "the tests entry in projects.json must be an object with one entry per project":"a entrada tests do projects.json tem de ser um objeto com uma entrada por projeto",
+  "Preparing the junction test…":"A preparar o teste da junção…",
+  "Junction test: waiting for a free test slot…":"Teste da junção: à espera de uma vaga de testes…",
+  "Testing the junction with the target, for {n} min…":"A testar a junção com o destino, há {n} min…",
+  "The target or the branch moved during the junction test, so it was stopped: «Integrate…» tests again.":"O destino ou o ramo avançou durante o teste da junção, que foi parado: «Integrar…» testa outra vez.",
+  "The last junction test no longer holds (the target, the branch or the command changed): «Integrate…» looks again.":"O último teste da junção já não vale (o destino, o ramo ou o comando mudou): «Integrar…» volta a ver.",
+  "✓ The junction with the target passed the tests.":"✓ A junção com o destino passou nos testes.",
+  "The branch conflicts with the target: the Chief cannot integrate it. Merge it by hand. Files: {f}":"O ramo tem conflitos com o destino: o Chief não o pode integrar. Funde-o à mão. Ficheiros: {f}",
+  "The junction with the target failed the tests (exit code {n}).":"A junção com o destino falhou nos testes (código de saída {n}).",
+  "You cancelled the junction test.":"Cancelaste o teste da junção.",
+  "The junction test did not run.":"O teste da junção não correu.",
+  "The old test may still be running: its process could not be identified.":"O teste antigo pode ainda estar a correr: não foi possível identificar o processo.",
+  "The command ended with code {n}: it may have been killed (for example, out of memory).":"O comando terminou com o código {n}: pode ter sido morto (por exemplo, por falta de memória).",
+  "{p} passed, {f} failed, {e} error(s), {s} skipped.":"{p} passaram, {f} falharam, {e} erro(s), {s} saltados.",
+  "No test numbers could be read.":"Não foi possível ler números de testes.",
+  "{n} more failure(s) are not listed.":"Há mais {n} falha(s) que não estão na lista.",
+  "Full log:":"Registo completo:",
+  "Cancel the test":"Cancelar teste",
+  "Test again":"Testar outra vez",
+  "Integrate anyway…":"Integrar na mesma…",
+  "Confirm and integrate despite the test":"Confirmar e integrar apesar do teste",
+  "Testing the junction: the result appears on this card.":"A testar a junção: o resultado aparece neste cartão.",
+  "Junction test cancelled.":"Teste da junção cancelado.",
+  "junction test started":"teste da junção iniciado",
+  "junction test passed":"teste da junção passou",
+  "junction test failed":"teste da junção falhou",
+  "junction test did not run":"teste da junção não correu",
+  "junction test cancelled":"teste da junção cancelado",
+  "junction conflict":"conflito na junção",
+  "junction test out of date":"teste da junção caducado",
+  "integrated despite the junction test":"integrado apesar do teste da junção",
   "integrated":"integrado",
   "integration failed":"integração falhou",
   "The cancelled work is still on disk: its worktree and the branch {br}.":"O trabalho cancelado continua no disco: o worktree e o ramo {br}.",
@@ -1792,7 +1837,7 @@ const waitingSince=f=>f&&f.history&&f.history.length?f.history[f.history.length-
 const waitedS=(f,now)=>{const t=Date.parse(waitingSince(f));return isNaN(t)?0:Math.max(0,Math.round((now-t)/1000));};
 // open cards in the order they need the user: integrated and still to install (a step you are in the middle of), to decide (longest wait first), then failed, then working; a new array, stable
 const NEED_RANK={awaiting:0,failed:1,working:2};
-const needRank=f=>f.landing==="install"?-1:f.landing?0:f.held?2:(NEED_RANK[f.status]??3);
+const needRank=f=>f.testing?2:f.landing==="install"?-1:f.landing?0:f.held?2:(NEED_RANK[f.status]??3);
 const sortOpen=(fs,now)=>fs.map((f,i)=>[f,i]).sort((a,b)=>{
   const ra=needRank(a[0]),rb=needRank(b[0]);
   if(ra!==rb)return ra-rb;
@@ -1801,17 +1846,57 @@ const sortOpen=(fs,now)=>fs.map((f,i)=>[f,i]).sort((a,b)=>{
 // how many things need the user: cards to decide, failed cards and workers stuck on a prompt
 const needsYou=s=>(s.features||[]).filter(decides).length+(s.alerts||[]).filter(a=>a.kind==="blocked").length;
 const pageTitle=n=>(n?`(${n}) `:"")+"Chief of Staff";
-// a card waiting on a phase is one thing to be told about once: its key, and the cards whose key is new
-const waitKey=f=>f.id+"|"+f.stage+(f.landing?"|"+f.landing:"");
+// a card waiting on a phase is one thing to be told about once: its key (a junction test's result is a new thing), and the cards whose key is new
+const waitKey=f=>f.id+"|"+f.stage+(f.landing?"|"+f.landing:"")+(f.junction&&f.junction.run?"|"+f.junction.run:"");
+const seenWaiting=fs=>new Set(fs.filter(f=>f.status==="awaiting"||(f.landing&&!f.testing)).map(waitKey));
 const newlyWaiting=(fs,before)=>fs.filter(f=>waits(f)&&!before.has(waitKey(f)));
 // landing: a finished request keeps its card in the main list while its work is still to be integrated or installed (`f.landing`)
 const isOpen=f=>!["done","cancelled"].includes(f.status)||!!f.landing;
 const landWords=f=>f.landing==="install"?{status:"To install",skip:"Finish without installing",ask:"Finish this request without installing the project?"}
-  :{status:"To integrate",skip:"Finish without integrating",ask:"Finish this request without integrating it? Its branch and worktree stay in the project."};
+  :{status:f.testing?"Testing":"To integrate",skip:"Finish without integrating",ask:"Finish this request without integrating it? Its branch and worktree stay in the project."};
 // «Accept and integrate…»: only on the last phase of a type that leaves a branch to integrate
 const canAcceptAndIntegrate=(f,stages)=>["feature","fix","maintenance"].includes(f.kind||"feature")&&f.status==="awaiting"&&f.stage===stages[stages.length-1];
 // why the last integration failed ("" when it did not): the card keeps the reason until the next attempt
 const landFailure=f=>{const h=(f.history||[]).filter(x=>["integrated","integration failed"].includes(x.event)).pop();return h&&h.event==="integration failed"?String(h.note||""):"";};
+// <junction>  the junction test on the card of a finished request (scripts/junction.py): what it says and what can be done
+const JTESTING=["preparing","waiting","running"];
+const JREASON={timeout:"The junction test did not finish in time and was stopped.",worktree:"The junction could not be made in a throw-away worktree.",
+  parents:"The project moved while the junction was being made: nothing was tested.",start:"The project's test command could not be started.",
+  killed:"The test process was ended from outside.",restart:"The Chief was restarted in the middle of the junction test.",
+  internal:"The junction test stopped on an unexpected error (see the server's log)."};
+// a mistake in the `tests` entry of projects.json, in the page's language: the fixed part and the reason apart
+const configErrorText=(e,t)=>{const p="the tests entry of this project in projects.json is invalid: {why}",head=p.slice(0,-5);
+  if(!String(e).startsWith(head))return t(String(e));
+  const why=String(e).slice(head.length),m=/^«timeout» must be a number of seconds from 10 to (\d+)$/.exec(why);
+  return t(p,{why:m?t("«timeout» must be a number of seconds from 10 to {n}",{n:m[1]}):t(why)});};
+const junctionView=(f,now,t)=>{
+  const j=f.junction||null,v={status:"",lines:[],failures:[],log:"",warn:false,canPlan:false,canAgain:false,canAnyway:false,canCancel:false};
+  if(f.testing||(j&&JTESTING.includes(j.state))){
+    const m=j&&j.since?Math.max(0,Math.floor((now/1000-j.since)/60)):0;
+    v.status=!j||j.state==="preparing"?t("Preparing the junction test…"):j.state==="waiting"?t("Junction test: waiting for a free test slot…")
+      :t("Testing the junction with the target, for {n} min…",{n:m});
+    v.canCancel=true;return v;}
+  if(!j||!j.run){v.canPlan=true;return v;}
+  if(j.stale||j.state==="stale"){v.canPlan=true;
+    v.lines=[j.reason==="moved"?t("The target or the branch moved during the junction test, so it was stopped: «Integrate…» tests again.")
+      :t("The last junction test no longer holds (the target, the branch or the command changed): «Integrate…» looks again.")];return v;}
+  v.log=j.log||"";
+  const n=j.numbers;
+  if(j.state==="passed"){v.canPlan=true;v.lines.push(t("✓ The junction with the target passed the tests."));}
+  else if(j.state==="conflict"){v.warn=true;v.log="";
+    v.lines.push(t("The branch conflicts with the target: the Chief cannot integrate it. Merge it by hand. Files: {f}",{f:(j.files||[]).join(", ")}));return v;}
+  else{v.warn=true;v.canAgain=true;v.canAnyway=!j.config_error;
+    if(j.state==="failed")v.lines.push(t("The junction with the target failed the tests (exit code {n}).",{n:j.code}));
+    else if(j.state==="cancelled")v.lines.push(t("You cancelled the junction test."));
+    else v.lines.push(t(JREASON[j.reason]||"The junction test did not run."));}
+  if(j.detail)v.lines.push(j.detail==="orphan"?t("The old test may still be running: its process could not be identified."):String(j.detail));
+  if(["passed","failed"].includes(j.state)){
+    if(j.reason==="signal")v.lines.push(t("The command ended with code {n}: it may have been killed (for example, out of memory).",{n:j.code}));
+    v.lines.push(n?t("{p} passed, {f} failed, {e} error(s), {s} skipped.",{p:n.passed,f:n.failed,e:n.errors,s:n.skipped}):t("No test numbers could be read."));
+    v.failures=j.failures||[];if(j.more>0)v.lines.push(t("{n} more failure(s) are not listed.",{n:j.more}));}
+  if(j.config_error)v.lines.push(configErrorText(j.config_error,t));
+  return v;};
+// </junction>
 // "6 file(s), +214 −37"
 const diffText=(d,t)=>t("{f} file(s), +{a} −{r}",{f:d.files,a:d.insertions,r:d.deletions});
 // is the 5-hour allowance nearly used (and still running)? then a new phase would probably be paused midway
@@ -1843,8 +1928,8 @@ const heldLine=(f,t)=>{if(!f||!f.held)return null;
   if(f.held_error)return {text:t("This part cannot start yet: {e}",{e:f.held_error}),warn:true};
   const w=(f.held_for||[]).map(x=>"«"+x+"»").join(", ");
   return {text:w?t("Waiting for {w} to be committed and reviewed; it starts by itself after that.",{w}):t("Starting soon: the parts it follows are ready."),warn:false};};
-// a held part is not waiting for the user: it does not count as a decision and sorts with the work under way
-const waits=f=>(f.status==="awaiting"&&!f.held)||!!f.landing;
+// a held part is not waiting for the user, nor a card whose junction is being tested: it does not count as a decision and sorts with the work under way
+const waits=f=>(f.status==="awaiting"&&!f.held)||(!!f.landing&&!f.testing);
 const decides=f=>waits(f)||f.status==="failed";
 // a fanned-out request is closed by design: it leads to its parts, not to a follow-up
 const canFollowUp=f=>!f.split&&f.status==="done";
@@ -2087,7 +2172,7 @@ function pjFix(f,i,todos,key){
   return `<li class="pjfix sev-${esc(sev.toLowerCase())}"><span class="sev">${esc(sev)}</span><div><div class="pjfh">${head}</div>${body?`<p class="pjfb">${body}</p>`:""}<div class="pjfs">${esc(from)}</div></div>${act}</li>`;
 }
 function pjAttention(d){
-  const fx=d.fixes||[],aw=(d.requests.open||[]).filter(r=>r.status==="awaiting"||r.landing);
+  const fx=d.fixes||[],aw=(d.requests.open||[]).filter(r=>r.status==="awaiting"||(r.landing&&!r.testing));
   if(!fx.length&&!aw.length)return "";
   const today=esc(routeHash({view:"today",q:d.header.name})||"#");
   const fixes=fx.length?`<ul class="pjfixes">${(ks=>fx.map((f,i)=>pjFix(f,i,d.todos||[],ks[i])))(fixKeys(fx)).join("")}</ul>`:"";
@@ -2099,7 +2184,7 @@ function pjAttention(d){
 function pjReqRow(r){
   const cost=r.cost_usd!=null&&r.cost_usd>0;
   return `<li class="pjreq"><span class="pjrt">${esc(r.title)}<span class="kind">${esc(KIND_LABEL[r.kind]||KIND_LABEL.feature)}</span></span>
-    <span class="pjmeta"><span class="pjstage">${esc(stageName(r))}</span><span class="pstt ${r.landing?"acc":STATUS_CHIP[r.status]||""}">${esc(r.landing?tt(landWords(r).status):ST_LABEL[r.status]||cap(r.status||""))}</span></span>
+    <span class="pjmeta"><span class="pjstage">${esc(stageName(r))}</span><span class="pstt ${r.testing?"ok":r.landing?"acc":STATUS_CHIP[r.status]||""}">${esc(r.landing?tt(landWords(r).status):ST_LABEL[r.status]||cap(r.status||""))}</span></span>
     <span class="pjcost${cost?"":" none"}"${cost?` title="${esc(ESTIMATE())}"`:""}>${cost?"≈ "+esc(fmtMoney(r.cost_usd)):"—"}</span></li>`;
 }
 function pjRequests(rq){
@@ -3176,7 +3261,15 @@ function integratePlanHtml(pl){
   const commits=(pl.commits||[]).length?`<ul class="cnote2">${li(pl.commits.map(c=>c.sha+" "+c.subject))}</ul>`:"";
   const dest=pl.remote?tt("Then it is pushed to {r} ({u}), never forced.",{r:pl.remote,u:pl.remote_url}):tt("The project has no remote: nothing is pushed.");
   const probs=(pl.problems||[]).length?`<ul class="cnote2 warn">${li(pl.problems)}</ul>`:"";
-  return `<span class="plan"><b>${tt("What will run, into {into}:",{into:pl.into||"?"})}</b>${commits}<span class="cmds">${(pl.commands||[]).map(c=>cp(c)).join("")}</span>${esc(dest)}${probs}</span>`;
+  const notes=(pl.notes||[]).length?`<ul class="cnote2">${li(pl.notes)}</ul>`:"";
+  return `<span class="plan"><b>${tt("What will run, into {into}:",{into:pl.into||"?"})}</b>${commits}<span class="cmds">${(pl.commands||[]).map(c=>cp(c)).join("")}</span>${esc(dest)}${notes}${probs}</span>`;
+}
+// the junction test's result, above the integration plan
+function junctionHtml(v){
+  if(!v.status&&!v.lines.length)return "";
+  return `<div class="junc${v.warn?" warn":""}">${v.status?`<p role="status"><span class="pstt acc">${esc(v.status)}</span></p>`:""}${v.lines.map(x=>`<p>${esc(x)}</p>`).join("")}`
+    +(v.failures.length?`<ul>${v.failures.map(x=>`<li><code>${esc(x)}</code></li>`).join("")}</ul>`:"")
+    +(v.log?`<p class="jlog">${esc(tt("Full log:"))} <code>${esc(v.log)}</code></p>`:"")+`</div>`;
 }
 function finishHtml(f){
   if(!["done","cancelled"].includes(f.status))return "";
@@ -3193,11 +3286,14 @@ function finishHtml(f){
     btn=`<button class="btn pri" data-act="cleanup" data-id="${id}" type="button">${tt("Remove worktree and branch")}</button>`;}
   else if(f.status==="cancelled"){body=tt("The cancelled work is still on disk: its worktree and the branch {br}.",{br})+dirty;btn=discard;}
   else if(x.exists&&x.committed){
-    const pl=fui(f.id).plan,failed=landFailure(f);
+    const v=junctionView(f,Date.now(),tt),pl=v.canCancel?null:fui(f.id).plan,failed=landFailure(f),anyway=pl&&((pl.expect||{}).junction||{}).anyway;
     body=tt(x.merged?"{br} is merged into {into} here, but it was not pushed yet.":"{br} is not merged into {into} yet.",{br,into})
-      +(failed&&!pl?`<span class="cnote2 warn lfail">${esc(tt("The last attempt failed: {e}",{e:failed}))}</span>`:"")+" "+tt("The Chief integrates it for you once you confirm the exact steps.")+(pl?integratePlanHtml(pl):"");
-    btn=!pl?`<button class="btn pri" data-act="integrate" data-id="${id}" type="button">${tt("Integrate…")}</button>`
-      :(pl.ok?`<button class="btn pri" data-act="integrate" data-go="1" data-id="${id}" type="button">${tt("Confirm and integrate")}</button>`:"")
+      +(failed&&!pl?`<span class="cnote2 warn lfail">${esc(tt("The last attempt failed: {e}",{e:failed}))}</span>`:"")+" "+tt("The Chief integrates it for you once you confirm the exact steps.")+`</p>${junctionHtml(v)}<p>`+(pl?integratePlanHtml(pl):"");
+    btn=!pl?(v.canPlan?`<button class="btn pri" data-act="integrate" data-id="${id}" type="button">${tt("Integrate…")}</button>`:"")
+        +(v.canAgain?`<button class="btn pri" data-act="integrate" data-again="1" data-id="${id}" type="button">${tt("Test again")}</button>`:"")
+        +(v.canAnyway?`<button class="btn" data-act="integrate" data-anyway="1" data-id="${id}" type="button">${tt("Integrate anyway…")}</button>`:"")
+        +(v.canCancel?`<button class="btn" data-act="junction-cancel" data-id="${id}" type="button">${tt("Cancel the test")}</button>`:"")
+      :(pl.ok?`<button class="btn pri" data-act="integrate" data-go="1" data-id="${id}" type="button">${tt(anyway?"Confirm and integrate despite the test":"Confirm and integrate")}</button>`:"")
        +`<button class="btn ghost" data-act="integrate-cancel" data-id="${id}" type="button">${tt("Close")}</button>`;
     btn+=skip;}
   else{body=tt("This request left a worktree whose work was never committed.")+dirty;btn=discard;}
@@ -3231,7 +3327,7 @@ const CLOSED=["done","cancelled"];
 let doneHtml="";
 function closedItem(f){
   const last=f.history.length?f.history[f.history.length-1].at:"";
-  return `<details class="cl" data-cl="${esc(f.id)}"><summary><span class="cltt">${esc(f.title)}</span><span class="fp">${esc(cap(f.project))}</span><span class="fst">${esc(ST_LABEL[f.status]||f.status)}</span>${costChip(f)}<time class="m">${esc(ago(last,Date.now(),tt))}</time></summary>${featCard(f)}</details>`;
+  return `<details class="cl" data-cl="${esc(f.id)}"><summary><span class="cltt">${esc(f.title)}</span><span class="fp">${esc(cap(f.project))}</span><span class="fst">${esc(f.testing?tt("Testing"):ST_LABEL[f.status]||f.status)}</span>${costChip(f)}<time class="m">${esc(ago(last,Date.now(),tt))}</time></summary>${featCard(f)}</details>`;
 }
 let doneProj="",lastFs=[],lastFiltering=false;
 function syncAround(host,cards,typing){
@@ -3408,6 +3504,10 @@ document.addEventListener("click",async ev=>{
       <p>${esc(tt("Workers that were running carry on. To start it again, run:"))}</p><pre>python app/server.py --background</pre></main>`;
   }
 });
+// the plan the server answered with, or that the junction has to be tested first (then the card says how it goes)
+function takePlan(ui,p){
+  if(p.testing){delete ui.plan;toast(tt("Testing the junction: the result appears on this card."));}else ui.plan=p;
+}
 async function featClick(e){
   const b=e.target.closest("[data-act]");if(!b)return;
   const id=b.dataset.id,act=b.dataset.act;
@@ -3417,8 +3517,8 @@ async function featClick(e){
     const ui=fui(id),go=b.dataset.go==="1";let done=false;
     document.querySelectorAll(`#feats [data-id="${id}"].btn,#featsDone [data-id="${id}"].btn`).forEach(x=>x.disabled=true);
     try{
-      if(go){await api(`/api/features/${encodeURIComponent(id)}/integrate`,{confirm:true,expect:ui.plan.expect});delete ui.plan;done=true;}
-      else ui.plan=(await api(`/api/features/${encodeURIComponent(id)}/integrate`,{})).plan;
+      if(go){await api(`/api/features/${encodeURIComponent(id)}/integrate`,{confirm:true,expect:ui.plan.expect,...((ui.plan.expect.junction||{}).anyway?{anyway:true}:{})});delete ui.plan;done=true;}
+      else takePlan(ui,(await api(`/api/features/${encodeURIComponent(id)}/integrate`,b.dataset.again?{again:true}:b.dataset.anyway?{anyway:true}:{})).plan);
     }catch(err){delete ui.plan;toast(err.message,true);}
     featHtml="";doneHtml="";await load();
     if(done){const left=((S.features||[]).find(x=>x.id===id)||{}).landing==="install";
@@ -3466,8 +3566,8 @@ async function featClick(e){
     if(act==="fix"){u.comment="";u.qa={};u.fx={};}
     if(act==="ask"){u.ask="";u.askOpen=true;}
     if(act==="models"){u.pmOpen=false;delete u.pm;}
-    toast(tt({models:"Models saved: they apply from the next launch of each phase.",fix:((S.features||[]).find(x=>x.id===id)||{}).kind==="analysis"?"Corrections sent to the analysis worker.":"Fixes sent to the implementation worker.",approve:"Approved: next worker launched.",revise:"Changes sent to the worker.",rerun:"Regression launched again.",retry:"Worker relaunched.",cancel:"Cancelled.",ask:"Question sent: the answer appears here.",cleanup:"Cleaned up.","land-skip":"Finished."}[b.dataset.then?"":act]||"Accepted: check the integration plan."));
-    if(b.dataset.then==="integrate")u.plan=(await api(`/api/features/${encodeURIComponent(id)}/integrate`,{})).plan;
+    toast(tt({models:"Models saved: they apply from the next launch of each phase.",fix:((S.features||[]).find(x=>x.id===id)||{}).kind==="analysis"?"Corrections sent to the analysis worker.":"Fixes sent to the implementation worker.",approve:"Approved: next worker launched.",revise:"Changes sent to the worker.",rerun:"Regression launched again.",retry:"Worker relaunched.",cancel:"Cancelled.",ask:"Question sent: the answer appears here.",cleanup:"Cleaned up.","junction-cancel":"Junction test cancelled.","land-skip":"Finished."}[b.dataset.then?"":act]||"Accepted: check the integration plan."));
+    if(b.dataset.then==="integrate")takePlan(u,(await api(`/api/features/${encodeURIComponent(id)}/integrate`,{})).plan);
   }catch(err){toast(err.message,true);}
   featHtml="";doneHtml="";await load();
   if(act==="approve"&&((S.features||[]).find(x=>x.id===id)||{}).landing)followCard(id);
@@ -3952,7 +4052,7 @@ function noteWaiting(){
     for(const f of newlyWaiting(fs,waitSeen)){
       try{new Notification(tt("Waiting for you: {t}",{t:f.title}),{body:cap(f.project)+" · "+(f.landing?tt(landWords(f).status):(stg(f).find(s=>s[0]===f.stage)||[])[1]||""),tag:f.id});}catch(_){notifyFailed();break;}}
   }
-  waitSeen=new Set(fs.filter(f=>f.status==="awaiting"||f.landing).map(waitKey));
+  waitSeen=seenWaiting(fs);
   const tr=S.trust||[];
   if(trustSeen&&NOTIFY_OK&&NOTIFY&&document.hidden&&Notification.permission==="granted"){
     for(const i of tr.filter(i=>!trustSeen.has(i.path))){

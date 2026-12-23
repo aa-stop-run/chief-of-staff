@@ -13,7 +13,6 @@ folder has a compose file; else nothing (only the code is updated). The command 
 the dashboard never writes it to, so the page cannot make the server run a command of its choosing."""
 from __future__ import annotations
 
-import os
 import shlex
 import subprocess
 import tempfile
@@ -22,6 +21,7 @@ import time
 from pathlib import Path
 
 import dockerstack
+import projcommand
 from integrate import CRED_RE, _git, _last_line
 
 FETCH_TIMEOUT = 90
@@ -30,31 +30,12 @@ COMMAND_TIMEOUT = 900
 MAX_TIMEOUT = 3600
 MAX_COMMITS = 30
 BUILD = ["up", "-d", "--build"]
-_INVALID = "the install entry of this project in projects.json is invalid: {0}"
 
 
 def config_for(cfg: dict, name: str) -> tuple[dict, str]:
     """The project's install entry from projects.json: ({command: argv, timeout}, '') , ({}, '') when there is none, or
     ({}, reason) when it is invalid (shown as a problem, never run)."""
-    raw = ((cfg or {}).get("install") or {}).get(name) if isinstance((cfg or {}).get("install"), dict) else None
-    if raw is None or raw == {}:
-        return {}, ""
-    if not isinstance(raw, dict):
-        return {}, _INVALID.format("expected an object with «command»")
-    cmd = raw.get("command")
-    if isinstance(cmd, str) and cmd.strip():
-        try:
-            argv = shlex.split(cmd, posix=os.name != "nt")      # Windows: keep the backslashes of C:\tools\deploy.bat
-        except ValueError as e:
-            return {}, _INVALID.format(str(e))
-    elif isinstance(cmd, list) and cmd and all(isinstance(x, str) and x for x in cmd):
-        argv = list(cmd)
-    else:
-        return {}, _INVALID.format("«command» must be a non-empty string or list of strings")
-    timeout = raw.get("timeout", COMMAND_TIMEOUT)
-    if not isinstance(timeout, int) or isinstance(timeout, bool) or not 10 <= timeout <= MAX_TIMEOUT:
-        return {}, _INVALID.format(f"«timeout» must be a number of seconds from 10 to {MAX_TIMEOUT}")
-    return {"command": argv, "timeout": timeout}, ""
+    return projcommand.entry_for(cfg, "install", name, COMMAND_TIMEOUT, MAX_TIMEOUT)
 
 
 def _method(repo, entry: dict) -> str:
