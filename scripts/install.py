@@ -12,8 +12,9 @@ The install step is, in this order: the project's own command from projects.json
 folder has a compose file; else nothing (only the code is updated). The command is only ever read from projects.json, which
 the dashboard never writes it to, so the page cannot make the server run a command of its choosing.
 
-After a successful install step the project's `verify` command, when it has one, says whether the service came up
-(`installverify`). If it did not, `back_to` works out which commit to go back to and the exact commands; nothing here ever runs
+After a successful install step the project's `verify` command says whether the service came up (`installverify`). A compose
+project without one gets the default verification (`composecheck`: every service stays up); a project with its own install
+command and no `verify` cannot be checked, and both the plan and the result say so (`effective`). If it did not come up, `back_to` works out which commit to go back to and the exact commands; nothing here ever runs
 them. The result, whatever happens to this process meanwhile, is kept in `installlog`. `verify_plan` / `Installer.verify` repeat
 only the verification.
 
@@ -33,6 +34,7 @@ import traceback
 from pathlib import Path
 
 import dockerstack
+import home
 import installverify
 import projcommand
 from installlog import FAILED, INSTALLED, VERIFIED, InstallLog
@@ -49,6 +51,11 @@ BUILD = ["up", "-d", "--build"]
 SHORT = 12                      # characters of a commit shown and used in the commands
 AGAIN = ("verify-failed", "unfinished", "unverified", "unknown")      # the results whose verification can be run (again)
 _ON_DISK = {"installing": "unknown", "verifying": "unfinished"}       # left by a process that ended in the middle: what it means
+CONFIG_UNREADABLE = "projects.json cannot be read: fix it first (nothing is installed or verified until then)"
+VERIFY_EXAMPLE = '"verify": {"command": "curl -fsS http://localhost:8000/health", "timeout": 120}'
+# What a compose project without a `verify` is checked with. A fixed script of the Chief's, never read from projects.json.
+DEFAULT_VERIFY = {"command": [sys.executable, str(Path(__file__).resolve().parent / "composecheck.py")], "timeout": VERIFY_TIMEOUT,
+                  "default": True}
 
 
 def _verify_of(raw) -> tuple[dict, str]:
@@ -84,6 +91,16 @@ def config_for(cfg: dict, name: str) -> tuple[dict, str]:
     return ({}, projcommand.invalid("install", why)) if why else ({**entry, "verify": verify}, "")
 
 
+def read_config(home_dir) -> tuple[dict, str]:
+    """(projects.json, '') or ({}, reason) when the file is there and cannot be read: it must not look like «no verify», nor
+    like «no install command» (`home.read_config` would fall back to the example). No file yet: the example's defaults."""
+    try:
+        cfg = home.read_strict(home_dir)
+    except ValueError:
+        return {}, CONFIG_UNREADABLE
+    return (home.read_config(home_dir) if cfg is None else cfg), ""
+
+
 def _method(repo, entry: dict) -> str:
     if entry.get("command"):
         return "command"
@@ -93,6 +110,40 @@ def _method(repo, entry: dict) -> str:
 def method_of(repo, entry: dict) -> str:
     """How this project is installed, without running anything: command, compose or '' (code only)."""
     return _method(repo, entry)
+
+
+def is_app(repo) -> bool:
+    """The Chief's own folder: installing it restarts the Chief, so nothing can be verified afterwards."""
+    return Path(repo).resolve() == home.APP_ROOT.resolve()
+
+
+def effective(repo, entry: dict, error: str) -> dict:
+    """The install entry as it is used, a new object: what `verification` this project gets (own, default, none, self, code, or ""
+    when the entry is invalid) and, for the default one, its `verify`. The one place that decides it."""
+    if error:
+        kind = ""
+    elif not _method(repo, entry):
+        kind = "code"
+    elif entry.get("verify"):
+        kind = "own"
+    elif is_app(repo):
+        kind = "self"
+    else:
+        kind = "default" if _method(repo, entry) == "compose" else "none"
+    extra = {"verify": dict(DEFAULT_VERIFY)} if kind == "default" else {}
+    return {**entry, **extra, "verification": kind}
+
+
+def _redo(last: dict, verify: dict) -> bool:
+    """Passed only the default verification, and there is now an own one to run."""
+    return bool(last.get("state") == "verified" and last.get("default") and verify and not verify.get("default"))
+
+
+def can_verify(last: dict | None, verify: dict, method: str) -> bool:
+    """Is «Verify again» offered for the last install?"""
+    if not (last and verify and method) or last.get("moved"):
+        return False
+    return last.get("state") in AGAIN or _redo(last, verify)
 
 
 def _upstream(repo, branch: str) -> tuple[str, str]:
@@ -106,7 +157,7 @@ def _upstream(repo, branch: str) -> tuple[str, str]:
 
 def _empty() -> dict:
     return {"ok": False, "problems": [], "notes": [], "branch": "", "upstream": "", "remote_url": "", "ahead": 0, "behind": 0,
-            "commits": [], "method": "", "commands": [], "verify": None, "expect": {}}
+            "commits": [], "method": "", "commands": [], "verify": None, "verification": "", "expect": {}}
 
 
 def plan(repo, entry: dict, config_error: str = "", conflicts=lambda path: []) -> dict:
@@ -150,11 +201,11 @@ def plan(repo, entry: dict, config_error: str = "", conflicts=lambda path: []) -
     method = _method(repo, entry)
     if upstream and ahead and not behind and method:
         notes.append(f"{ahead} local commit(s) not pushed to {upstream} are installed too")
-    if method == "compose":
+    if method == "compose" and not config_error:
         for c in conflicts(repo):
             where = f"from another folder ({c['folder']})" if c.get("folder") else "outside docker compose"
             problems.append(f"the container {c['name']} already exists, started {where}: installing here would collide with "
-                            "it. If the project runs from there, give it an install command in projects.json")
+                            "it. If the project runs from there, give it an install command and a «verify» in projects.json")
     if not method and not behind and not config_error:
         problems.append(f"nothing to install: the code is up to date with {upstream} and there is no way to install it "
                         "(no compose file and no install command in projects.json)" if upstream else
@@ -165,17 +216,24 @@ def plan(repo, entry: dict, config_error: str = "", conflicts=lambda path: []) -
         notes.append("the verification does not run: installing this project only updates the code")
         verify = {}
     commands = [f"git merge --ff-only {up_head[:12]}"] if behind and up_head else []
-    if method == "compose":
+    if method == "compose" and not config_error:          # with a broken entry, how it installs is not known
         commands.append("docker compose " + " ".join(BUILD))
     elif method == "command":
         commands.append(shlex.join(entry["command"]))
     url = _git(repo, "remote", "get-url", remote)[1] if remote else ""
     out.update(ok=not problems, problems=problems, notes=notes, branch=branch, upstream=upstream, remote_url=CRED_RE.sub("", url),
                ahead=ahead, behind=behind, commits=commits, method=method, commands=commands, timeout=entry.get("timeout"),
-               verify={"command": shlex.join(verify["command"]), "timeout": verify["timeout"]} if verify else None,
+               verify=_shown(verify) if verify else None, verification=entry.get("verification", ""),
                expect={"branch": branch, "head": _git(repo, "rev-parse", "HEAD")[1], "upstream_head": up_head if behind else "",
                        "method": method, "command": list(entry.get("command") or []), "verify": dict(verify)})
     return out
+
+
+def _shown(verify: dict) -> dict:
+    """A `verify` as a plan shows it: the default one is described in words, never by the path of the Chief's script."""
+    if verify.get("default"):
+        return {"command": "", "timeout": verify["timeout"], "default": True}
+    return {"command": shlex.join(verify["command"]), "timeout": verify["timeout"]}
 
 
 def _tail(text: str) -> str:
@@ -204,7 +262,7 @@ def back_to(repo, log: InstallLog, last: dict, argv: list) -> dict | None:
             continue                                    # rewritten history: it is not there any more
         rc, n, _ = _git(repo, "rev-list", "--count", f"{c['commit']}..{current}")
         short = c["commit"][:SHORT]
-        return {"commit": short, "state": c["state"], "at": c["at"], "undone": int(n) if rc == 0 and n.isdigit() else None,
+        return {"commit": short, "state": c["state"], "default": bool(c.get("default")), "at": c["at"], "undone": int(n) if rc == 0 and n.isdigit() else None,
                 "step1": [_quote(["cd", str(repo)]), _quote(["git", "switch", "--detach", short]), _quote(argv)],
                 "step2": [_quote(["git", "switch", last["branch"]])], "computed": time.time()}
     return None
@@ -224,14 +282,16 @@ def verify_plan(repo, entry: dict, config_error: str, last: dict | None) -> dict
     elif last.get("moved") or state == "moved":
         problems.append("the code changed during the install: install again")
     elif state == "verified":
-        problems.append("the last install was already verified")
+        if not _redo(last, verify):
+            problems.append("the last install was already verified")
     elif state not in AGAIN:
         problems.append("the last install failed: install again")
     if not branch:
         problems.append("the project's checkout is not on a branch (detached HEAD): switch to the branch to verify")
     if last and head != last.get("commit"):
         problems.append("the project's commit is not the one that was installed: install again")
-    return {"ok": not problems, "problems": problems, "command": shlex.join(verify.get("command") or []), "timeout": verify.get("timeout"),
+    shown = _shown(verify) if verify else {"command": "", "timeout": None}
+    return {"ok": not problems, "problems": problems, **shown,
             "commit": str(last.get("commit") or "")[:SHORT], "subject": _git(repo, "log", "-1", "--format=%s")[1], "branch": branch,
             "unknown": state == "unknown",
             "expect": {"commit": last.get("commit"), "started": last.get("started"), "head": head, "state": state, "verify": dict(verify),
@@ -241,7 +301,8 @@ def verify_plan(repo, entry: dict, config_error: str, last: dict | None) -> dict
 def _result(p: dict) -> dict:
     """What is known of an install before it does anything (`p`: its plan)."""
     return {"method": p["method"], "ok": False, "state": "failed", "steps": [], "output": "the install failed: unexpected error",
-            "commit": "", "branch": p["branch"], "dirty": False, "moved": False, "once": False, "cut": 0, "back": None}
+            "commit": "", "branch": p["branch"], "dirty": False, "moved": False, "once": False, "cut": 0, "back": None,
+            "default": False, "services": "", "unchecked": p.get("verification") == "none"}
 
 
 class Installer:
@@ -356,7 +417,7 @@ class Installer:
             self._finish(key, last)
 
     def _act_again(self, key: str, last: dict, expect: dict) -> None:
-        stale = {"ok": False, "moved": False, "once": False, "cut": 0, "back": None}
+        stale = {"ok": False, "moved": False, "once": False, "cut": 0, "back": None, "default": False, "services": "", "unchecked": False}
         last = {**last, **stale, "output": "" if last["state"] == "verify-failed" else last["output"]}
         try:
             # until it passes nothing says an install with an unknown result ended: a restart must still read «unknown»
@@ -417,9 +478,11 @@ class Installer:
             if entered:
                 self.log.forget(key, last["commit"])
             return {**last, "ok": False, "state": "moved", "moved": True}
-        self.log.mark(key, last["commit"], VERIFIED if res["ok"] else FAILED)
-        if res["ok"]:
-            return {**last, "ok": True, "state": "verified"}
+        default = bool(verify.get("default"))
+        self.log.mark(key, last["commit"], VERIFIED if res["ok"] else FAILED, default=default)
+        last = {**last, "default": default}
+        if res["ok"]:                                   # the install's output stays; the services have a field of their own
+            return {**last, "ok": True, "state": "verified", "services": res["output"] if default else ""}
         return {**last, "ok": False, "state": "verify-failed", "output": res["output"], "once": res["once"], "cut": res["cut"],
                 "back": back_to(key, self.log, last, argv)}
 
@@ -441,7 +504,10 @@ class Installer:
                 return {"ok": False, "output": f"could not run {label}: " + _last_line(str(e), "error")}
             log.seek(0)
             text = log.read()[-64000:].decode("utf-8", "replace")
-        return {"ok": r.returncode == 0, "output": _tail(text)}
+        why = ""
+        if method == "compose" and r.returncode != 0:   # an error about a file Compose cannot read may quote the environment
+            why = dockerstack.unreadable(key, self._run, cmd[0])
+        return {"ok": r.returncode == 0, "output": why or _tail(text)}
 
     def _finish(self, key: str, result: dict) -> None:
         now = time.time()

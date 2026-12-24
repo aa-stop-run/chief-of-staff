@@ -66,9 +66,9 @@ def page(expr, lang="en"):
     """Run `expr` with the page's own functions that build the install block and the card, in one language."""
     routes, review = (SRC[SRC.index(f"// <{r}>"):SRC.index(f"// </{r}>")] for r in ("routes", "review"))
     code = "\n".join([routes, review, f"const PT={json.dumps(_pt_dict())};let LANG={json.dumps(lang)};var PJ={{install:null,verify:null}};var UI={{}};const fui=id=>UI;",
-                      *(_line(x) for x in ("const up1=", "const _fmt=", "const tt=", "const esc=", "const cp=", "const agoS=")), SRC[SRC.index("function ago("):SRC.index("const _PHASES=")],
+                      *(_line(x) for x in ("const up1=", "const _fmt=", "const tt=", "const esc=", "const cp=", "const agoS=", "const outText=")), SRC[SRC.index("function ago("):SRC.index("const _PHASES=")],
                       "const pjBlock=(id,title,body)=>body;",
-                      *(_fn(n) for n in ("verifyFailHtml", "installNoticeHtml", "installPlanHtml", "verifyPlanHtml", "pjInstall", "landInstallHtml")),
+                      *(_fn(n) for n in ("verifyFailHtml", "installNoticeHtml", "verificationHtml", "installPlanHtml", "verifyPlanHtml", "pjInstall", "landInstallHtml")),
                       f"console.log(JSON.stringify({expr}))"])
     r = subprocess.run(["node", "-"], input=code, capture_output=True, text=True, encoding="utf-8", timeout=20)
     assert r.returncode == 0, r.stderr
@@ -172,8 +172,14 @@ def test_a_moved_head_asks_for_a_new_install(lang, words):
     assert words not in project(block("unverified"), lang)
 
 
-@pytest.mark.parametrize("state,seen", [("unfinished", True), ("unknown", True), ("verified", False), ("unverified", False), ("failed", False)])
+@pytest.mark.parametrize("state,seen", [("unfinished", True), ("unknown", True), ("verified", False), ("unverified", False), ("failed", False), ("unchecked", True)])
 def test_what_the_user_must_decide_is_never_hidden_in_the_details(state, seen):
+    if state == "unchecked":                          # installed by its own command, with no «verify»
+        none = {**block("unverified", unchecked=True), "verification": "none"}     # the server always says which kind
+        assert NO_CHECK in outside_details(project(none))
+        moved = block("unverified", unchecked=True, moved=True)
+        assert NO_CHECK not in outside_details(project(moved))
+        return
     words = page(f"up1(installWords({json.dumps(last(state))}))")
     assert (words in outside_details(project(block(state)))) is seen
 
@@ -242,6 +248,96 @@ def test_the_page_sends_only_the_confirmed_verification_plan():
 def test_every_sentence_of_the_notices_is_translated():
     pt = _pt_dict()
     said = set()
-    for n in ("verifyFailHtml", "installNoticeHtml", "installPlanHtml", "verifyPlanHtml", "pjInstall", "landInstallHtml", "installWords", "installView"):
+    for n in ("verifyFailHtml", "installNoticeHtml", "verificationHtml", "installPlanHtml", "verifyPlanHtml", "pjInstall", "landInstallHtml", "installWords", "installView"):
         said |= {x for x in re.findall(r'"((?:[^"\\]|\\.)*)"', _fn(n)) if re.search(r"[a-z] [a-z]", x) and "<" not in x and "=" not in x}
     assert said and not [x for x in said if x not in pt and not x.startswith(("pj", "cnote", "acts", "junc", "docker", "btn ", "pstt "))]
+
+
+# ---- what kind of verification the project has
+NO_CHECK = "This project has no verification: the Chief does not know whether the service started."
+DEFAULT_LINE = "Default verification: every service of the compose file stays up. It does not prove that the application answers."
+RAN = "installed, services running (default verification); it does not prove that the application answers"
+EXAMPLE = '"verify": {"command": "curl <x>"}'
+
+
+@pytest.mark.parametrize("kind,en,pt", [
+    ("own", "curl x", "curl x"), ("default", DEFAULT_LINE, "Verificação por omissão"), ("none", NO_CHECK, "Este projeto não tem verificação"),
+    ("code", "Nothing to verify: installing only updates the code.", "Nada a verificar"),
+    ("self", "Not verified: installing restarts the Chief and loses the result.", "Sem verificação: instalar reinicia o Chief")])
+def test_the_verification_line(kind, en, pt):
+    b = {**ins(), "verification": kind, "verify": "curl x" if kind == "own" else ""}
+    for lang, words, label in (("en", en, "Verification"), ("pt", pt, "Verificação")):
+        html = outside_details(project(b, lang))
+        assert words in html and label in html
+    assert NO_CHECK not in project({**b, "verification": ""}) and "Verification" not in project({**b, "verification": ""})
+
+
+def test_the_plan_warns_without_a_verification():
+    plan = {"ok": True, "branch": "main", "commands": ["./up.sh"], "method": "command", "verify": None, "verification": "none"}
+    html = page(f"installPlanHtml({json.dumps(plan)})")
+    assert NO_CHECK in html and html.index("cnote2 warn") < html.index("./up.sh") and "will not be verified" not in html
+    assert "Este projeto não tem verificação" in page(f"installPlanHtml({json.dumps(plan)})", "pt")
+
+
+def test_the_default_in_the_plan():
+    plan = {"ok": True, "branch": "main", "commands": [], "method": "compose", "verification": "default",
+            "verify": {"command": "", "timeout": 120, "default": True}, "expect": {"verify": {"command": ["py", "composecheck.py"]}}}
+    for html in (page(f"installPlanHtml({json.dumps(plan)})"), page(f"verifyPlanHtml({json.dumps({**VPLAN, 'command': '', 'default': True})})")):
+        assert DEFAULT_LINE in html and "composecheck" not in html and "120 s" in html and "data-cp=\"\"" not in html
+
+
+def test_the_plan_of_the_chief_does_not_suggest_a_verify():
+    plan = {"ok": True, "branch": "main", "commands": [], "method": "command", "verification": "self", "verify": None}
+    html = page(f"installPlanHtml({json.dumps(plan)})")
+    assert "restarts the Chief" in html and "projects.json" not in html
+
+
+def test_the_services_are_listed_and_escaped():
+    b = block("verified", default=True, services="«<db>» 1/1 running\n«web» 1/1 running")
+    html = outside_details(project(b))
+    assert "«&lt;db&gt;» 1/1 running" in html and "«web» 1/1 running" in html and "<db>" not in project(b)
+    assert RAN in project(b) and "não prova que a aplicação responde" in project(b, "pt")
+
+
+def test_the_card_without_a_verification():
+    b = {**block("unverified", unchecked=True, can_verify=True), "verification": "none", "verify_example": EXAMPLE}
+    html = card(b, land_state="unverified")
+    assert "The project was installed without a verification." in html and "still to be installed" not in html
+    assert NO_CHECK in html and "curl &lt;x&gt;" in html and "Verify again…" in html
+    assert "O projeto foi instalado sem verificação." in card(b, "pt", "unverified")
+
+
+def test_the_way_back_says_it_passed_only_the_default():
+    html = project(block(back={**BACK, "default": True}))
+    assert "services running (default verification)" in html
+
+
+def test_the_card_shows_the_failure_in_the_page_language():
+    english = "«api» 0/1 up; unhealthy\n«db» 0/1 up; unhealthy\n«web» 0/1 up; unhealthy"
+    portuguese = "«api» 0/1 de pé\n«db» 0/1 de pé\n«<b>» 0/1 de pé"
+    for state, land in (("verify-failed", "verify-failed"), ("failed", "")):
+        b = block(state, output=english, output_pt=portuguese)
+        for show in (lambda lang: card(b, lang, land), lambda lang: project(b, lang)):
+            pt, en = show("pt"), show("en")
+            assert "0/1 de pé" in pt and "unhealthy" not in pt and "&lt;b&gt;" in pt and "<b>»" not in pt
+            assert "unhealthy" in en and "de pé" not in en
+    assert "unhealthy" in card(block(output=english), "pt", "verify-failed")
+
+
+def test_the_new_history_events_are_translated():
+    pt = _pt_dict()
+    assert pt[RAN].endswith("não prova que a aplicação responde") and pt["finished without verification"] == "terminado sem verificação"
+
+
+def test_the_notice_does_not_contradict_or_repeat_the_verification_line():
+    last = block("unverified", unchecked=True, can_verify=True)
+    none = project({**last, "verification": "none", "verify_example": EXAMPLE})
+    assert outside_details(none).count(NO_CHECK) == 1 and "Add this to its install entry" in none
+    own = project({**last, "verification": "own", "verify": "curl x"})
+    assert NO_CHECK not in own and "The last install was not verified." in own
+    assert "A última instalação não foi verificada." in project({**last, "verification": "own", "verify": "curl x"}, "pt")
+
+
+def test_an_invalid_configuration_does_not_say_how_it_installs():
+    html = project({**ins(), "method": "compose", "verification": "", "error": "projects.json cannot be read"})
+    assert "docker compose up" not in html and "projects.json cannot be read" in html

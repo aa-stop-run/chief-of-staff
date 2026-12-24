@@ -123,3 +123,15 @@ def test_a_cut_attempt_kills_its_children(tmp_path):
 def test_a_cut_is_told_in_whole_seconds(limit, cut):
     res, _, _ = go([], timeout=limit, took=60)
     assert res["cut"] == cut
+
+
+def test_a_last_attempt_cut_short_keeps_the_explanation(tmp_path):
+    moment = [0.0]
+    results = [{"rc": 1, "output": "«web» 0/1 up; unhealthy", "cut": 0, "error": ""},
+               {"rc": None, "output": "", "cut": 1, "error": ""}]
+
+    def attempt(argv, cwd, limit):
+        moment[0] += 6 if len(results) == 2 else 1
+        return results.pop(0)
+    res = iv.run(["x"], tmp_path, 10, attempt=attempt, clock=lambda: moment[0], sleep=lambda s: None)
+    assert res == {"ok": False, "output": "«web» 0/1 up; unhealthy", "once": False, "cut": 0} and not results

@@ -36,13 +36,15 @@ class R:
 class Runner:
     """Stands in for subprocess.run for the install step; records every command."""
 
-    def __init__(self, rc=0, out=" Container web-1  Started\n", exc=None):
-        self.rc, self.out, self.exc, self.calls = rc, out, exc, []
+    def __init__(self, rc=0, out=" Container web-1  Started\n", exc=None, config_rc=0):
+        self.rc, self.out, self.exc, self.calls, self.config_rc = rc, out, exc, [], config_rc
 
     def __call__(self, cmd, **kw):
         self.calls.append((cmd, kw))
         if self.exc:
             raise self.exc
+        if cmd[1:] == ["compose", "config", "--quiet"]:     # asked after an `up` that failed: can the file be read?
+            return R(self.config_rc, None, None)
         assert kw["stdin"] == subprocess.DEVNULL and kw["stderr"] == subprocess.STDOUT and "capture_output" not in kw
         kw["stdout"].write(self.out.encode("utf-8"))       # output goes to a file, never to a pipe
         return R(self.rc, None, None)
@@ -439,7 +441,7 @@ def test_a_container_started_from_another_folder_blocks_a_compose_install(proj):
     root, _ = proj
     clash = [{"name": "tracker-app", "folder": "/home/u/docker/tracker-app", "state": "running"}]
     p = install.plan(root, {}, conflicts=lambda path: clash)
-    assert not p["ok"] and any("tracker-app" in x and "/home/u/docker/tracker-app" in x and "install command" in x
+    assert not p["ok"] and any("tracker-app" in x and "/home/u/docker/tracker-app" in x and "install command and a «verify»" in x
                                for x in p["problems"])
     p = install.plan(root, {"command": ["./deploy.sh"], "timeout": 60}, conflicts=lambda path: clash)
     assert p["ok"]                                    # with its own command the project says where it really runs
@@ -885,3 +887,119 @@ def test_a_head_that_moves_while_verifying_again_leaves_the_commit_as_it_was(pro
     ins.verify(root, p, p["expect"])
     last = ins.status(root)["last"]
     assert last["state"] == "moved" and last["moved"] is True and _marks(log, root) == {}
+
+
+# ---------------------------------------------------------------- the default verification
+def _default(root, entry=None):
+    return install.effective(root, entry or {}, "")
+
+
+def test_effective(proj, tmp_path, monkeypatch):
+    root, _ = proj
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    command = {"command": ["./deploy.sh"], "timeout": 60}
+    assert _default(plain)["verification"] == "code"
+    assert _default(root, dict(VERIFY))["verification"] == "own" and _default(root, dict(VERIFY))["verify"] == CHECK
+    got = _default(root)
+    assert got["verification"] == "default" and got["verify"] == install.DEFAULT_VERIFY and got["verify"] is not install.DEFAULT_VERIFY
+    assert got["verify"]["default"] is True and got["verify"]["command"][1].endswith("composecheck.py")
+    assert _default(root, command)["verification"] == "none" and "verify" not in _default(root, command)
+    assert install.effective(root, {}, "broken")["verification"] == "" and "verify" not in install.effective(root, {}, "broken")
+    assert command == {"command": ["./deploy.sh"], "timeout": 60}                       # the entry itself is not touched
+    monkeypatch.setattr(install.home, "APP_ROOT", root)                                 # the Chief's own project
+    assert _default(root)["verification"] == "self" and _default(root, command)["verification"] == "self"
+    assert "verify" not in _default(root) and _default(root, dict(VERIFY))["verification"] == "own"
+
+
+def test_the_default_is_part_of_the_confirmed_plan(proj):
+    root, _ = proj
+    p = install.plan(root, _default(root))
+    assert p["verification"] == "default" and p["verify"] == {"command": "", "timeout": 120, "default": True}
+    assert p["expect"]["verify"]["default"] is True
+    ins = _installer(Runner())
+    with pytest.raises(ValueError, match="changed since the plan"):
+        ins.start(root, install.plan(root, _default(root, dict(VERIFY))), p["expect"])
+
+
+def test_a_default_verification(proj):
+    root, _ = proj
+    log = InstallLog()
+    lines = "«web» 1/1 running"
+    check = Verifier(output=lines)
+    _, last = _run(root, _default(root), verifier=check, log=log)
+    assert check.calls == [(install.DEFAULT_VERIFY["command"], str(root), 120)]
+    assert last["ok"] and last["state"] == "verified" and last["default"] is True and last["services"] == lines
+    assert "Started" in last["output"] and last["unchecked"] is False and log.candidates(root, "")[0]["default"] is True
+    a = _head(root)
+    _next(root, 1)
+    _, last = _run(root, _default(root), verifier=Verifier(ok=False, output="«web» 0/1 up; unhealthy"), log=log)
+    assert last["state"] == "verify-failed" and last["default"] is True and last["services"] == ""
+    assert last["back"]["commit"] == a[:12] and last["back"]["default"] is True
+
+
+def test_an_own_verification_and_none_are_marked_as_such(proj):
+    root, _ = proj
+    _, last = _run(root, _default(root, dict(VERIFY)), verifier=Verifier(output="ok"))
+    assert last["default"] is False and last["services"] == "" and last["unchecked"] is False
+    _, last = _run(root, _default(root, {"command": ["./deploy.sh"], "timeout": 60}))
+    assert last["state"] == "unverified" and last["unchecked"] is True and last["default"] is False
+
+
+def test_verify_again_after_the_default(proj):
+    root, _ = proj
+    log = InstallLog()
+    ins, _ = _run(root, _default(root), verifier=Verifier(), log=log)
+    refused = _again(root, ins, _default(root))
+    assert not refused["ok"] and any("already verified" in x for x in refused["problems"])
+    pl = _again(root, ins, _default(root, dict(VERIFY)))
+    assert pl["ok"], pl["problems"]
+    ins.verify(root, pl, pl["expect"])
+    last = ins.status(root)["last"]
+    assert last["state"] == "verified" and last["default"] is False and last["services"] == ""
+
+
+def test_an_old_unverified_compose_install_can_be_verified_by_default(proj):
+    root, _ = proj
+    ins, _ = _run(root, {})
+    pl = _again(root, ins, _default(root))
+    assert pl["ok"] and pl["command"] == "" and pl["default"] is True and pl["timeout"] == 120
+
+
+def test_can_verify(proj):
+    root, _ = proj
+    ins, done = _run(root, _default(root))
+    own, default = CHECK, install.DEFAULT_VERIFY
+    for state in install.AGAIN:
+        last = {**done, "state": state}
+        assert install.can_verify(last, own, "compose") and install.can_verify(last, default, "compose")
+    assert install.can_verify(done, own, "compose") and not install.can_verify(done, default, "compose")
+    assert not install.can_verify({**done, "default": False}, own, "compose")
+    failed = {**done, "state": "verify-failed"}
+    assert not install.can_verify(failed, own, "") and not install.can_verify(None, own, "compose")
+    assert not install.can_verify(failed, {}, "compose") and not install.can_verify({**failed, "moved": True}, own, "compose")
+    assert not install.can_verify({**done, "state": "failed"}, own, "compose")
+
+
+def test_a_failed_up_of_a_compose_that_cannot_be_read_hides_its_error(proj, tmp_path):
+    root, _ = proj
+    path = tmp_path / "installs.json"
+    ins, last = _run(root, _default(root), runner=Runner(rc=1, out="invalid containerPort: s3cr3t-value", config_rc=1),
+                     log=InstallLog(path))
+    assert last["state"] == "failed" and last["output"] == dockerstack.UNREADABLE.format(1)
+    assert "s3cr3t" not in str(ins.status(root)) and "s3cr3t" not in path.read_text(encoding="utf-8")
+    _, last = _run(root, _default(root), runner=Runner(rc=1, out="no space left"))
+    assert last["output"] == "no space left"
+    command = Runner(rc=1, out="boom", config_rc=1)
+    _, last = _run(root, {"command": ["./deploy.sh"], "timeout": 60}, runner=command)
+    assert last["output"] == "boom" and len(command.calls) == 1
+
+
+def test_verifying_again_forgets_that_there_was_no_way_to_check(proj):
+    root, _ = proj
+    command = {"command": ["./deploy.sh"], "timeout": 60}
+    ins, last = _run(root, _default(root, command))
+    assert last["unchecked"] is True
+    pl = _again(root, ins, _default(root, {**command, **VERIFY}))
+    ins.verify(root, pl, pl["expect"])
+    assert ins.status(root)["last"]["state"] == "verified" and ins.status(root)["last"]["unchecked"] is False

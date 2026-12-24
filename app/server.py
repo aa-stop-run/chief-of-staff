@@ -68,6 +68,7 @@ from i18n import request_lang, translate  # noqa: E402
 from onboarding import Onboarding  # noqa: E402
 from pending import Pending, PendingError  # noqa: E402
 from proposals import ProposalError, Proposals  # noqa: E402
+import composecheck
 import dockerstack  # noqa: E402
 import finish  # noqa: E402
 import install  # noqa: E402
@@ -320,8 +321,35 @@ def _integrate(path, work, branch, expect=None) -> dict:
 
 
 def _install_entry(p: dict) -> tuple[dict, str]:
-    """The project's install command, read from projects.json on every use (a hand edit applies without a restart)."""
-    return install.config_for(chief.home.read_config(chief.HOME), p["name"])
+    """The project's install entry, read from projects.json on every use (a hand edit applies without a restart), with the
+    verification it gets (`install.effective`)."""
+    cfg, err = install.read_config(chief.HOME)
+    entry, why = install.config_for(cfg, p["name"])
+    err = err or why
+    return install.effective(p["path"], entry, err), err
+
+
+def _translated_lines(text: str, lang: str) -> str:
+    return "\n".join(translate(line, lang) for line in text.split("\n"))
+
+
+def _result_text(last: dict, lang: str) -> str:
+    """The output of a result in `lang`. The default verification says one fixed line per service; anything else is one message,
+    and the output of a command of the project's is never taken apart."""
+    text = last.get("output", "")
+    lined = last.get("default") and last.get("state") == "verify-failed"
+    return (_translated_lines if lined else translate)(text, lang)
+
+
+def _shown_result(last: dict, lang: str) -> dict:
+    """The last result for the page. The cards are built in English and cached for every language, so the Portuguese text of
+    the output goes along (`output_pt`) and the page picks."""
+    out = {**last, "output": _result_text(last, lang), "services": _translated_lines(last.get("services", ""), lang),
+           "steps": [translate(s, lang) for s in last.get("steps") or []]}
+    pt = _result_text(last, "pt")
+    if pt != last.get("output", ""):
+        out["output_pt"] = pt
+    return out
 
 
 def install_block(p: dict, lang: str) -> dict | None:
@@ -330,12 +358,12 @@ def install_block(p: dict, lang: str) -> dict | None:
         return None
     entry, err = _install_entry(p)
     st = INSTALLS.status(p["path"])
-    last = st["last"] and {**st["last"], "output": translate(st["last"].get("output", ""), lang),
-                           "steps": [translate(s, lang) for s in st["last"].get("steps") or []]}
-    method, verify = install.method_of(p["path"], entry), entry.get("verify") or {}
-    return {"method": method, "command": shlex.join(entry.get("command") or []),
-            "verify": shlex.join(verify.get("command") or []) if method else "", "verify_timeout": verify.get("timeout"),
-            "can_verify": bool(verify and method and last and last.get("state") in install.AGAIN and not last.get("moved")),
+    last = st["last"] and _shown_result(st["last"], lang)
+    method, verify, kind = install.method_of(p["path"], entry), entry.get("verify") or {}, entry["verification"]
+    return {"method": method, "command": shlex.join(entry.get("command") or []), "verification": kind,
+            "verify": shlex.join(verify.get("command") or []) if method and not verify.get("default") else "",
+            "verify_timeout": verify.get("timeout"), "verify_example": install.VERIFY_EXAMPLE if kind == "none" else "",
+            "can_verify": install.can_verify(st["last"], verify, method),
             "history": INSTALL_LOG.problem(), "error": translate(err, lang), "busy": st["busy"], "phase": st["phase"], "last": last}
 
 
@@ -343,8 +371,11 @@ def _install_done(path: str) -> None:
     """An install ended: the Docker state is read again and, when it worked, the requests it contains are over."""
     STACKS.invalidate(path)
     last = INSTALLS.status(path)["last"] or {}
-    if last.get("ok"):
-        FEATURES.installed(path, last["started"], verified=last["state"] == "verified" if "state" in last else None)
+    if landing.closes(last):
+        if last.get("default"):
+            FEATURES.installed(path, last["started"], verified="default", services=composecheck.names(last.get("services", "")))
+        else:
+            FEATURES.installed(path, last["started"], verified=last["state"] == "verified" if "state" in last else None)
     invalidate_cache()
 
 
@@ -385,6 +416,8 @@ def docker_block(p: dict, lang: str) -> dict | None:
     st = STACKS.status(p["path"])
     if st and st.get("error"):
         st = {**st, "error": translate(st["error"], lang)}
+    if st and st.get("last"):
+        st = {**st, "last": {**st["last"], "output": translate(st["last"].get("output", ""), lang)}}
     return st
 _WORKER_KEYS = ("id", "name", "state", "model", "started", "phase", "request")
 

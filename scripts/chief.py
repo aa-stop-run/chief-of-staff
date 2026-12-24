@@ -886,7 +886,42 @@ def doctor_checks() -> list:
                 "The curation cannot start until it is: use «Trust this folder» in the dashboard, or run `claude` once in that folder and accept the prompt.")
     else:
         add("warn", "Vault", f"{CFG['vault']} (folder not found)", "Fix the path in Settings, or leave it empty to work without a vault.")
+    _doctor_installs(add)
     return out
+
+
+def _doctor_installs(add) -> None:
+    """One warning per project that «Install on this server» can install and has no `verify` of its own."""
+    import install
+    cfg, unreadable = install.read_config(HOME)     # read now, as an install does: CFG may be older than a hand edit
+    if unreadable:
+        add("warn", "Install verification", unreadable, "Until it is fixed, «Install» is refused.")
+        return
+    for p in load_projects():
+        path = p.get("path")
+        if not path or not (Path(path) / ".git").exists():
+            continue
+        entry, err = install.config_for(cfg, p["name"])
+        check = f"Install verification: {p['name']}"
+        kind = install.effective(path, entry, err)["verification"]
+        if err:
+            add("warn", check, err, "Until it is fixed, «Install» is refused.")
+        elif kind == "default":
+            add("warn", check, "only the default one (its services stay up; it does not prove that the application answers)",
+                _verify_hint(cfg, p["name"]))
+        elif kind == "none":
+            add("warn", check, "none: the Chief does not know whether the service started", _verify_hint(cfg, p["name"]))
+
+
+def _verify_hint(cfg: dict, project: str) -> str:
+    """Where to write the `verify`. A second "install" key, or a second entry of the project, would silently replace the first."""
+    import install
+    section, name = cfg.get("install"), json.dumps(project)
+    if not isinstance(section, dict):
+        return f'Add to projects.json: "install": {{{name}: {{{install.VERIFY_EXAMPLE}}}}}'
+    if project not in section:
+        return f'Add inside "install" in projects.json: {name}: {{{install.VERIFY_EXAMPLE}}}'
+    return f"Add to its install entry in projects.json: {install.VERIFY_EXAMPLE}"
 
 
 def cmd_doctor(_):

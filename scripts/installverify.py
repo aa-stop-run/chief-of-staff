@@ -52,7 +52,10 @@ def run(argv: list, cwd, timeout: float, attempt=attempt, clock=time.monotonic, 
             if streak == IN_A_ROW:
                 return {"ok": True, "output": _tail(r["output"]), "once": False, "cut": 0}
         else:
-            streak, failed = 0, r
+            streak = 0
+            # the last attempt may have only a fraction of a second: cut short and mute, it must not erase the explanation
+            if not (failed and r["cut"] and not r["output"].strip() and r["cut"] < ATTEMPT_S):
+                failed = r
         if end - clock() <= GAP_S:
             break
         sleep(GAP_S)

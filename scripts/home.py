@@ -64,6 +64,23 @@ def read_config(home: Path) -> dict:
     return {}
 
 
+CONFIG_UNREADABLE = "projects.json cannot be read: fix it first (nothing was saved)"
+
+
+def read_strict(home: Path) -> "dict | None":
+    """The user's configuration exactly as the file has it, or None when there is no file. For whoever is about to write it (or to
+    act on what it lacks): a file that cannot be read raises ValueError, it never looks like an empty one or like the example."""
+    try:
+        cfg = json.loads(config_path(home).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        raise ValueError(CONFIG_UNREADABLE) from e
+    if not isinstance(cfg, dict):
+        raise ValueError(CONFIG_UNREADABLE)
+    return cfg
+
+
 def schema_version(home: Path) -> int:
     """Version of the data in `home`: 0 for data written before versions existed, CURRENT for a brand-new home."""
     try:

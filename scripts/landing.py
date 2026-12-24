@@ -6,7 +6,8 @@ the project is still to be installed) or "closed" (installed, nothing to install
 KINDS = ("feature", "fix", "maintenance")        # the types that leave a branch to integrate
 INTEGRATE, INSTALL, CLOSED = "integrate", "install", "closed"
 OUTCOMES = {"verify-failed": "finished with the verification failed",      # result of the install -> what ending the request there says
-            "unfinished": "finished without completing the verification"}
+            "unfinished": "finished without completing the verification",
+            "unverified": "finished without verification"}
 
 
 def candidate(f: dict) -> bool:
@@ -20,10 +21,22 @@ def is_open(f: dict) -> bool:
     return f.get("status") not in ("done", "cancelled") or f.get("landing") in (INTEGRATE, INSTALL)
 
 
+def _unchecked(last: dict) -> bool:
+    """Installed by the project's own command with no `verify`: nothing says the service came up."""
+    return last.get("state") == "unverified" and bool(last.get("unchecked"))
+
+
+def closes(last: dict) -> bool:
+    """Does this install close the missing step of the requests it contains?"""
+    return bool(last.get("ok")) and not _unchecked(last)
+
+
 def outcome(f: dict, last: dict | None) -> str:
     """How the verification of the project's last install left this request, when that is for the user to decide: "verify-failed",
-    "unfinished" or "". A request integrated after that install began is not in it: it is simply still to be installed."""
+    "unfinished", "unverified" (there is no way to verify) or "". A request integrated after that install began is not in it: it is simply still to be installed."""
     if f.get("landing") != INSTALL or not last or last.get("state") not in OUTCOMES:
+        return ""
+    if last["state"] == "unverified" and (not _unchecked(last) or last.get("moved")):     # moved: it has to be installed again
         return ""
     return last["state"] if f.get("landed_at", 0) <= last.get("started", 0) else ""
 

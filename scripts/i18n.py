@@ -221,10 +221,10 @@ PAIRS = [
      "nada a instalar: o código está igual a {0} e não há forma de o instalar (sem ficheiro compose nem comando de instalação no projects.json)"),
     ("nothing to install: there is no way to install this project (no compose file and no install command in projects.json)",
      "nada a instalar: não há forma de instalar este projeto (sem ficheiro compose nem comando de instalação no projects.json)"),
-    ("the container {0} already exists, started from another folder ({1}): installing here would collide with it. If the project runs from there, give it an install command in projects.json",
-     "o contentor {0} já existe, arrancado de outra pasta ({1}): instalar aqui chocaria com ele. Se o projeto corre a partir de lá, dá-lhe um comando de instalação no projects.json"),
-    ("the container {0} already exists, started outside docker compose: installing here would collide with it. If the project runs from there, give it an install command in projects.json",
-     "o contentor {0} já existe, arrancado fora do docker compose: instalar aqui chocaria com ele. Se o projeto corre a partir de lá, dá-lhe um comando de instalação no projects.json"),
+    ("the container {0} already exists, started from another folder ({1}): installing here would collide with it. If the project runs from there, give it an install command and a «verify» in projects.json",
+     "o contentor {0} já existe, arrancado de outra pasta ({1}): instalar aqui chocaria com ele. Se o projeto corre a partir de lá, dá-lhe um comando de instalação e um «verify» no projects.json"),
+    ("the container {0} already exists, started outside docker compose: installing here would collide with it. If the project runs from there, give it an install command and a «verify» in projects.json",
+     "o contentor {0} já existe, arrancado fora do docker compose: instalar aqui chocaria com ele. Se o projeto corre a partir de lá, dá-lhe um comando de instalação e um «verify» no projects.json"),
     ("the verification does not run: installing this project only updates the code",
      "a verificação não corre: instalar este projeto só atualiza o código"),
     ("could not start: {0}", "não consegui arrancar: {0}"),
@@ -234,6 +234,8 @@ PAIRS = [
     ("this project has no verification command in projects.json", "este projeto não tem comando de verificação no projects.json"),
     ("installing this project only updates the code: there is nothing to verify", "instalar este projeto só atualiza o código: não há nada a verificar"),
     ("there is no install of this project to verify", "não há nenhuma instalação deste projeto para verificar"),
+    ("projects.json cannot be read: fix it first (nothing is installed or verified until then)",
+     "o projects.json não se lê: corrige-o primeiro (até lá nada é instalado nem verificado)"),
     ("the code changed during the install: install again", "o código mudou durante a instalação: instala de novo"),
     ("the last install was already verified", "a última instalação já foi verificada"),
     ("the last install failed: install again", "a última instalação falhou: instala de novo"),
@@ -295,6 +297,39 @@ PAIRS = [
     ("session not found", "sessão não encontrada"),
     ("this project is not a git repository", "este projeto não é um repositório git"),
     ("give the full remote URL (https://host/owner/repo or git@host:owner/repo)", "indica a URL completa do remote (https://host/dono/repo ou git@host:dono/repo)"),
+    # the default verification of a compose install
+    ("«{0}» not verified: it is run by a provider and has no container",
+     "«{0}» não verificado: é corrido por um provider e não tem contentor"),
+    ("«{0}» {1}/{2} running",
+     "«{0}» {1}/{2} a correr"),
+    ("«{0}» {1}/{2} running, healthy",
+     "«{0}» {1}/{2} a correr, saudável"),
+    ("«{0}» finished with exit code 0, as another service expects",
+     "«{0}» terminou com o código 0, como outro serviço espera"),
+    ("«{0}» {1}/{2} up; exited with code {3}",
+     "«{0}» {1}/{2} de pé; saiu com o código {3}"),
+    ("«{0}» {1}/{2} up; unhealthy",
+     "«{0}» {1}/{2} de pé; healthcheck a falhar"),
+    ("«{0}» {1}/{2} up; state {3}",
+     "«{0}» {1}/{2} de pé; estado {3}"),
+    ("«{0}» {1}/{2} up; a container is missing",
+     "«{0}» {1}/{2} de pé; falta um contentor"),
+    ("«{0}» {1}/{2} up; its health check is still starting",
+     "«{0}» {1}/{2} de pé; o healthcheck ainda está a arrancar"),
+    ("«{0}» {1}/{2} up; running for less than {3} s",
+     "«{0}» {1}/{2} de pé; a correr há menos de {3} s"),
+    ("there is no service to verify",
+     "não há nenhum serviço a verificar"),
+    ("if a service is meant to finish, make the one that needs it depend on it with «service_completed_successfully», or write a «verify» in projects.json",
+     "se um serviço é para terminar, faz o que precisa dele depender dele com «service_completed_successfully», ou escreve um «verify» no projects.json"),
+    ("if a service needs longer to start, write a «verify» with a larger «timeout» (up to 900 s) in projects.json",
+     "se um serviço demora mais a arrancar, escreve um «verify» com um «timeout» maior (até 900 s) no projects.json"),
+    ("docker compose could not read the project (exit code {0}): run «docker compose config --quiet» in its folder to see why",
+     "o docker compose não conseguiu ler o projeto (código de saída {0}): corre «docker compose config --quiet» na pasta dele para veres porquê"),
+    ("Docker did not answer in time",
+     "o Docker não respondeu a tempo"),
+    ("Docker could not list the containers (exit code {0})",
+     "o Docker não conseguiu listar os contentores (código de saída {0})"),
 ]
 
 
@@ -302,7 +337,8 @@ PAIRS = [
 def _compile(en: str):
     parts = re.split(r"\{(\d+)\}", en)
     rx = "".join(re.escape(p) if i % 2 == 0 else f"(?P<g{p}>.*)" for i, p in enumerate(parts))
-    return re.compile(rx, re.S)
+    # a sentence about one service («name» …) is one line: it must never swallow the lines of an output that starts like it
+    return re.compile(rx, 0 if en.startswith("«") else re.S)
 
 
 _EXACT = {en: pt for en, pt in PAIRS if "{" not in en}
