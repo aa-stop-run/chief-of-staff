@@ -2,11 +2,14 @@
 import json
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import atomicio  # noqa: E402
 import chief  # noqa: E402
 import settings  # noqa: E402
 
@@ -292,3 +295,59 @@ def test_add_project_rejects_an_invalid_remote(env):
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     with pytest.raises(ValueError, match="give the full remote URL"):
         chief.add_project(str(repo), remote="https://bad url")
+
+
+# ---------------------------------------------------------------- saving never loses what the file has
+@pytest.mark.parametrize("raw", ['{"roots": [], }', "[]"])
+@pytest.mark.parametrize("path", ["settings", "domain", "project"])
+def test_an_unreadable_config_is_never_overwritten(env, raw, path):
+    tmp, root, _, _ = env
+    new = tmp / "Elsewhere" / "new-app"
+    new.mkdir(parents=True)
+    file = root / "projects.json"
+    file.write_text(raw, encoding="utf-8")
+    before, cfg = file.read_bytes(), chief.CFG
+    with pytest.raises(ValueError, match="cannot be read"):
+        {"settings": lambda: settings.set_clone_hosts(["github.com"]), "domain": lambda: chief._store_domain("Alfa", "x"),
+         "project": lambda: chief.add_project(str(new))}[path]()
+    assert file.read_bytes() == before and chief.CFG == cfg
+    assert not (root / "projects.json.lock").exists()
+
+
+def test_a_missing_config_is_still_created(env):
+    _, root, _, _ = env
+    (root / "projects.json").unlink()
+    settings.set_resume_after_limit(False)
+    assert saved(root)["resume_after_limit"] is False
+
+
+def test_a_busy_lock_is_a_message(env, monkeypatch):
+    _, root, _, _ = env
+    monkeypatch.setattr(chief, "CONFIG_LOCK_WAIT_S", 0.1)
+    before = (root / "projects.json").read_bytes()
+    with atomicio.locked(root / "projects.json"):
+        with pytest.raises(ValueError, match="another process"):
+            settings.set_resume_after_limit(False)
+    assert (root / "projects.json").read_bytes() == before
+
+
+def test_an_error_inside_the_edit_is_not_taken_for_a_busy_lock(env):
+    with pytest.raises(TimeoutError, match="mine"):
+        with chief.config_edit():
+            raise TimeoutError("mine")
+
+
+def test_parallel_saves_keep_both(env, monkeypatch):
+    _, root, _, _ = env
+    write = chief._write_config
+
+    def slow(cfg):                                     # widens the gap between reading and writing
+        time.sleep(0.2)
+        write(cfg)
+    monkeypatch.setattr(chief, "_write_config", slow)
+    ts = [threading.Thread(target=settings.set_clone_hosts, args=(["github.com"],)),
+          threading.Thread(target=settings.set_resume_after_limit, args=(False,))]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert saved(root)["clone_hosts"] == ["github.com"] and saved(root)["resume_after_limit"] is False
+    assert chief.CFG["clone_hosts"] == ["github.com"] and chief.CFG["resume_after_limit"] is False

@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import chief  # noqa: E402
 
 
-SERVER_TESTS = ("test_demo.py", "test_demo_server.py", "test_project_routes.py", "test_review_server.py")   # they start real demo servers
+SERVER_TESTS = ("test_demo.py", "test_demo_server.py", "test_project_routes.py", "test_review_server.py", "test_modelsettings_server.py")   # they start real demo servers
 
 
 def pytest_configure(config):

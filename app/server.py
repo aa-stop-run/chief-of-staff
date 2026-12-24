@@ -49,6 +49,7 @@ import control  # noqa: E402
 import features  # noqa: E402
 import home  # noqa: E402
 import sessions  # noqa: E402
+import modelsettings  # noqa: E402
 import settings  # noqa: E402
 import fanout  # noqa: E402
 import gates  # noqa: E402
@@ -960,6 +961,9 @@ class Handler(BaseHTTPRequestHandler):
             out = settings.set_auto_trust_state(body.get("on"))
             _auto_trust_state()
             return out
+        if action == "models":              # the requests are held first, then the file: what waits is counted and saved in one go
+            with FEATURES.holding():
+                return modelsettings.save(body, effect=lambda before, after: FEATURES.queue_effect(before, after, chief.profile_cached))
         if action == "plan_connect":
             return settings.connect_plan()
         if action == "plan_disconnect":

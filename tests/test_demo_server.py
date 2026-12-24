@@ -179,7 +179,7 @@ def test_the_page_has_the_session_and_costs_dialog_and_no_clock(ro):
 # ---------------------------------------------------------------- the state it serves
 def test_the_state_describes_the_demo_world(ro):
     s = ro.state()
-    assert s["demo"] is True and s["claude_ok"] is True and s["vault"] is True and s["models"] == ["opus", "sonnet", "haiku"]
+    assert s["demo"] is True and s["claude_ok"] is True and s["vault"] is True and s["models"] == ["opus", "sonnet", "haiku", "qwen"]
     assert {p["name"] for p in s["projects"]} == {h for _, h, _, _ in demo.PROJECTS}
     assert len(s["pending"]) == 4 and "updated" not in s or isinstance(s.get("updated"), str)
     assert s["curation"]["running"] is False

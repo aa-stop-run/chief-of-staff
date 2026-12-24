@@ -73,14 +73,10 @@ def read_entry(home, name: str) -> tuple[dict, str]:
     """({command, timeout}, ''), ({}, '') when the project has no test command, or ({}, reason). Strict on purpose: a file that
     cannot be read must not look like «no test command», which would lift the barrier (`home.read_config` falls back to the example)."""
     try:
-        cfg = json.loads(homemod.config_path(home).read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}, ""
-    except (OSError, ValueError):
+        cfg = homemod.read_strict(home)
+    except ValueError:
         return {}, CFG_UNREADABLE
-    if not isinstance(cfg, dict):
-        return {}, CFG_UNREADABLE
-    if "tests" not in cfg:
+    if cfg is None or "tests" not in cfg:
         return {}, ""
     if not isinstance(cfg["tests"], dict):
         return {}, CFG_NOT_OBJECT

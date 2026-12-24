@@ -30,6 +30,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -230,6 +231,24 @@ def check_new_project_path(raw) -> Path:
     return path
 
 
+CONFIG_LOCK_WAIT_S = 5.0
+CONFIG_BUSY = "projects.json is being changed by another process: try again"
+
+
+@contextmanager
+def config_edit():
+    """Hold projects.json while it is read, changed and written: gives the file's content as it is now (the example's when there is no
+    file yet). The caller writes it (`_write_config`) and updates `CFG` inside the `with`. Raises ValueError, with nothing changed,
+    when the file cannot be read or is held by someone else. Not reentrant; whoever also needs the requests' lock takes that first."""
+    with ExitStack() as held:
+        try:
+            held.enter_context(atomicio.locked(home.config_path(HOME), wait_s=CONFIG_LOCK_WAIT_S))
+        except TimeoutError as e:
+            raise ValueError(CONFIG_BUSY) from e
+        fresh = home.read_strict(HOME)
+        yield home.read_config(HOME) if fresh is None else fresh
+
+
 def _write_config(cfg: dict) -> None:
     """projects.json (in the home) with one key per line, LF line endings, written atomically."""
     body = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in cfg.items())
@@ -275,15 +294,21 @@ DEFAULT_PHASE_MODELS = {"qa": "sonnet"}                  # read-only questions a
 _MODEL_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,79}$")
 
 
-def route(phase: str, request_model: str = "", kind: str = "") -> tuple:
+def config_map(key: str, cfg: "dict | None" = None) -> dict:
+    """The section `key` of a configuration (by default the one in effect); anything that is not an object counts as empty."""
+    value = (CFG if cfg is None else cfg).get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def route(phase: str, request_model: str = "", kind: str = "", cfg: "dict | None" = None) -> tuple:
     """(model, effort) for a worker doing `phase` of a request; None means "whatever Claude Code uses".
 
     Model: `phase_models["<kind>:<phase>"]` (e.g. "feature:build": only the implementations) then `phase_models[phase]` win (for a
     pipeline step, after the step's own model: `route_step`), then the model chosen for the request, then a built-in default (only
     read-only questions: Sonnet). A phase set to "" in `phase_models` follows the request. Effort: `phase_efforts[phase]`, else
-    Claude Code's own default. Invalid values are ignored, never passed to the command line."""
-    pm, pe = CFG.get("phase_models"), CFG.get("phase_efforts")
-    pm, pe = (pm if isinstance(pm, dict) else {}), (pe if isinstance(pe, dict) else {})
+    Claude Code's own default. Invalid values are ignored, never passed to the command line. `cfg`: a configuration to ask about
+    instead of the one in effect (`CFG` is never swapped for it: a worker could be launched meanwhile)."""
+    pm, pe = config_map("phase_models", cfg), config_map("phase_efforts", cfg)
     ok = lambda m: bool(m) and isinstance(m, str) and bool(_MODEL_OK.match(m))   # noqa: E731
     keyed = f"{kind}:{phase}"
     if kind and keyed in pm and (ok(pm[keyed]) or pm[keyed] == ""):          # "" follows the request, as for a plain phase
@@ -340,17 +365,16 @@ def tools_for(kind: str, stage: str) -> tuple:
     return _tool_list(entry.get("allow")), _tool_list(entry.get("deny"))
 
 
-def route_step(step: dict, request_model: str = "", kind: str = "") -> tuple:
+def route_step(step: dict, request_model: str = "", kind: str = "", cfg: "dict | None" = None) -> tuple:
     """(model, effort) for a worker doing a pipeline step. Model: the step's own `model` (the pipeline is the more specific
     default), then `phase_models` ("<kind>:<phase>", then the phase), then the request's model, then the built-in default.
     Effort: `phase_efforts` wins, then the step's own `effort`. (A choice made on the request itself wins over all of this:
-    `Features._route_for`.)"""
+    `Features._route_for`.) `cfg` as in `route`."""
     phase = step.get("phase", step.get("id", ""))
-    model, effort = route(phase, request_model, kind)
-    pe = CFG.get("phase_efforts")
+    model, effort = route(phase, request_model, kind, cfg)
     if step.get("model") and _MODEL_OK.match(str(step["model"])):
         model = step["model"]
-    if not (isinstance(pe, dict) and pe.get(phase) in EFFORTS) and step.get("effort") in EFFORTS:
+    if config_map("phase_efforts", cfg).get(phase) not in EFFORTS and step.get("effort") in EFFORTS:
         effort = step["effort"]
     return model, effort
 
@@ -515,6 +539,17 @@ def profile_up(name: str) -> bool:
     return up
 
 
+def profile_cached(name: str) -> "bool | None":
+    """What `profile_up` would say without asking anybody: True without a `health` URL, the cached result while it is fresh, None
+    when there is none. For screens and forecasts; a launch always uses `profile_up`."""
+    url = (model_profiles().get(name) or {}).get("health")
+    if not url:
+        return True
+    with _HEALTH_LOCK:
+        hit = _HEALTH.get(url)
+    return hit[1] if hit and time.time() - hit[0] < HEALTH_TTL_S else None
+
+
 def refresh_health() -> None:
     """Probe, in parallel, every profile `health` URL whose result is older than half its life. The server's ticker calls it
     outside any lock, so resolving a launch only reads the cache (a cold cache still probes once, at most HEALTH_TIMEOUT_S)."""
@@ -531,31 +566,44 @@ def refresh_health() -> None:
             _HEALTH[url] = (time.time(), up)
 
 
-def anthropic_fallback() -> bool:
+def anthropic_fallback(cfg: "dict | None" = None) -> bool:
     """`anthropic_fallback` in projects.json (default true): whether a phase routed to a profile whose whole chain is down may
     run on Anthropic. False: it waits until a profile of its chain answers (Anthropic only runs the phases routed to it)."""
-    return CFG.get("anthropic_fallback") is not False
+    return (CFG if cfg is None else cfg).get("anthropic_fallback") is not False
 
 
-def resolve_profile(model) -> tuple:
+def walk_chain(model, cfg, up) -> tuple:
+    """(target, profiles skipped as down, profile with no answer) for a model: the one walk of a `fallback` chain, used to launch
+    (`resolve_profile`) and to say beforehand what would happen. `up(name)` answers True, False or None (not known): on None the walk
+    stops there and the target, None, means nothing."""
+    profiles = model_profiles()
+    if not (isinstance(model, str) and model in profiles):
+        return model, [], ""
+    skipped, name = [], model
+    while name in profiles and name not in skipped and len(skipped) < MAX_CHAIN:
+        answer = up(name)
+        if answer is None:
+            return None, skipped, name
+        if answer:
+            return name, skipped, ""
+        skipped.append(name)
+        name = profiles[name].get("fallback", "")
+    if not anthropic_fallback(cfg):
+        return False, skipped, ""
+    if name and name not in profiles and name in models():   # a model of the menu (e.g. "sonnet") ends the chain on itself
+        return name, skipped, ""
+    return "", skipped, ""
+
+
+def resolve_profile(model, cfg: "dict | None" = None, up=None) -> tuple:
     """(model to launch, profiles skipped because they are down). A model that is not a profile comes back unchanged. For a
     profile, the first of its `fallback` chain that is up; "" when none is (Anthropic), also when a down profile has no fallback,
     names an unknown profile or the chain loops or grows past MAX_CHAIN. With `anthropic_fallback` off, the chain never ends on
-    Anthropic (neither "" nor a model of the menu): the model is False, meaning «no model can take it now: wait»."""
-    profiles = model_profiles()
-    if not (isinstance(model, str) and model in profiles):
-        return model, []
-    skipped, name = [], model
-    while name in profiles and name not in skipped and len(skipped) < MAX_CHAIN:
-        if profile_up(name):
-            return name, skipped
-        skipped.append(name)
-        name = profiles[name].get("fallback", "")
-    if not anthropic_fallback():
-        return False, skipped
-    if name and name not in profiles and name in models():   # a model of the menu (e.g. "sonnet") ends the chain on itself
-        return name, skipped
-    return "", skipped
+    Anthropic (neither "" nor a model of the menu): the model is False, meaning «no model can take it now: wait». `cfg` and `up`
+    (default `profile_up`) are for forecasts; with an `up` that may not know, the caller must notice its None itself: here the model
+    is then None too."""
+    target, skipped, _ = walk_chain(model, cfg, up or profile_up)
+    return target, skipped
 
 
 def clone_hosts() -> list:
@@ -572,10 +620,10 @@ def clean_domain(raw) -> str:
 
 def _store_domain(name: str, domain: str) -> None:
     global CFG
-    fresh = home.read_config(HOME)
-    domains = {**(fresh.get("domains") or {}), name: domain}
-    _write_config({**fresh, "domains": domains})
-    CFG = {**CFG, "domains": domains}
+    with config_edit() as fresh:
+        domains = {**(fresh.get("domains") or {}), name: domain}
+        _write_config({**fresh, "domains": domains})
+        CFG = {**CFG, "domains": domains}
 
 
 def parse_clone_url(raw) -> tuple[str, str]:
@@ -600,6 +648,7 @@ def clone_project(raw, domain=None) -> dict:
     Never asks for or stores credentials and never pushes; the category is optional."""
     url, name = parse_clone_url(raw)
     domain = clean_domain(domain)
+    home.read_strict(HOME)                   # an unreadable projects.json could not keep the category: refused before anything is made
     dest = Path(CFG["roots"][0]) / name
     if name in CFG["ignore"]:
         raise ValueError("that name is in the ignore list (projects.json)")
@@ -636,9 +685,9 @@ def add_project(raw, domain=None, remote=None) -> dict:
     path = check_new_project_path(raw)
     domain = clean_domain(domain)
     stored = str(path).replace("\\", "/")
-    fresh = home.read_config(HOME)
-    _write_config({**fresh, "extras": [*fresh.get("extras", []), stored]})
-    CFG = {**CFG, "extras": [*CFG["extras"], stored]}
+    with config_edit() as fresh:
+        _write_config({**fresh, "extras": [*fresh.get("extras", []), stored]})
+        CFG = {**CFG, "extras": [*CFG["extras"], stored]}
     _draft_note(path, stored, DRAFT_TEXT["via_dashboard"])
     p = next(p for p in load_projects() if norm(p["path"]) == norm(path))
     if remote:
@@ -677,6 +726,7 @@ def create_project(raw, domain=None) -> dict:
     Inside a root it is listed by itself; a draft in the inbox asks for the project hub. Nothing is pushed or created elsewhere."""
     name = check_new_project_name(raw)
     domain = clean_domain(domain)
+    home.read_strict(HOME)                   # as in clone_project
     roots = CFG.get("roots") or []
     if not roots or not Path(roots[0]).is_dir():
         raise ValueError("the first projects folder in Settings does not exist on this machine: fix it there first")
@@ -1322,9 +1372,9 @@ def launch_sanitizer(prompt, stage):
     """Launch the vault audit: a read-only `claude --bg` started in the folder that holds the throw-away `stage` folders of copies (never
     the vault). The same folder every time, so Claude Code's trust has to be given once."""
     cmd = ["claude", "--bg", "-n", "cos-sanitize", "--permission-mode", "auto", "--plugin-dir", str(workerask.plugin(STATE)), "--settings", BG_NO_ISOLATION, "--disallowedTools=" + ",".join(fixed_deny()), "--", prompt]
-    model = (CFG.get("phase_models") or {}).get("sanitize")
-    if isinstance(model, str) and re.fullmatch(r"[\w.\-\[\]]{1,64}", model):
-        cmd[1:1] = ["--model", model]
+    model, effort = config_map("phase_models").get("sanitize"), config_map("phase_efforts").get("sanitize")
+    model = model if isinstance(model, str) and _MODEL_OK.match(model) else None
+    cmd[1:1] = [*(("--model", model) if model else ()), *(("--effort", effort) if effort in EFFORTS else ())]
     with _LAUNCH_LOCK:
         r = subprocess.run(cmd, cwd=str(Path(stage).parent), capture_output=True, text=True, encoding="utf-8", timeout=120, creationflags=NO_WINDOW)
     m = re.search(r"backgrounded\s*·\s*([0-9a-f]{6,})", r.stdout + r.stderr)

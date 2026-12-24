@@ -122,6 +122,7 @@ def test_install_replaces_exactly_the_functions_that_touch_the_machine(monkeypat
     settings = SimpleNamespace(github_status=None)
     rt = demo.install(chief, settings)
     assert all(callable(getattr(chief, n)) for n in demo.PATCHED_CHIEF) and settings.github_status() == rt.github_status()
+    assert chief._probe("http://127.0.0.1:9/", timeout=1) is False            # the sample profile is off, and no network is used
     assert {s["id"] for s in chief.sessions_checked()} == {"demo007", "demo008"}
 
 
@@ -152,7 +153,7 @@ def test_the_server_starts_in_demo_mode_and_serves_only_sample_data():
         assert html, proc.poll()
         token = re.search(r'const T="([^"]+)"', html).group(1)
         state = json.loads(get(f"http://127.0.0.1:{port}/api/state?t={token}"))
-        assert state["demo"] is True and state["claude_ok"] is True and state["models"] == ["opus", "sonnet", "haiku"]
+        assert state["demo"] is True and state["claude_ok"] is True and state["models"] == ["opus", "sonnet", "haiku", "qwen"]
         assert {p["name"] for p in state["projects"]} == {h for _, h, _, _ in demo.PROJECTS}
         assert len(state["features"]) == 6 and state["earlier_closed"] == 2 and len(state["pending"]) == 4     # the two older done ones are in past sessions
         assert {w["id"]: w["state"] for w in state["workers"]}["demo007"] == "working"
