@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import combine  # noqa: E402
 import junction  # noqa: E402
+import procs  # noqa: E402
 import testslot  # noqa: E402
 from test_integrate import BRANCH, _commit, _g, repo  # noqa: E402,F401
 
@@ -25,7 +26,7 @@ def py(code: str) -> list:
 
 
 def alive(pid: int) -> bool:
-    return junction.process_start(pid) is not None if sys.platform.startswith("linux") else False
+    return procs.process_start(pid) is not None if sys.platform.startswith("linux") else False
 
 
 def until(check, timeout=15.0):
@@ -260,7 +261,7 @@ def test_the_command_gets_a_clean_environment(bench, monkeypatch, tmp_path):
     r = bench.run(py(f"import json, os; json.dump(sorted(os.environ), open({str(out)!r}, 'w'))"))
     names = {n.upper() for n in json.loads(out.read_text(encoding="utf-8"))}
     assert r["state"] == "passed" and "PATH" in names and ("HOME" in names or os.name == "nt")
-    assert not {n for n in names if n.startswith("CHIEF_")} and not names & set(junction.SERVICE_VARS)
+    assert not {n for n in names if n.startswith("CHIEF_")} and not names & set(procs.SERVICE_VARS)
 
 
 def test_the_thread_never_keeps_the_server_alive(repo, home):  # noqa: F811
@@ -412,7 +413,7 @@ def left(bench, proc, **kw):
     """The record a server that died in the middle of a test leaves, with its worktree."""
     dest = bench.dir / "login-1" / "junction"
     combine.run(str(bench.root), [BRANCH], str(dest))
-    return {"run": "r1", "state": "running", "pid": proc.pid, "pid_start": junction.process_start(proc.pid), "worktree": str(dest),
+    return {"run": "r1", "state": "running", "pid": proc.pid, "pid_start": procs.process_start(proc.pid), "worktree": str(dest),
             "owner": 2 ** 22 + 1, "owner_start": "1", **kw}
 
 
@@ -434,7 +435,7 @@ def test_recovery_kills_only_a_confirmed_process(bench, tmp_path):
 def test_recovery_leaves_a_live_server_its_test(bench, tmp_path):
     p = suite_process(tmp_path)
     try:
-        r = left(bench, p, owner=os.getpid(), owner_start=junction.process_start(os.getpid()))
+        r = left(bench, p, owner=os.getpid(), owner_start=procs.process_start(os.getpid()))
         assert junction.recover(r, str(bench.root)) is None
         assert p.poll() is None and Path(r["worktree"]).is_dir()
     finally:
@@ -472,7 +473,7 @@ def test_a_folder_that_cannot_be_removed_is_left_for_the_next_run(bench, monkeyp
 
 @LINUX
 def test_the_start_of_a_process_identifies_it():
-    assert junction.process_start(os.getpid()) and junction.process_start(2 ** 22 + 1) is None
+    assert procs.process_start(os.getpid()) and procs.process_start(2 ** 22 + 1) is None
     p = subprocess.Popen(py("pass"))
-    until(lambda: junction.process_start(p.pid) is None)               # a zombie counts as gone
+    until(lambda: procs.process_start(p.pid) is None)               # a zombie counts as gone
     p.wait()

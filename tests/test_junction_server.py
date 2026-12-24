@@ -15,6 +15,7 @@ for sub in ("scripts", "app", "tests"):
 import chief  # noqa: E402
 import integrate  # noqa: E402
 import junction  # noqa: E402
+import procs  # noqa: E402
 import projectpage  # noqa: E402
 import projectview  # noqa: E402
 from i18n import translate  # noqa: E402
@@ -268,7 +269,7 @@ def test_a_busy_port_leaves_the_running_test_alone(tmp_path):
         home = tmp_path / "home"
         (home / "state").mkdir(parents=True)
         (home / "projects.json").write_text('{"vault": "", "roots": []}', encoding="utf-8")
-        rec = {"run": "r1", "state": "running", "pid": suite.pid, "pid_start": junction.process_start(suite.pid), "worktree": "",
+        rec = {"run": "r1", "state": "running", "pid": suite.pid, "pid_start": procs.process_start(suite.pid), "worktree": "",
                "owner": 2 ** 22 + 1, "owner_start": "1", "into": "main", "into_head": "a", "branch_head": "b"}
         f = {"id": "a-1", "title": "A", "project": "Alfa", "status": "done", "stage": "review", "kind": "feature", "path": str(tmp_path / "none"),
              "history": [], "rev": {}, "worker_id": "", "created": "2026-01-01T00:00:00", "landing": "closed", "junction": rec}

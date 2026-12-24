@@ -79,3 +79,29 @@ def test_the_command_says_how_to_start_when_everything_is_there(monkeypatch, cap
     checks(monkeypatch, FULL)
     chief.cmd_doctor(None)
     assert "Ready. Start the dashboard with: python app/server.py" in capsys.readouterr().out
+
+
+def test_archify_missing_changed_and_ready(monkeypatch, tmp_path):
+    import archify
+    monkeypatch.setattr(chief, "HOME", tmp_path)
+    c = checks(monkeypatch, FULL)["Archify"]
+    assert c["level"] == "warn" and "archify install" in c["hint"] and "not installed" in c["detail"]
+    copy = archify.folder(tmp_path)
+    (copy / "bin").mkdir(parents=True)
+    (copy / "bin" / "archify.mjs").write_text("//\n", encoding="utf-8")
+    c = checks(monkeypatch, FULL)["Archify"]
+    assert c["level"] == "warn" and "archify install" in c["hint"] and "not the pinned version" in c["detail"]
+    monkeypatch.setattr(archify, "TREE_HASH", archify.tree_hash(copy))
+    assert checks(monkeypatch, FULL)["Archify"]["level"] == "ok"
+    c = checks(monkeypatch, {k: FULL[k] for k in ("git", "claude")})          # without Node: that is the Node line's warning
+    assert c["Archify"]["level"] == "ok" and c["Node.js"]["level"] == "warn" and "code analysis" in c["Node.js"]["hint"]
+
+
+def test_chrome_is_only_a_warning(monkeypatch):
+    import archify
+    monkeypatch.setattr(archify, "chrome", lambda: "")
+    c = checks(monkeypatch, FULL)["Chrome (diagrams)"]
+    assert c["level"] == "warn" and "code analysis" in c["hint"]
+    monkeypatch.setattr(archify, "chrome", lambda: "/opt/chrome")
+    c = checks(monkeypatch, FULL)["Chrome (diagrams)"]
+    assert (c["level"], c["detail"]) == ("ok", "/opt/chrome")

@@ -223,3 +223,13 @@ def test_the_cli_reports_where_everything_lives(capsys):
     chief.cmd_home(None)
     out = capsys.readouterr().out
     assert str(chief.ROOT) in out and str(chief.HOME) in out and "schema:" in out
+
+
+def test_the_backup_skips_code_analysis_and_keeps_other_documents(tmp_path):
+    import documents
+    docs = tmp_path / "state" / "documents" / "repo-0a1b2c3d"
+    for rel in (f"{documents.ANALYSIS_DIR}/x.json", f"{documents.ANALYSIS_DIR}/x-1.html", "work/1/repo/a.py", "diagrams/y.html"):
+        (docs / rel).parent.mkdir(parents=True, exist_ok=True)
+        (docs / rel).write_text("x", encoding="utf-8")
+    kept = home.backup(tmp_path, "t") / "state" / "documents" / "repo-0a1b2c3d"
+    assert [p.relative_to(kept).as_posix() for p in kept.rglob("*") if p.is_file()] == ["diagrams/y.html"]
