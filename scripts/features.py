@@ -1176,8 +1176,9 @@ class Features(CheckFlow, JunctionFlow):
             return f
 
     # ---- landing: the card stays until its work is integrated and installed, or the user ends it there (scripts/landing.py) ----
-    def skip_landing(self, fid: str, step: str) -> dict:
-        """The user ends a finished request without its missing step. Nothing is removed from the project's repo."""
+    def skip_landing(self, fid: str, step: str, outcome: str = "") -> dict:
+        """The user ends a finished request without its missing step. Nothing is removed from the project's repo. `outcome`: how the
+        verification of its install went (`landing.outcome`), for the history."""
         with self._lock:
             fs = self._load()
             f = self._get(fs, fid)
@@ -1186,20 +1187,22 @@ class Features(CheckFlow, JunctionFlow):
                 raise FeatureError("this request is not waiting for that step: reload the page")
             self._drop_junction(f)
             f["landing"] = landing.CLOSED
-            self._log(f, "finished without installing" if step == landing.INSTALL else "finished without integrating", f["stage"])
+            ended = landing.OUTCOMES.get(outcome, "finished without installing") if step == landing.INSTALL else "finished without integrating"
+            self._log(f, ended, f["stage"])
             self._save(fs)
             return f
 
-    def installed(self, path: str, started: float) -> int:
+    def installed(self, path: str, started: float, verified: bool | None = None) -> int:
         """The project in `path` was installed by an install that began at `started`: close every request integrated before it.
-        One integrated later is not in what was installed, so it keeps waiting. Returns how many were closed."""
+        One integrated later is not in what was installed, so it keeps waiting. `verified`: did the service
+        answer afterwards (None: not known), for the history. Returns how many were closed."""
         where = _folder_key(path)
         with self._lock:
             fs = self._load()
             hit = [f for f in fs if f.get("landing") == landing.INSTALL and _folder_key(f.get("path")) == where and f.get("landed_at", 0) <= started]
             for f in hit:
                 f["landing"] = landing.CLOSED
-                self._log(f, "installed", f["stage"])
+                self._log(f, {None: "installed", True: "installed, verified", False: "installed, not verified"}[verified], f["stage"])
             if hit:
                 self._save(fs)
             return len(hit)

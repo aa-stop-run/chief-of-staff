@@ -72,3 +72,17 @@ def test_the_card_no_longer_sends_the_user_to_the_project_page_to_install():
 
 def test_the_page_compares_no_status_where_a_card_to_land_would_be_missed():
     assert "filter(f=>!CLOSED.includes(f.status))" not in SRC and "filter(f=>CLOSED.includes(f.status))" not in SRC
+
+
+@pytest.mark.parametrize("state,status", [("verify-failed", "Verification failed"), ("unfinished", "To verify")])
+def test_the_words_after_a_failed_verification(state, status):
+    w = call(f"landWords({js({'landing': 'install', 'land_state': state})})")
+    assert w == {"status": status, "skip": "Finish anyway", "ask": "Finish this request although the installed project was not verified?"}
+    pt = _pt_dict()
+    assert pt["Verification failed"] == "Verificação falhada" and pt["To verify"] == "Por verificar" and pt["Finish anyway"] == "Terminar assim mesmo"
+    assert w["ask"] in pt
+
+
+def test_the_question_before_ending_it_follows_the_whole_card():
+    skip = SRC[SRC.index('if(act==="land-skip")'):][:300]
+    assert "find(x=>x.id===id)" in skip and "landWords({landing:" not in skip

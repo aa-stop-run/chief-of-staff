@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -70,6 +71,7 @@ from proposals import ProposalError, Proposals  # noqa: E402
 import dockerstack  # noqa: E402
 import finish  # noqa: E402
 import install  # noqa: E402
+import installlog  # noqa: E402
 import junction  # noqa: E402
 import landing  # noqa: E402
 import planusage  # noqa: E402
@@ -121,7 +123,7 @@ FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_
                     has_vault=chief.vault_enabled(), session=SESSIONS.current_id, on_launch=chief.tag_worker, limit=chief.worker_limit,
                     route=chief.route, tools=chief.tools_for, live_known=lambda: _live["map"] is not None,
                     route_step=chief.route_step, tools_for_step=chief.tools_for_step,
-                    cleaner=lambda *a: chief.cleanup_request(*a), integrator=lambda *a: chief.integrate_request(*a), pipeline_home=lambda: chief.HOME,
+                    cleaner=lambda *a: chief.cleanup_request(*a), integrator=lambda *a: _integrate(*a), pipeline_home=lambda: chief.HOME,
                     slots=chief.profile_slots, polish=chief.review_polish, resolve=chief.resolve_profile,
                     installable=lambda path: _installable(path),
                     junctions=JUNCTIONS, tests_entry=lambda name: junction.read_entry(chief.HOME, name))
@@ -302,8 +304,19 @@ def _costs_report() -> dict:
 
 GIT_CACHE = projectpage.GitCache()   # git is never run per row per refresh: 60 s per project
 STACKS = dockerstack.Stacks()        # «Docker services»: compose state (10 s cache) and Start/Stop, run by the server
-INSTALLS = install.Installer(other_busy=STACKS.busy, on_done=lambda path: _install_done(path))   # «Install on this server»
+INSTALL_LOG = installlog.InstallLog(chief.STATE / "installs.json")      # the last install and the commits that worked, per folder
+INSTALLS = install.Installer(other_busy=STACKS.busy, on_done=lambda path: _install_done(path), log=INSTALL_LOG,      # «Install on this server»
+                             on_phase=lambda path: invalidate_cache())
 STACKS.blocked = INSTALLS.busy       # Start/Stop wait while the project is being installed
+
+
+def _integrate(path, work, branch, expect=None) -> dict:
+    """The integrator of `Features`. The first merge in a project the Chief never installed keeps the commit before it (also when
+    the push is refused): if the first install then fails its verification, that is what there is to go back to."""
+    res = chief.integrate_request(path, work, branch, expect)
+    if expect is not None and res.get("merged"):
+        INSTALL_LOG.note_before(path, expect.get("head", ""))        # the demo's merge has none
+    return res
 
 
 def _install_entry(p: dict) -> tuple[dict, str]:
@@ -319,8 +332,11 @@ def install_block(p: dict, lang: str) -> dict | None:
     st = INSTALLS.status(p["path"])
     last = st["last"] and {**st["last"], "output": translate(st["last"].get("output", ""), lang),
                            "steps": [translate(s, lang) for s in st["last"].get("steps") or []]}
-    return {"method": install.method_of(p["path"], entry), "command": " ".join(entry.get("command") or []),
-            "error": translate(err, lang), "busy": st["busy"], "last": last}
+    method, verify = install.method_of(p["path"], entry), entry.get("verify") or {}
+    return {"method": method, "command": shlex.join(entry.get("command") or []),
+            "verify": shlex.join(verify.get("command") or []) if method else "", "verify_timeout": verify.get("timeout"),
+            "can_verify": bool(verify and method and last and last.get("state") in install.AGAIN and not last.get("moved")),
+            "history": INSTALL_LOG.problem(), "error": translate(err, lang), "busy": st["busy"], "phase": st["phase"], "last": last}
 
 
 def _install_done(path: str) -> None:
@@ -328,7 +344,7 @@ def _install_done(path: str) -> None:
     STACKS.invalidate(path)
     last = INSTALLS.status(path)["last"] or {}
     if last.get("ok"):
-        FEATURES.installed(path, last["started"])
+        FEATURES.installed(path, last["started"], verified=last["state"] == "verified" if "state" in last else None)
     invalidate_cache()
 
 
@@ -353,6 +369,13 @@ def install_plan(p: dict, lang: str) -> dict:
 def _translated_plan(pl: dict, lang: str) -> dict:
     """A plan of «Integrate» or «Install» with its problems and notes in the page's language."""
     return {**pl, **{k: [translate(x, lang) for x in pl[k]] for k in ("problems", "notes") if k in pl}}
+
+
+def verify_plan(p: dict, lang: str) -> dict:
+    """«Verify again»: only the verification command, on the commit of the last install."""
+    entry, err = _install_entry(p)
+    pl = install.verify_plan(p["path"], entry, err, INSTALLS.status(p["path"])["last"])
+    return {**pl, "problems": [translate(x, lang) for x in pl["problems"]]}
 
 
 def docker_block(p: dict, lang: str) -> dict | None:
@@ -442,7 +465,22 @@ def _with_landing(f: dict) -> dict:
     is being tested, so it does not wait for the user. The stored test stays out: it holds process data (see `_junction_view`)."""
     step = _landing_of(f)
     testing = (f.get("junction") or {}).get("state") in junction.TESTING      # also in «Done»: «Integrate…» stays on that card
-    return {**{k: v for k, v in f.items() if k not in ("landing", "junction")}, **({"landing": step} if step else {}), **({"testing": True} if testing else {})}
+    state = _land_state(f) if step == landing.INSTALL else ""
+    return {**{k: v for k, v in f.items() if k not in ("landing", "junction")}, **({"landing": step} if step else {}), **({"testing": True} if testing else {}),
+            **({"land_state": state} if state else {})}
+
+
+def _land_state(f: dict) -> str:
+    """How the verification of the project's last install left this request (`landing.outcome`); "" while one is running."""
+    st = INSTALLS.status(f["path"])
+    return "" if st["busy"] else landing.outcome(f, st["last"])
+
+
+def _skip_landing(fid: str, step: str) -> dict:
+    """The user ends a request without its missing step. How the verification went is read here, never sent by the page."""
+    f = next((x for x in FEATURES.list() if x["id"] == fid), None) if step == landing.INSTALL else None
+    state = _land_state(f) if f and f.get("path") else ""
+    return FEATURES.skip_landing(fid, step, state) if state else FEATURES.skip_landing(fid, step)
 
 
 def _junction_view(f: dict) -> dict | None:
@@ -863,17 +901,18 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 raise FeatureError(str(e)) from e
             return {"ok": True, "docker": docker_block(p, self._lang)}
-        if parts == ["api", "project", "install"]:         # «Install on this server»: plan first, then the confirmed plan only
+        if parts in (["api", "project", "install"], ["api", "project", "verify"]):      # «Install on this server» and «Verify again»:
+            again = parts[2] == "verify"                                                 # plan first, then the confirmed plan only
             if DEMO:
                 raise FeatureError("installing is disabled in the demo")
             p = find_project(str(body.get("name", "")))
             if p is None or not p.get("path"):
                 raise FeatureError("project not found")
-            pl = install_plan(p, self._lang)
+            pl = verify_plan(p, self._lang) if again else install_plan(p, self._lang)
             if body.get("confirm") is not True:
                 return {"ok": True, "plan": pl}
             try:
-                INSTALLS.start(p["path"], pl, body.get("expect"))
+                (INSTALLS.verify if again else INSTALLS.start)(p["path"], pl, body.get("expect"))
             except ValueError as e:
                 raise FeatureError(str(e)) from e
             return {"ok": True, "install": install_block(p, self._lang)}
@@ -1000,7 +1039,7 @@ class Handler(BaseHTTPRequestHandler):
                   "ask": lambda: FEATURES.ask(fid, str(body.get("question", ""))),
                   "retry": lambda: FEATURES.retry(fid),
                   "cancel": lambda: FEATURES.cancel(fid),
-                  "land-skip": lambda: FEATURES.skip_landing(fid, str(body.get("step", ""))),
+                  "land-skip": lambda: _skip_landing(fid, str(body.get("step", ""))),
                   "kind": lambda: FEATURES.set_kind(fid, str(body.get("kind", ""))),
                   "models": lambda: _set_request_models(fid, body.get("phase_models"))}
         if action in simple:

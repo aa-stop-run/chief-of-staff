@@ -248,6 +248,7 @@ dialog.wide{width:min(1040px,calc(100vw - 28px));max-height:calc(100vh - 40px);o
 .lastmsg b{color:var(--bad);font-weight:600}
 .finish{margin:12px 0 0;padding:10px 14px;border:1px solid var(--line);border-radius:var(--rs);background:var(--panel-2);font-size:13px;overflow-wrap:anywhere}
 .junc{margin:8px 0;padding:8px 10px;border-left:3px solid var(--line);font-size:12.5px;overflow-wrap:anywhere}.junc .pstt{white-space:normal;display:inline-block;max-width:100%;font-size:12px}.junc.warn{border-left-color:var(--warn)}.junc p+p{margin-top:4px}.junc ul{margin:6px 0;padding-left:18px}.junc code{font:12px var(--font-mono)}.jlog{color:var(--mute)}
+.vcmds{margin:6px 0 10px;display:grid;gap:4px}.vcmds span{display:flex;align-items:center;gap:8px}.vcmds code{flex:1;min-width:0;user-select:text;overflow-wrap:anywhere}.vcmds .cp{flex:none;box-sizing:border-box}.vcmds .cp:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .finish p{margin:0}.finish .acts{margin-top:10px}.finish .cmds{display:block;margin:6px 0;font:12px var(--font-mono)}.finish .cmds .cp{display:block;padding:2px 0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
 .kindsw{margin:8px 0 0;font-size:12px;color:var(--mute)}.kindsw select{font:inherit;margin-left:6px}
 .scanrow{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}.scanrow>div{flex:1;min-width:0}
@@ -872,6 +873,34 @@ const PT = {
   "{br} is merged into {into} here, but it was not pushed yet.":"{br} está integrado em {into} nesta máquina, mas ainda não foi enviado.",
   "The last attempt failed: {e}":"A última tentativa falhou: {e}",
   "The last install failed:":"A última instalação falhou:",
+  "installed, verified":"instalado, verificado","installed, not verified":"instalado, não verificado","verified":"verificado",
+  "Verification failed":"Verificação falhada","To verify":"Por verificar","Verifying…":"A verificar…","Finish anyway":"Terminar assim mesmo",
+  "installed, verification not finished":"instalado, verificação por concluir",
+  "result unknown (the install may still be running)":"resultado desconhecido (o install pode ainda estar a correr)",
+  "the code changed during the install: install again":"o código mudou durante a instalação: instala de novo",
+  "finished with the verification failed":"terminado com a verificação falhada","finished without completing the verification":"terminado sem concluir a verificação",
+  "Finish this request although the installed project was not verified?":"Terminar este pedido apesar de o projeto instalado não estar verificado?",
+  "it answered once, but time ran out before the second confirmation":"respondeu bem uma vez, mas o tempo acabou antes da segunda confirmação",
+  "attempt stopped after {n} s":"tentativa cortada aos {n} s","no earlier commit is known":"não há commit anterior conhecido",
+  "There were uncommitted changes during the install: no commit has them.":"Havia alterações por comitar durante a instalação: nenhum commit as tem.",
+  "Commit to go back to:":"Commit para onde voltar:","This undoes {n} commit(s)":"Desfaz {n} commit(s)",
+  "what was there before the Chief's first merge":"o que lá estava antes do primeiro merge do Chief",
+  "Step 1, go back. One line at a time; if one gives an error, stop there.":"Passo 1, voltar atrás. Uma linha de cada vez; se uma der erro, para aí.",
+  "Step 2, return to the branch: right away if the service runs from an image or a copy; if it runs from this folder, only to install the fix, or the broken code comes back.":"Passo 2, regressar ao ramo: já, se o serviço corre de uma imagem ou de uma cópia; se corre desta pasta, só para instalar a correção, senão o código avariado volta.",
+  "Until step 2 the project has a detached HEAD, and «Install» and «Integrate» are refused.":"Até ao passo 2 o projeto fica com o HEAD destacado, e «Instalar» e «Integrar» são recusados.",
+  "Data and migrations do not go back.":"Os dados e as migrações não voltam atrás.",
+  "The Chief does not run these commands and does not know whether you went back.":"O Chief não corre estes comandos e não sabe se voltaste atrás.",
+  "Worked out {t}.":"Calculado {t}.","Installing again is the safer choice.":"Instalar de novo é o mais seguro.",
+  "What will be verified:":"O que vai ser verificado:","It has to succeed twice in a row within {n} s.":"Tem de passar duas vezes seguidas em {n} s.",
+  "Is this commit the one running now?":"É este commit que está a correr agora?",
+  "Then it is verified: it has to succeed twice in a row within {n} s.":"Depois é verificado: tem de passar duas vezes seguidas em {n} s.",
+  "The install will not be verified.":"A instalação não será verificada.",
+  "A «verify» command in its install entry in projects.json would check that the service came up.":"Um comando «verify» na entrada de instalação do projects.json confirmaria que o serviço ficou de pé.",
+  "The history of installs (state/installs.json) could not be read: a commit to go back to may be missing.":"O histórico de instalações (state/installs.json) não se conseguiu ler: pode faltar um commit para onde voltar.",
+  "The history of installs (state/installs.json) could not be saved: it is lost when the Chief restarts.":"O histórico de instalações (state/installs.json) não se conseguiu gravar: perde-se quando o Chief reiniciar.",
+  "Verify again…":"Verificar de novo…","Confirm and verify":"Confirmar e verificar","Verifying the project on this server…":"A verificar o projeto neste servidor…",
+  "The project was installed, but its verification failed.":"O projeto foi instalado, mas a verificação falhou.",
+  "The project was installed, but its verification did not finish.":"O projeto foi instalado, mas a verificação não acabou.",
   "Stop every service of this project? The data is kept.":"Desligar todos os serviços deste projeto? Os dados mantêm-se.",
   "from docker compose in the project folder":"do docker compose na pasta do projeto",
   "Starting the Docker services…":"A ligar os serviços Docker…","Stopping the Docker services…":"A desligar os serviços Docker…",
@@ -1718,12 +1747,19 @@ function dockerView(dk){
   return {state,running,total,busy,canUp:ok&&total>0&&running<total,canStop:ok&&running>0};
 }
 // «Install on this server» on a project page (null: not a git project, or the demo). how: the sentence key for its method.
-function installView(ins,plan){
+function installView(ins,plan,vplan){
   if(!ins)return null;
   const how=ins.method==="compose"?"Rebuilds and restarts it with docker compose up -d --build."
     :ins.method==="command"?"Runs its install command from projects.json:":"No compose file and no install command: it only updates the code.";
-  const busy=ins.busy||null;
-  return {busy,how,canPlan:!busy&&!plan,canGo:!busy&&!!plan&&!!plan.ok};
+  const busy=ins.busy||null,idle=!busy&&!plan&&!vplan;
+  return {busy,how,busyText:ins.phase==="verifying"?"Verifying…":"Installing…",canPlan:idle,canGo:!busy&&!!plan&&!!plan.ok,
+    canVerify:idle&&!!ins.can_verify,canVerifyGo:!busy&&!!vplan&&!!vplan.ok};
+}
+// how an install ended, in words (the server decides the state). A HEAD that moved meanwhile outranks it: nothing is known of the commit
+function installWords(l){
+  if(l.moved)return "the code changed during the install: install again";
+  return {verified:"installed, verified",unverified:"installed, not verified","verify-failed":"Verification failed",
+    unfinished:"installed, verification not finished",unknown:"result unknown (the install may still be running)"}[l.state]||(l.ok?"done":"failed");
 }
 // </routes>
 // <pipelines>
@@ -1852,7 +1888,8 @@ const seenWaiting=fs=>new Set(fs.filter(f=>f.status==="awaiting"||(f.landing&&!f
 const newlyWaiting=(fs,before)=>fs.filter(f=>waits(f)&&!before.has(waitKey(f)));
 // landing: a finished request keeps its card in the main list while its work is still to be integrated or installed (`f.landing`)
 const isOpen=f=>!["done","cancelled"].includes(f.status)||!!f.landing;
-const landWords=f=>f.landing==="install"?{status:"To install",skip:"Finish without installing",ask:"Finish this request without installing the project?"}
+const landWords=f=>f.landing==="install"&&f.land_state?{status:f.land_state==="verify-failed"?"Verification failed":"To verify",skip:"Finish anyway",ask:"Finish this request although the installed project was not verified?"}
+  :f.landing==="install"?{status:"To install",skip:"Finish without installing",ask:"Finish this request without installing the project?"}
   :{status:f.testing?"Testing":"To integrate",skip:"Finish without integrating",ask:"Finish this request without integrating it? Its branch and worktree stay in the project."};
 // «Accept and integrate…»: only on the last phase of a type that leaves a branch to integrate
 const canAcceptAndIntegrate=(f,stages)=>["feature","fix","maintenance"].includes(f.kind||"feature")&&f.status==="awaiting"&&f.stage===stages[stages.length-1];
@@ -2268,6 +2305,40 @@ function pjDocker(dk){
     tt("from docker compose in the project folder"),"",v.total?`${v.running}/${v.total}`:"");
 }
 // what an install will run: the same block on the project page and on a request's card
+// a failed verification: what it said, and the commit to go back to. The commands are only to copy, one by one: nothing here runs them
+function verifyFailHtml(l){
+  const b=l.back,since=x=>agoS(Math.max(0,Date.now()/1000-x)),p=(t,cls)=>`<p${cls?` class="${cls}"`:""}>${esc(t)}</p>`;
+  const cmds=list=>`<div class="vcmds">${list.map(c=>`<span><code>${esc(c)}</code><button type="button" class="btn sm ghost cp" data-cp="${esc(c)}">${esc(tt("Copy"))}</button></span>`).join("")}</div>`;
+  const known={verified:"verified",installed:"installed, not verified",before:"what was there before the Chief's first merge"};
+  return `<div class="junc warn"><b>${esc(tt("Verification failed"))}</b>`
+    +(l.once?p(up1(tt("it answered once, but time ran out before the second confirmation"))):"")
+    +(l.cut?p(up1(tt("attempt stopped after {n} s",{n:l.cut}))):"")
+    +(l.output?`<pre class="pjdkout">${esc(l.output)}</pre>`:"")
+    +(l.dirty?p(tt("There were uncommitted changes during the install: no commit has them.")):"")
+    +(b?`<p>${esc(tt("Commit to go back to:"))} <code>${esc(b.commit)}</code> · ${esc(tt(known[b.state]||b.state))} · ${esc(since(b.at))}${b.undone?" · "+esc(tt("This undoes {n} commit(s)",{n:b.undone})):""}</p>`
+      +p(tt("Step 1, go back. One line at a time; if one gives an error, stop there."))+cmds(b.step1)
+      +p(tt("Step 2, return to the branch: right away if the service runs from an image or a copy; if it runs from this folder, only to install the fix, or the broken code comes back."))+cmds(b.step2)
+      +`<ul>${["Until step 2 the project has a detached HEAD, and «Install» and «Integrate» are refused.","Data and migrations do not go back.",
+        "The Chief does not run these commands and does not know whether you went back."].map(t=>`<li>${esc(tt(t))}</li>`).join("")}</ul>`
+      +p(tt("Worked out {t}.",{t:since(b.computed)}),"jlog")
+      :p(up1(tt("no earlier commit is known"))+"."))+`</div>`;
+}
+// what the last install left for the user to decide or do ("" when nothing, or while something runs)
+function installNoticeHtml(ins){
+  const l=ins.last;
+  if(!l||ins.busy)return "";
+  if(!l.moved&&l.state==="verify-failed")return verifyFailHtml(l);
+  if(!l.moved&&!["unfinished","unknown"].includes(l.state))return "";
+  return `<p class="cnote2 warn">${esc(up1(tt(installWords(l))))}${!l.moved&&l.state==="unknown"?". "+esc(tt("Installing again is the safer choice.")):""}</p>`;
+}
+// «Verify again»: only the verification command, on the commit that was installed
+function verifyPlanHtml(pl){
+  return `<div class="pjinsplan"><b>${esc(tt("What will be verified:"))}</b><span class="cmds">${pl.command?cp(pl.command):""}</span>`
+    +(pl.timeout?`<p class="pjnote">${esc(tt("It has to succeed twice in a row within {n} s.",{n:pl.timeout}))}</p>`:"")
+    +(pl.commit?`<p class="pjnote"><code>${esc(pl.commit)}</code> ${esc(pl.subject||"")}</p><p><b>${esc(tt("Is this commit the one running now?"))}</b></p>`:"")
+    +(pl.unknown?`<p class="cnote2 warn">${esc(tt("Installing again is the safer choice."))}</p>`:"")
+    +((pl.problems||[]).length?`<ul class="cnote2 warn">${pl.problems.map(s=>`<li>${esc(s)}</li>`).join("")}</ul>`:"")+`</div>`;
+}
 function installPlanHtml(pl){
   const li=a=>(a||[]).map(s=>`<li>${esc(s)}</li>`).join("");
   const from=pl.upstream?tt("{n} new commit(s) from {u}",{n:pl.behind,u:pl.upstream}):"";
@@ -2275,27 +2346,35 @@ function installPlanHtml(pl){
     +(pl.upstream?`<p class="pjnote">${esc(pl.behind?from:tt("The code is up to date with {u}.",{u:pl.upstream}))}</p>`:"")
     +((pl.commits||[]).length?`<ul class="cnote2">${li(pl.commits.map(c=>c.sha+" "+c.subject))}</ul>`:"")
     +`<span class="cmds">${(pl.commands||[]).map(c=>cp(c)).join("")}</span>`
+    +(pl.verify?`<p class="pjnote">${esc(tt("Then it is verified: it has to succeed twice in a row within {n} s.",{n:pl.verify.timeout}))}</p><span class="cmds">${cp(pl.verify.command)}</span>`
+      :`<p class="pjnote">${esc(tt("The install will not be verified."))}${pl.method?" "+esc(tt("A «verify» command in its install entry in projects.json would check that the service came up.")):""}</p>`)
     +((pl.notes||[]).length?`<ul class="cnote2">${li(pl.notes)}</ul>`:"")
     +((pl.problems||[]).length?`<ul class="cnote2 warn">${li(pl.problems)}</ul>`:"")+`</div>`;
 }
 function pjInstall(ins){
-  const v=installView(ins,PJ.install);if(!v)return "";
+  const v=installView(ins,PJ.install,PJ.verify);if(!v)return "";
   const li=a=>(a||[]).map(s=>`<li>${esc(s)}</li>`).join("");
-  const pl=PJ.install;
+  const pl=PJ.install,vp=PJ.verify;
   let body=`<p class="pjnote">${esc(tt(v.how))}${ins.method==="command"?` <code>${esc(ins.command)}</code>`:""}</p>`
     +(ins.error?`<ul class="cnote2 warn"><li>${esc(ins.error)}</li></ul>`:"");
-  if(v.busy)body+=`<p class="pjdk"><span class="pstt acc">${esc(tt("Installing…"))}</span></p>`;
+  if(v.busy)body+=`<p class="pjdk"><span class="pstt acc">${esc(tt(v.busyText))}</span></p>`;
+  if(ins.history)body+=`<p class="cnote2 warn">${esc(tt(ins.history==="unreadable"?"The history of installs (state/installs.json) could not be read: a commit to go back to may be missing."
+    :"The history of installs (state/installs.json) could not be saved: it is lost when the Chief restarts."))}</p>`;
+  body+=installNoticeHtml(ins);
   if(pl)body+=installPlanHtml(pl);
+  if(vp)body+=verifyPlanHtml(vp);
   const btns=`<div class="acts">${v.canPlan?`<button class="btn pri" type="button" data-insact="plan">${esc(tt("Install on this server…"))}</button>`:""}`
     +(v.canGo?`<button class="btn pri" type="button" data-insact="go">${esc(tt("Confirm and install"))}</button>`:"")
-    +(pl?`<button class="btn ghost" type="button" data-insact="close">${esc(tt("Close"))}</button>`:"")+`</div>`;
-  const l=ins.last,last=l?`<details class="pjhist"><summary>${esc(tt("Last install"))} · ${esc(tt(l.ok?"done":"failed"))}${l.at?" · "+esc(agoS(Math.max(0,Date.now()/1000-l.at))):""}</summary>`
-    +((l.steps||[]).length?`<ul class="cnote2">${li(l.steps)}</ul>`:"")+`<pre class="pjdkout">${esc(l.output||"")}</pre></details>`:"";
+    +(v.canVerify?`<button class="btn" type="button" data-insact="vplan">${esc(tt("Verify again…"))}</button>`:"")
+    +(v.canVerifyGo?`<button class="btn pri" type="button" data-insact="vgo">${esc(tt("Confirm and verify"))}</button>`:"")
+    +(pl||vp?`<button class="btn ghost" type="button" data-insact="close">${esc(tt("Close"))}</button>`:"")+`</div>`;
+  const l=ins.last,last=l?`<details class="pjhist"><summary>${esc(tt("Last install"))} · ${esc(tt(installWords(l)))}${l.at?" · "+esc(agoS(Math.max(0,Date.now()/1000-l.at))):""}</summary>`
+    +((l.steps||[]).length?`<ul class="cnote2">${li(l.steps)}</ul>`:"")+(l.output?`<pre class="pjdkout">${esc(l.output)}</pre>`:"")+`</details>`:"";
   return pjBlock("install",tt("Install on this server"),body+btns+last,tt("on the machine where this Chief runs"));
 }
 async function installAction(what){
   const name=PJ.data&&PJ.data.header.name;if(!name)return;
-  if(what==="close"){PJ.install=null;paintProject();return;}
+  if(what==="close"){PJ.install=PJ.verify=null;paintProject();return;}
   const b=$("projectView").querySelector(`[data-insact="${what}"]`);if(b)b.disabled=true;
   try{
     if(what==="plan"){const r=await api("/api/project/install",{name});if(PJ.name===name){PJ.install=r.plan;paintProject();}return;}
@@ -2304,7 +2383,13 @@ async function installAction(what){
       if(PJ.name===name&&PJ.data){PJ.install=null;PJ.data.install=r.install;paintProject();}
       toast(tt("Installing the project on this server…"));
     }
-  }catch(err){toast(err.message,true);if(what==="go")PJ.install=null;paintProject();if(b)b.disabled=false;}
+    if(what==="vplan"){const r=await api("/api/project/verify",{name});if(PJ.name===name){PJ.verify=r.plan;paintProject();}return;}
+    if(what==="vgo"&&PJ.verify){
+      const r=await api("/api/project/verify",{name,confirm:true,expect:PJ.verify.expect});
+      if(PJ.name===name&&PJ.data){PJ.verify=null;PJ.data.install=r.install;paintProject();}
+      toast(tt("Verifying the project on this server…"));
+    }
+  }catch(err){toast(err.message,true);if(what==="go")PJ.install=null;if(what==="vgo")PJ.verify=null;paintProject();if(b)b.disabled=false;}
 }
 async function dockerAction(action){
   const b=$("projectView").querySelector(`[data-dkact="${action}"]`),name=PJ.data&&PJ.data.header.name;
@@ -2333,7 +2418,7 @@ function paintProject(){
   swapHtml($("projectView"),html);
 }
 function renderProject(name){
-  if(PJ.name!==name){Object.assign(PJ,{name,data:null,state:"loading",failed:false,open:{},install:null});window.scrollTo(0,0);}
+  if(PJ.name!==name){Object.assign(PJ,{name,data:null,state:"loading",failed:false,open:{},install:null,verify:null});window.scrollTo(0,0);}
   paintProject();refreshProject();
 }
 async function refreshProject(){
@@ -3301,17 +3386,21 @@ function finishHtml(f){
 }
 // the last step on the card: install the project on this machine (the server plans it, the user confirms exactly that plan)
 function landInstallHtml(f,id,skip,follow){
-  const ins=f.install,pl=fui(f.id).iplan,v=installView(ins,pl);if(!v)return "";
-  const l=ins.last,failed=l&&!l.ok&&!v.busy&&!pl;
-  const body=`<p>${tt("✓ Integrated. The project is still to be installed on this server.")}</p>
+  const ins=f.install,pl=fui(f.id).iplan,vp=fui(f.id).vplan,v=installView(ins,pl,vp);if(!v)return "";
+  const l=ins.last,open=pl||vp,failed=l&&(l.state?l.state==="failed":!l.ok)&&!v.busy&&!open;
+  const first={"verify-failed":"The project was installed, but its verification failed.",unfinished:"The project was installed, but its verification did not finish."}[f.land_state]
+    ||"✓ Integrated. The project is still to be installed on this server.";
+  const body=`<p>${esc(tt(first))}</p>
     <p class="pjnote">${esc(tt(v.how))}${ins.method==="command"?` <code>${esc(ins.command)}</code>`:""} ${esc(tt("One install closes this step for every request of the project integrated before it."))}</p>`
     +(ins.error?`<ul class="cnote2 warn"><li>${esc(ins.error)}</li></ul>`:"")
-    +(v.busy?`<p class="pjdk"><span class="pstt acc">${esc(tt("Installing…"))}</span></p>`:"")
+    +(v.busy?`<p class="pjdk"><span class="pstt acc">${esc(tt(v.busyText))}</span></p>`:"")
     +(failed?`<span class="cnote2 warn">${esc(tt("The last install failed:"))}</span><pre class="pjdkout">${esc(l.output||"")}</pre>`:"")
-    +(pl?installPlanHtml(pl):"");
+    +(open?"":installNoticeHtml(ins))+(pl?installPlanHtml(pl):"")+(vp?verifyPlanHtml(vp):"");
   const btn=(v.canPlan?`<button class="btn pri" data-act="land-install" data-id="${id}" type="button">${tt("Install on this server…")}</button>`:"")
     +(v.canGo?`<button class="btn pri" data-act="land-install" data-go="1" data-id="${id}" type="button">${tt("Confirm and install")}</button>`:"")
-    +(pl?`<button class="btn ghost" data-act="land-cancel" data-id="${id}" type="button">${tt("Close")}</button>`:"");
+    +(v.canVerify?`<button class="btn" data-act="land-verify" data-id="${id}" type="button">${tt("Verify again…")}</button>`:"")
+    +(v.canVerifyGo?`<button class="btn pri" data-act="land-verify" data-go="1" data-id="${id}" type="button">${tt("Confirm and verify")}</button>`:"")
+    +(open?`<button class="btn ghost" data-act="land-cancel" data-id="${id}" type="button">${tt("Close")}</button>`:"");
   return `<div class="finish">${body}<div class="acts">${btn}${v.busy?"":skip}${follow}</div></div>`;
 }
 function featCard(f){
@@ -3524,7 +3613,7 @@ async function featClick(e){
     if(done){const left=((S.features||[]).find(x=>x.id===id)||{}).landing==="install";
       toast(left?tt("Integrated. What is left is to install it: see the card."):tt("Integrated."));if(left)followCard(id);}
     return;}
-  if(act==="land-cancel"){delete fui(id).iplan;featHtml="";await load();return;}
+  if(act==="land-cancel"){delete fui(id).iplan;delete fui(id).vplan;featHtml="";await load();return;}
   if(act==="land-install"){                     // the same two clicks as on the project page: the plan, then exactly that plan
     const ui=fui(id),name=((S.features||[]).find(x=>x.id===id)||{}).project;
     document.querySelectorAll(`#feats [data-id="${id}"].btn`).forEach(x=>x.disabled=true);
@@ -3532,6 +3621,14 @@ async function featClick(e){
       if(b.dataset.go==="1"){await api("/api/project/install",{name,confirm:true,expect:ui.iplan.expect});delete ui.iplan;toast(tt("Installing the project on this server…"));}
       else ui.iplan=(await api("/api/project/install",{name})).plan;
     }catch(err){delete ui.iplan;toast(err.message,true);}
+    featHtml="";await load();return;}
+  if(act==="land-verify"){                      // «Verify again»: also the plan first, then exactly that plan
+    const ui=fui(id),name=((S.features||[]).find(x=>x.id===id)||{}).project;
+    document.querySelectorAll(`#feats [data-id="${id}"].btn`).forEach(x=>x.disabled=true);
+    try{
+      if(b.dataset.go==="1"){await api("/api/project/verify",{name,confirm:true,expect:ui.vplan.expect});delete ui.vplan;toast(tt("Verifying the project on this server…"));}
+      else ui.vplan=(await api("/api/project/verify",{name})).plan;
+    }catch(err){delete ui.vplan;toast(err.message,true);}
     featHtml="";await load();return;}
   if(act==="followup"){const src=(S.features||[]).find(x=>x.id===id);if(src)openNewRequest(followUp(src,tt));return;}
   if(act==="cancel"&&!armed(b,tt("Cancel this feature? The running worker will be stopped (its conversation is kept).")))return;
@@ -3557,7 +3654,7 @@ async function featClick(e){
     if(!lastStage&&planNearlyUsed(S.plan))why.push(tt("Your 5-hour allowance is at {p}%: this phase will probably be paused midway.",{p:Math.round(S.plan.windows.five_hour.percent)})
       +(fa.cost&&fa.cost.cost_usd?" "+tt("Estimated cost of this request so far: {c}",{c:"≈ "+fmtMoney(fa.cost.cost_usd)}):""));
     if(why.length&&!armed(b,why.join(" ")))return;}
-  if(act==="land-skip"){if(!armed(b,tt(landWords({landing:b.dataset.step}).ask)))return;body.step=b.dataset.step;delete u.plan;delete u.iplan;}
+  if(act==="land-skip"){const lf=(S.features||[]).find(x=>x.id===id)||{};if(!armed(b,tt(landWords({...lf,landing:b.dataset.step}).ask)))return;body.step=b.dataset.step;delete u.plan;delete u.iplan;delete u.vplan;}
   if(act==="models"){body.phase_models={...((u.pm||{}).sel||{})};}
   if(act==="ask"){body.question=(u.ask||"").trim();if(!body.question){toast(tt("Write a question first."),true);return;}}
   document.querySelectorAll(`#feats [data-id="${id}"].btn,#featsDone [data-id="${id}"].btn`).forEach(x=>x.disabled=true);
