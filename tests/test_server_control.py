@@ -70,7 +70,8 @@ def test_the_demo_refuses_a_restart_because_it_deletes_its_folder_when_it_stops(
         srv.proc.wait(15)
 
 
-def test_restart_brings_a_normal_server_back_without_a_window(tmp_path):
+def test_restart_brings_a_normal_server_back_without_a_window(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVOCATION_ID", "0123456789abcdef")                                       # pytest itself may run under systemd: the test server does not
     home = tmp_path / "home"
     srv = DemoServer(tmp_path, mode_args=("--home", str(home)))                                   # a real server on a throw-away data folder
     port = srv.port

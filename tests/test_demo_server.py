@@ -32,7 +32,9 @@ class DemoServer:
     def __init__(self, tmp_path: Path, mode_args=("--demo",), env=None):
         self.port = free_port()
         self.dir = tmp_path / "demo-world"
-        env = {**__import__("os").environ, "CHIEF_DEMO_DIR": str(self.dir), **(env or {})}
+        # an inherited INVOCATION_ID would make the server think systemd restarts it; a test that wants that passes it in `env`
+        inherited = {k: v for k, v in __import__("os").environ.items() if k != "INVOCATION_ID"}
+        env = {**inherited, "CHIEF_DEMO_DIR": str(self.dir), **(env or {})}
         self.proc = subprocess.Popen([sys.executable, str(ROOT / "app" / "server.py"), *mode_args, "--port", str(self.port)], env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         self.token = None
