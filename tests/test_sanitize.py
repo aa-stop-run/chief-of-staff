@@ -258,3 +258,81 @@ def test_a_finding_that_is_not_about_a_note_cannot_be_sent_and_a_secret_is_never
     env.s.start(force=True)
     env.finish([remote_finding() | {"replace": None, "evidence": ["facts/Alfa.json: remote is origin"], "detail": "ver 10.0.0.5"}])
     assert env.s.status()["last"]["ok"] is False                                    # a secret in the findings refuses the whole file already
+
+
+ALFA = "Projetos/Alfa.md"
+
+
+def audited(env, pairs, body="Linha um.\nLinha dois.\nLinha tres.\n"):
+    """A run whose worker leaves one finding per (old, new) about the same note; returns {old: finding id}."""
+    p = env.vault / ALFA
+    p.write_text(p.read_text(encoding="utf-8") + body, encoding="utf-8")
+    env.s.start(force=True)
+    env.finish([{"kind": "stale", "severity": "medium", "note": ALFA, "quote": old, "evidence": ["facts/Alfa.json"],
+                 "replace": {"old": old, "new": new}} for old, new in pairs])
+    return {f["replace"]["old"]: f["id"] for f in env.s._load()["findings"] if f["layer"] == "audit"}
+
+
+def stored(env, fid):
+    return next((f for f in env.s._load()["findings"] if f["id"] == fid), None)
+
+
+@pytest.mark.parametrize("order", [("Linha um.", "Linha dois."), ("Linha dois.", "Linha um."), ("Linha um.", "Linha dois.", "Linha tres."), ("Linha tres.", "Linha um.", "Linha dois.")])
+def test_several_findings_about_one_note_apply_one_after_the_other(env, order):
+    ids = audited(env, [(old, old.upper()) for old in order])
+    for old in order:
+        env.s.apply(ids[old])
+    text = vc.read_note(env.vault, ALFA)
+    assert all(old.upper() in text and old not in text for old in order)
+    assert not [f for f in env.s.status()["findings"] if f["note"] == ALFA]
+    assert env.s._load()["ledger"][ALFA]["hash"] == vc.sha(text)
+
+
+@pytest.mark.parametrize("first_new", ["Outra coisa.", "Linha um. Linha dois. Linha dois."])
+def test_a_finding_whose_text_is_no_longer_there_once_is_withdrawn_and_the_note_checked_again(env, first_new):
+    ids = audited(env, [("Linha um. Linha dois.", first_new), ("Linha dois.", "2")], body="Linha um. Linha dois.\n")
+    env.s.apply(ids["Linha um. Linha dois."])
+    assert first_new in vc.read_note(env.vault, ALFA)
+    assert stored(env, ids["Linha dois."]) is None and ALFA not in env.s._load()["ledger"]
+    assert env.s.start(force=True)["launched"] and ALFA in env.s._load()["run"]["verify"]
+
+
+def test_an_edit_by_somebody_else_between_two_applies_is_still_refused(env):
+    ids = audited(env, [("Linha um.", "1"), ("Linha dois.", "2")])
+    env.s.apply(ids["Linha um."])
+    p = env.vault / ALFA
+    p.write_text(p.read_text(encoding="utf-8") + "edited in Obsidian\n", encoding="utf-8")
+    before = p.read_text(encoding="utf-8")
+    with pytest.raises(sz.SanitizeError, match="changed"):
+        env.s.apply(ids["Linha dois."])
+    assert p.read_text(encoding="utf-8") == before
+
+
+def test_a_finding_made_on_an_older_text_keeps_its_old_hash(env):
+    ids = audited(env, [("Linha um.", "1"), ("Linha dois.", "2")])
+    s = env.s._load()
+    next(f for f in s["findings"] if f["id"] == ids["Linha dois."])["base_hash"] = "older"
+    env.s._save(s)
+    env.s.apply(ids["Linha um."])
+    assert stored(env, ids["Linha dois."])["base_hash"] == "older"
+
+
+def test_applying_leaves_other_notes_and_findings_without_a_replacement_alone(env):
+    env.s.start(force=True)
+    env.finish([remote_finding(), {**remote_finding(), "quote": "# Alfa", "replace": None},
+                {**remote_finding(), "note": "Projetos/Alfa/Estado.md", "quote": "A porta é 8780.", "replace": {"old": "A porta é 8780.", "new": "A porta é 1."}}])
+    target, *others = [f for f in env.s._load()["findings"] if f["layer"] == "audit"]
+    env.s.apply(target["id"])
+    assert len(others) == 2 and [stored(env, f["id"]) for f in others] == others
+
+
+def test_two_projects_missing_from_the_index_are_added_one_after_the_other(env):
+    (env.vault / "00-Index.md").write_text("- [[Other]]\n", encoding="utf-8")
+    (env.vault / "Projetos" / "Beta.md").write_text(HUB.format(local=env.repo), encoding="utf-8")
+    env.s.refresh_structure()
+    ids = [f["id"] for f in env.s._load()["findings"] if f["note"] == "00-Index.md"]
+    assert len(ids) == 2
+    for fid in ids:
+        env.s.apply(fid)
+    index = (env.vault / "00-Index.md").read_text(encoding="utf-8")
+    assert "- [[Alfa]]" in index and "- [[Beta]]" in index
