@@ -387,6 +387,19 @@ class Sanitizer:
             self._save(s)
             return {"draft": path.name}
 
+    def _rebase(self, s: dict, applied: dict, text: str, new_hash: str) -> None:
+        """The Chief's own change to a note must not refuse the note's other open findings made on the same text: each one whose `old` still
+        occurs once in `text` moves to `new_hash`; the others are withdrawn and the note leaves the ledger, so the next check looks at it."""
+        out = []
+        for f in s["findings"]:
+            if f["status"] != "open" or f["note"] != applied["note"] or not f.get("replace") or f.get("base_hash") != applied["base_hash"]:
+                out.append(f)
+            elif text.count(f["replace"]["old"]) == 1:
+                out.append({**f, "base_hash": new_hash})
+            else:
+                s["ledger"].pop(f["note"], None)
+        s["findings"] = out
+
     def apply(self, fid: str) -> dict:
         """Apply a finding's exact replacement to the note: checkpoint commit, the change, a result commit, a line in wiki/log.md."""
         with self._lock:
@@ -407,12 +420,14 @@ class Sanitizer:
                 s["findings"] = [x for x in s["findings"] if x["id"] != fid]
                 self._save(s)
                 raise SanitizeError(str(e)) from e
+            text = vaultcheck.read_note(self.vault, f["note"])
             vaultcheck.log_entry(self.vault, "vault sanitizer: 1 note fixed", [f["note"]])
             ok, info = self._commit(self.vault, f"vault sanitizer: {f['note']} ({f['kind']})")
             f["status"] = "applied"
             if f["note"] in s["ledger"]:
                 s["ledger"][f["note"]]["hash"] = new_hash
             s["findings"] = [x for x in s["findings"] if x["id"] != fid]
+            self._rebase(s, f, text, new_hash)             # after the ledger's new hash: it may take the note out of the ledger
             self._save(s)
             return {"note": f["note"], "commit": info if ok else ""}
 
