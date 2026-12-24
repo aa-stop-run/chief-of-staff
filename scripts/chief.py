@@ -15,6 +15,7 @@
   python scripts/chief.py revise <request> --comment "..."
   python scripts/chief.py ask <request> "question"
   python scripts/chief.py cancel <request>
+  python scripts/chief.py archify install <folder>   # the audited copy of Archify, for the projects' code analysis
 """
 import argparse
 import json
@@ -33,6 +34,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import archify
 import atomicio
 import control
 import finish
@@ -918,7 +920,14 @@ def doctor_checks() -> list:
     add("ok" if gh_v else "warn", "GitHub CLI (gh)", gh_v or "not found",
         "" if gh_v else "Optional (cloning private repos, showing the GitHub account): https://cli.github.com")
     node_v = _first_line(["node", "--version"]) if shutil.which("node") else None
-    add("ok" if node_v else "warn", "Node.js", node_v or "not found", "" if node_v else "Optional, only for running the tests: https://nodejs.org")
+    add("ok" if node_v else "warn", "Node.js", node_v or "not found", "" if node_v else "Optional: running the tests and the code analysis: https://nodejs.org")
+    why = archify.problem(HOME)
+    bad = why in (archify.MISSING, archify.CHANGED)          # without Node it is the line above that says so
+    add("warn" if bad else "ok", "Archify", why.split(":")[0] if bad else f"{archify.VERSION} (the pinned copy)",
+        "Optional, for the code analysis on a project's page: python scripts/chief.py archify install <folder of the audited copy>" if bad else "")
+    browser = archify.chrome()
+    add("ok" if browser else "warn", "Chrome (diagrams)", browser or "not found",
+        "" if browser else "Optional, only for diagrams: the code analysis works without it. Install Chrome, or set CHROME_PATH.")
     try:
         import pytest  # noqa: F401
         add("ok", "pytest", "installed")
@@ -1121,6 +1130,13 @@ def cmd_session(a):
 
 def _ledger_data() -> dict:
     return usage.Ledger(STATE / "usage.json").load()
+
+
+def cmd_archify(a):
+    try:
+        print(f"Archify {archify.VERSION} is installed in {archify.install(HOME, a.folder)}")
+    except archify.ArchifyError as e:
+        sys.exit(f"not installed: {e}")
 
 
 def cmd_home(_):
@@ -1592,6 +1608,10 @@ def main():
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("home", help="where the application and the user's data live").set_defaults(f=cmd_home)
     sp.add_parser("doctor", help="check the dependencies and the configuration").set_defaults(f=cmd_doctor)
+    ar = sp.add_parser("archify", help="install the audited copy of Archify (the code analysis on a project's page)")
+    ar.add_argument("action", choices=("install",))
+    ar.add_argument("folder", help="the folder with SKILL.md and bin/")
+    ar.set_defaults(f=cmd_archify)
     c = sp.add_parser("costs", help="estimated AI cost per work session, project and model")
     c.add_argument("--project")
     c.add_argument("--json", action="store_true")

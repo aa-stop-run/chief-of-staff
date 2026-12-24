@@ -9,7 +9,7 @@ import time
 
 from dockerstack import _tail
 from integrate import _last_line
-from junction import _kill_group
+from procs import kill_group
 
 GAP_S = 3            # between two attempts
 ATTEMPT_S = 10       # the longest one attempt may take
@@ -31,7 +31,7 @@ def attempt(argv: list, cwd, limit: float) -> dict:
             rc = proc.wait(limit)
         except subprocess.TimeoutExpired:
             rc, cut = None, limit
-            _kill_group(proc.pid, 0)                   # before the process is reaped: its group still exists
+            kill_group(proc.pid, 0)                   # before the process is reaped: its group still exists
             proc.wait()
         log.seek(0, os.SEEK_END)
         log.seek(max(0, log.tell() - READ_BYTES))

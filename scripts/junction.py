@@ -17,7 +17,6 @@ import hashlib
 import json
 import os
 import secrets
-import signal
 import subprocess
 import sys
 import threading
@@ -31,6 +30,7 @@ import projcommand
 import testnumbers
 import testslot
 from integrate import _git
+from procs import LINUX, clean_env, end_left, kill_group, owner_alive, process_start
 from projectview import redact
 
 TEST_TIMEOUT, MAX_TEST_TIMEOUT = 3600, 7200
@@ -38,13 +38,10 @@ TESTING = ("preparing", "waiting", "running")
 IGNORABLE = ("failed", "not-run", "cancelled")          # results the user may integrate in spite of
 FINAL = ("passed", *IGNORABLE, "conflict")
 FOLDER = "junction"
-LINUX = sys.platform.startswith("linux")
 STEP_S = 0.2                    # how soon the end of the suite, or a cancel, is noticed
 LOG_HEAD = 200                  # lines of the log looked at for «could not start the command»
 NOT_STARTED = "[testslot] could not start the command:"
 PRIVATE = ("pid", "pid_start", "worktree", "owner", "owner_start")      # only for `recover`: never on the page
-# what a service manager sets for the server itself: a suite that sees them may behave as if it were the service
-SERVICE_VARS = ("INVOCATION_ID", "JOURNAL_STREAM", "SYSTEMD_EXEC_PID", "MANAGERPID", "NOTIFY_SOCKET", "MEMORY_PRESSURE_WATCH", "MEMORY_PRESSURE_WRITE")
 
 CFG_UNREADABLE = "projects.json cannot be read: fix it before integrating"
 CFG_NOT_OBJECT = "the tests entry in projects.json must be an object with one entry per project"
@@ -153,69 +150,7 @@ def view(rec: "dict | None", now: dict, entry: dict, error: str) -> "dict | None
     return {**out, "stale": stale, "config_error": error}
 
 
-# ---------------------------------------------------------------- processes
-def _proc_stat(pid) -> list:
-    """The fields of /proc/<pid>/stat after the name (which may hold spaces and parentheses); [] when it cannot be read."""
-    try:
-        with open(f"/proc/{int(pid)}/stat", "rb") as f:
-            stat = f.read()
-        return stat[stat.rindex(b")") + 2:].decode("ascii").split()
-    except (OSError, ValueError, TypeError):
-        return []
-
-
-def process_start(pid) -> "str | None":
-    """When a process started, which with its pid identifies it (a pid alone is reused). None without /proc, for a process that
-    does not exist and for one that has ended and only waits for its parent."""
-    f = _proc_stat(pid) if LINUX else []
-    return f[19] if len(f) > 19 and f[0] != "Z" else None           # field 22 of the file; the name was the 2nd
-
-
-def _group_alive(pid: int) -> bool:
-    if LINUX:
-        for p in os.listdir("/proc"):
-            f = _proc_stat(p) if p.isdigit() else []
-            if len(f) > 2 and f[2] == str(pid) and f[0] != "Z":
-                return True
-        return False
-    try:
-        os.killpg(pid, 0)
-        return True
-    except OSError:
-        return False
-
-
-def _signal_group(pid: int, sig) -> None:
-    try:
-        os.killpg(pid, sig)
-    except OSError:
-        pass
-
-
-def _kill_group(pid: int, after_s: float) -> None:
-    """End a process started in its own session and everything it started there: politely, then for good."""
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return
-    if not _group_alive(pid):
-        return
-    _signal_group(pid, signal.SIGTERM)
-    end = time.monotonic() + after_s
-    while time.monotonic() < end:
-        if not _group_alive(pid):
-            return
-        time.sleep(0.05)
-    _signal_group(pid, signal.SIGKILL)
-    end = time.monotonic() + after_s
-    while _group_alive(pid) and time.monotonic() < end:
-        time.sleep(0.05)
-
-
-def clean_env(env=None) -> dict:
-    """The server's environment without what belongs to the service or to the Chief."""
-    return {k: v for k, v in (os.environ if env is None else env).items() if k.upper() not in SERVICE_VARS and not k.upper().startswith("CHIEF_")}
-
-
+# ---------------------------------------------------------------- start-up
 def _is_junction(path) -> bool:
     name = Path(path).name if path else ""
     return name == FOLDER or name.startswith(FOLDER + "-")
@@ -224,15 +159,12 @@ def _is_junction(path) -> bool:
 def recover(rec: dict, repo, kill_after_s: float = 5.0) -> "dict | None":
     """A test found half-way at start-up: end what is left of it and say it did not run. None, touching nothing, when the server
     that started it is still alive (a second Chief on the same folder with another port)."""
-    owner_start = rec.get("owner_start")
-    if owner_start and process_start(rec.get("owner")) == owner_start:
+    if owner_alive(rec):
         return None
     patch = {"state": "not-run", "reason": "restart", "ended": time.time()}
-    pid = rec.get("pid")
-    if pid and not LINUX:                                   # the process cannot be told from another with the same pid
+    if rec.get("pid") and not LINUX:                        # the process cannot be told from another with the same pid
         return {**patch, "detail": "orphan"}
-    if pid and rec.get("pid_start") and process_start(pid) == rec["pid_start"]:
-        _kill_group(int(pid), kill_after_s)
+    end_left(rec, kill_after_s)
     if _is_junction(rec.get("worktree")):
         combine.remove(str(repo), rec["worktree"])
     return patch
@@ -316,7 +248,7 @@ class Junctions:
             patch = {"state": "not-run", "reason": "internal", "detail": type(e).__name__}
         try:
             if run.pid:
-                _kill_group(run.pid, self._kill_after_s)          # what the suite left running, or all of it when it was stopped
+                kill_group(run.pid, self._kill_after_s)          # what the suite left running, or all of it when it was stopped
             self._clean(run)
         except Exception:  # noqa: BLE001
             traceback.print_exc(file=sys.stderr)
@@ -383,7 +315,7 @@ class Junctions:
         known = self._tell(run, {"state": "waiting", "pid": proc.pid, "pid_start": process_start(proc.pid) or "", "log": str(log)})
         stopped = self._watch(run, proc, dest) if known else {}
         if stopped is not None:
-            _kill_group(proc.pid, self._kill_after_s)
+            kill_group(proc.pid, self._kill_after_s)
             try:
                 proc.wait(5)
             except subprocess.TimeoutExpired:
