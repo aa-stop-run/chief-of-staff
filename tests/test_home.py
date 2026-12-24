@@ -223,3 +223,15 @@ def test_the_cli_reports_where_everything_lives(capsys):
     chief.cmd_home(None)
     out = capsys.readouterr().out
     assert str(chief.ROOT) in out and str(chief.HOME) in out and "schema:" in out
+
+
+# ---------------------------------------------------------------- reading before a save: strict
+def test_read_strict_tells_missing_from_unreadable(tmp_path):
+    assert home.read_strict(tmp_path) is None
+    home.config_path(tmp_path).write_text('{"a": 1}', encoding="utf-8")
+    assert home.read_strict(tmp_path) == {"a": 1}
+    for raw in (b'{"a": 1,}', b"[]", b"null", b'{"a": "\xff\xfe"}'):
+        home.config_path(tmp_path).write_bytes(raw)
+        with pytest.raises(ValueError) as e:
+            home.read_strict(tmp_path)
+        assert str(e.value) == home.CONFIG_UNREADABLE, raw

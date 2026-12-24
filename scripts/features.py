@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import traceback
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -1323,14 +1324,15 @@ class Features(CheckFlow, JunctionFlow):
         """When and in which work session a request was closed (finished or cancelled)."""
         return {"at": _now(), "session": self._session_id()}
 
-    def _route_for(self, f: dict, phase: str) -> tuple:
+    def _route_for(self, f: dict, phase: str, cfg=None) -> tuple:
         """(model, effort) the routing gives one phase of a request (by default the request's own model and Claude Code's
-        default effort, which is what every phase used before)."""
+        default effort, which is what every phase used before). `cfg`: a configuration to ask about instead of the one in effect."""
+        given = {} if cfg is None else {"cfg": cfg}
         step = None if phase == "qa" else self._step_by_phase(f, phase)
         if self._route_step and step:
-            model, effort = self._route_step(step, f["model"] or "", f.get("kind", "feature"))
+            model, effort = self._route_step(step, f["model"] or "", f.get("kind", "feature"), **given)
         else:
-            model, effort = self._route(phase, f["model"] or "") if self._route else (f["model"] or None, None)
+            model, effort = self._route(phase, f["model"] or "", **given) if self._route else (f["model"] or None, None)
         # The user's choice on this request wins over every default; «Ask the worker» follows the one for the current phase.
         chosen = (f.get("phase_models") or {}).get(f.get("stage") if phase == "qa" else phase)
         return (chosen or model), effort
@@ -1348,18 +1350,67 @@ class Features(CheckFlow, JunctionFlow):
                    and g.get("profile") == model)          # a request sitting at a usage limit uses nothing
         return busy >= cap
 
-    def _resolve_model(self, f: dict, model) -> tuple:
+    def _resolve_model(self, f: dict, model, cfg=None, up=None) -> tuple:
         """(model to launch, profiles skipped because their server is down). A profile whose chain is all down falls back to
         Anthropic: the request's own model (resolved too, so a request on a down profile gets Claude Code's default). False: no
-        model can take it now (the resolver allows no fallback to Anthropic); the phase waits."""
+        model can take it now (the resolver allows no fallback to Anthropic); the phase waits. `cfg` and `up` (what says whether a
+        profile is on) are for forecasts, see `queue_effect`."""
         if not (self._resolve and model):
             return model, []
-        target, skipped = self._resolve(model)
+        given = {k: v for k, v in (("cfg", cfg), ("up", up)) if v is not None}
+        target, skipped = self._resolve(model, **given)
         if target is False:
             return False, skipped
         if target == "":
-            target = (self._resolve(f["model"])[0] if f.get("model") else None) or None
+            target = (self._resolve(f["model"], **given)[0] if f.get("model") else None) or None
         return target, skipped
+
+    # ---- what a change of the configuration would do to the phases that are waiting ----
+    @contextmanager
+    def holding(self):
+        """Keep every request as it is while something is decided about them (e.g. saving the routing). The configuration's file lock
+        is always taken inside this one, never the other way round."""
+        with self._lock:
+            yield
+
+    def _destination(self, f: dict, stage: str, cfg: dict, up) -> tuple:
+        """(routed model, where it ends up, profile with no known state) for a waiting phase under `cfg`. With a profile in the third
+        place the second means nothing: `_resolve_model` cannot tell «not known» from Claude Code's own model (both None)."""
+        unchecked = []
+
+        def ask(name):
+            answer = up(name)
+            if answer is None:
+                unchecked.append(name)
+            return answer
+        routed = self._route_for(f, stage, cfg)[0]
+        target, _ = self._resolve_model(f, routed, cfg, ask)
+        return routed, target, unchecked[0] if unchecked else ""
+
+    def queue_effect(self, before: dict, after: dict, up) -> list:
+        """The waiting phases that would end up somewhere else if the configuration changed from `before` to `after`: [{"id", "to",
+        "unknown"}]. `to`: a model, None (Claude Code's own) or False (it waits); with `unknown`, the profile whose state `up` does not
+        know. Only reads; each profile is asked about once, so both sides see the same servers."""
+        seen = {}
+
+        def snapshot(name):
+            if name not in seen:
+                seen[name] = up(name)
+            return seen[name]
+        switched = (before.get("anthropic_fallback") is False) != (after.get("anthropic_fallback") is False)
+        out = []
+        with self._lock:
+            for f in self._load():
+                if f["status"] != WORKING or not f.get("queued"):
+                    continue
+                stage = f["queued"].get("stage", f["stage"])
+                was, old, old_unknown = self._destination(f, stage, before, snapshot)
+                now, new, unknown = self._destination(f, stage, after, snapshot)
+                # without a known state the destination cannot be compared: it counts when this change touches the phase
+                moves = (was != now or switched) if (old_unknown or unknown) else old != new
+                if moves:
+                    out.append({"id": f["id"], "to": unknown or new, "unknown": bool(unknown)})
+        return out
 
     def _wait_for(self, f: dict, stage: str, model: str, feedback: str, routed=None, down=None) -> None:
         """The phase waits for a free slot of `model`, or (`down`: the profiles that did not answer) for one of its servers to come

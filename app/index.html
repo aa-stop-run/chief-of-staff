@@ -275,6 +275,15 @@ dialog.wide{width:min(1040px,calc(100vw - 28px));max-height:calc(100vh - 40px);o
 .sset input{background:var(--bg);color:var(--ink);border:1px solid var(--line-2);border-radius:var(--rs);padding:7px 10px;font:inherit}
 .sset input:focus{outline:none;border-color:var(--acc)}.sset .m{color:var(--mute);font-size:11.5px}
 .sset ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}.sset li{display:flex;gap:10px;align-items:center;justify-content:space-between}
+#setModels p{margin:0}.sset .row input[type=checkbox]{flex:none;min-width:0}.mdrows,.mdadv{display:grid}.mdoff{list-style:disc!important;padding-left:18px!important;gap:2px!important}.mdoff li{display:list-item!important}
+.mdrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1.4fr);gap:4px 12px;align-items:center;padding:9px 0 9px 10px;border-top:1px solid var(--line);border-left:2px solid transparent}
+.mdrow.chg{border-left-color:var(--acc)}.mdrow.gone .mdn{text-decoration:line-through;opacity:.65}.mdexc{grid-template-columns:minmax(0,1.1fr) minmax(0,1.5fr) auto}.mdexc>.btn{justify-self:end}
+.mdn{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}.mdn b{font:600 13px var(--font-ui)}
+.mdrow label,.mdadd label{display:grid;gap:3px;min-width:0}.mdrow select,.mdadd select{min-width:0;width:100%;text-overflow:ellipsis}.mdl{font-size:11.5px;color:var(--mute)}
+.mdnote{grid-column:1/-1;margin:2px 0 0;font-size:12.5px;overflow-wrap:anywhere}.mdwarn,.mdmark,.mdask{color:var(--warn)}.mdask{margin:0;font-size:13px}
+@media (min-width:641px){.mdrow select,.mdadd select{font-size:12.5px;padding-left:8px;padding-right:4px}}
+.mdadv>summary{cursor:pointer;font:500 12.5px var(--font-ui);color:var(--mute)}#setModels .mdadv>.m{margin:8px 0}
+.mdadd{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:8px 12px;align-items:end;padding:10px 0;border-top:1px solid var(--line)}
 .sset .smv{width:100%;min-width:200px}.sact{white-space:nowrap}.sact .btn{margin-left:4px}
 .sgit p{margin:0}.sgit .ok{color:var(--ok)}.sgit .warn{color:var(--warn)}
 dialog h3{margin:0;font:600 20px var(--font-display);letter-spacing:-.01em}
@@ -544,7 +553,7 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   .tabs a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding-top:0;padding-bottom:0}
   .opt,.fseg label{min-height:44px;align-items:center}
   .fseg label{display:inline-flex}
-  .art summary,.hist summary,.qa>summary,.cls>summary,.cl>summary,.dbt summary,.padv summary,.nfmodels>summary,summary.m{min-height:44px;padding-top:12px;padding-bottom:12px}
+  .art summary,.hist summary,.qa>summary,.cls>summary,.cl>summary,.dbt summary,.padv summary,.mdadv>summary,.nfmodels>summary,summary.m{min-height:44px;padding-top:12px;padding-bottom:12px}
   dialog input,dialog select,.clbar select,.pproj select,.kindsw select{min-height:44px}
   input[type=checkbox],input[type=radio]{width:22px;height:22px}
   .qnote,.acts textarea{min-height:44px}
@@ -634,6 +643,8 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   dialog input,dialog select,dialog textarea{font-size:16px;min-width:0;max-width:100%}
   .sset .row input,.sset .smv{min-width:0}
   .sset li{flex-wrap:wrap}.sact{white-space:normal}
+  /* Settings → Models: one column, the menus under the name */
+  .mdrow,.mdexc,.mdadd{grid-template-columns:minmax(0,1fr)}.mdrow .mdn b{font-size:14px}.mdl{font-size:12px}.mdexc>.btn{justify-self:stretch}
   .wrap,.md .tw{max-width:100%}
   /* toasts and «click again» messages: above the dialog's action row and the gesture bar */
   .toast{inset:auto auto calc(76px + env(safe-area-inset-bottom)) 50%;max-width:calc(100vw - 24px)}
@@ -1585,7 +1596,58 @@ const PT = {
   "Remove from list":"Remover da lista",
   "Removing takes the project off the list and never deletes the folder.":"Remover tira o projeto da lista e nunca apaga a pasta.",
   "Remove this project from the list?":"Remover este projeto da lista?",
-  "Project removed from the list.":"Projeto removido da lista."
+  "Project removed from the list.":"Projeto removido da lista.",
+  // Settings → «Models»
+  "{x} is off":"{x} desligado",
+  "{x} are off":"{x} desligados",
+  "{x}: not checked yet":"{x}: a verificar",
+  "it runs on {m}":"corre em {m}",
+  "it runs on the request's model, else Claude Code's":"corre no modelo do pedido, senão no do Claude Code",
+  "the validation does not run; the card waits for you without it":"a validação não corre; o cartão espera por ti sem ela",
+  "questions are refused until a server answers":"as perguntas são recusadas até um servidor responder",
+  "these phases wait until a server answers":"estas fases ficam à espera até um servidor responder",
+  "Claude Code's":"Claude Code",
+  "the pipeline's, else Claude Code's":"o do pipeline, senão Claude Code",
+  "the request's model, else sonnet":"o do pedido, senão sonnet",
+  "the request's model, else Claude Code's":"o do pedido, senão Claude Code",
+  "features and maintenance":"funcionalidades e manutenção",
+  "also the diagnosis of a bug fix":"também o diagnóstico de uma correção de bug",
+  "also the plan of a production release":"também o plano da passagem a produção",
+  "features, bug fixes and maintenance":"funcionalidades, correções e manutenção",
+  "also the report of an analysis, the local commit of «Publish» and the regression of a release":"também o relatório de uma análise, o commit local do «Publicar» e a regressão da passagem a produção",
+  "also the check of an analysis, the publication and the promotion":"também a verificação de uma análise, a publicação e a promoção",
+  "«Ask the worker»; the model chosen on the card for the current phase wins":"«Perguntar ao worker»; o modelo escolhido no cartão para a fase atual ganha",
+  "the vault check and the names of the links in the vault map":"a verificação do vault e os nomes das ligações no mapa do vault",
+  "{n} waiting phase(s) may change model; {m}: not checked yet":"{n} fase(s) em espera podem mudar de modelo; {m}: a verificar",
+  "and may start on Anthropic":"e podem arrancar na Anthropic",
+  "{n} waiting phase(s) keep waiting, for another server":"{n} fase(s) continuam em espera, por outro servidor",
+  "{n} waiting phase(s) will run on {m}":"{n} fase(s) em espera passam a correr em {m}",
+  "{n} waiting phase(s) will run on {m}, on Anthropic":"{n} fase(s) em espera passam a correr em {m}, na Anthropic",
+  "{n} waiting phase(s) will run on the model of Claude Code, on Anthropic":"{n} fase(s) em espera passam a correr no modelo do Claude Code, na Anthropic",
+  "Model: what you choose on a card and the models of your own pipelines win over these settings.":"Modelo: o que escolhes num cartão e os modelos dos teus pipelines ganham a estas definições.",
+  "Effort: these settings win over the pipeline.":"Esforço: estas definições ganham ao pipeline.",
+  "A change applies the next time each phase starts, waiting phases included. Workers already running keep their model.":"Uma alteração vale no próximo arranque de cada fase, incluindo as que estão em espera. Os workers já a correr mantêm o modelo.",
+  "Saving also puts in effect what was edited by hand in projects.json for these settings.":"Guardar ativa também o que foi editado à mão no projects.json para estas definições.",
+  "the phases routed to it wait in the queue until a server answers":"as fases encaminhadas para ele ficam em espera na fila até um servidor responder",
+  "the validation of the concept or of the plan does not run, and the card waits for you without it":"a validação do conceito ou do plano não corre, e o cartão espera por ti sem ela",
+  "questions to the worker are refused":"as perguntas ao worker são recusadas",
+  "not in the menu: it still applies":"fora do menu: continua a valer",
+  "invalid: ignored":"inválido: ignorado",
+  "it does not work here: choose a model of the menu":"não funciona aqui: escolhe um modelo do menu",
+  "The model of the request":"O modelo do pedido",
+  "Keep it":"Manter",
+  "removed when you save":"removida ao guardar",
+  "has no effect":"sem efeito",
+  "New exception":"Nova exceção",
+  "Add exception":"Adicionar exceção",
+  "exceptions per request type":"exceções por tipo de pedido",
+  "An exception wins over the line of its phase, for one type of request. Without it the type follows the line again.":"Uma exceção ganha à linha da sua fase, para um tipo de pedido. Sem ela, o tipo volta a seguir a linha.",
+  "Fall back to Anthropic when the profiles are off":"Recorrer à Anthropic quando os perfis estão desligados",
+  "Switched off, when no server of a profile answers:":"Desligado, quando nenhum servidor de um perfil responde:",
+  "Confirm and save":"Confirmar e guardar",
+  "Save ({n})":"Guardar ({n})",
+  "Discard changes":"Descartar alterações",
+  "Vault check":"Verificação do vault"
 };
 let LANG="en";
 try{const q=new URLSearchParams(location.search).get("lang"),sv=localStorage.getItem("lang");
@@ -1864,6 +1926,152 @@ const pipeFlow=(d,t,nm)=>d.steps.map(s=>s.type==="approval"?"✋ "+t("your appro
 // the pipelines of the user that can start a request: [{id, label, kind}] from the rows of /api/pipelines
 const pipeChoices=rows=>(rows||[]).filter(r=>r.origin==="user"&&r.valid&&r.runnable).map(r=>({id:r.id,label:r.name||r.id,kind:r.kind}));
 // </pipelines>
+// <models>  «Models» in Settings: the draft (only what differs from what is saved), the sentences and the HTML. No DOM; the server
+// (scripts/modelsettings.py) sends data and these functions say it in the page's language. A value is null (no entry: the default),
+// "" (follows the request's model) or a name.
+const mdNew=()=>({pm:{},pe:{},fb:null});
+const MD_MAP={pm:"phase_models",pe:"phase_efforts"};
+function mdSaved(view,map,key){
+  if(map==="fb")return view.anthropic_fallback;
+  const r=view.rows.find(x=>x.phase===key),x=map==="pm"&&view.exceptions.find(e=>e.key===key),dead=view.dead.find(e=>e.map===MD_MAP[map]&&e.key===key);
+  if(r)return map==="pe"?(r.effort_state==="default"?null:r.effort):r.model_state==="default"?null:r.model;
+  return x?x.model:dead?dead.value:null;
+}
+function mdSet(draft,view,map,key,value){
+  const same=mdSaved(view,map,key)===value;
+  if(map==="fb")return {...draft,fb:same?null:value};
+  const {[key]:_,...rest}=draft[map];
+  return {...draft,[map]:same?rest:{...rest,[key]:value}};
+}
+// after a reload: what is already saved stops being a change
+function mdPrune(draft,view){
+  let d=mdNew();
+  for(const map of ["pm","pe"])for(const [k,v] of Object.entries(draft[map]))d=mdSet(d,view,map,k,v);
+  return draft.fb===null?d:mdSet(d,view,"fb","",draft.fb);
+}
+const mdCount=d=>Object.keys(d.pm).length+Object.keys(d.pe).length+(d.fb===null?0:1);
+function mdBody(d,expect){
+  return {...(Object.keys(d.pm).length?{phase_models:d.pm}:{}),...(Object.keys(d.pe).length?{phase_efforts:d.pe}:{}),
+    ...(d.fb===null?{}:{anthropic_fallback:d.fb}),...(expect?{expect}:{})};
+}
+const mdNow=(view,d,map,key)=>key in d[map]?d[map][key]:mdSaved(view,map,key);
+const mdRows=(view,d)=>view.rows.map(r=>({...r,now:mdNow(view,d,"pm",r.phase),nowEffort:mdNow(view,d,"pe",r.phase),changed:r.phase in d.pm||r.phase in d.pe}));
+function mdExceptions(view,d){
+  const saved=view.exceptions.map(x=>{const v=d.pm[x.key];return {...x,now:v===undefined||v===null?x.model:v,state:v===undefined?"saved":v===null?"removed":"changed"};});
+  const fresh=Object.keys(d.pm).filter(k=>k.includes(":")&&d.pm[k]!==null&&!view.exceptions.some(x=>x.key===k));
+  return [...saved,...fresh.map(k=>({key:k,kind:k.split(":")[0],phase:k.split(":")[1],model:"",model_state:"menu",warn:null,now:d.pm[k],state:"new"}))];
+}
+// the phases of a request type that have no exception yet
+function mdFree(view,d,kind){
+  const used=new Set(mdExceptions(view,d).filter(x=>x.state!=="removed").map(x=>x.key));
+  return view.pairs.filter(([k,p])=>k===kind&&!used.has(k+":"+p)).map(([,p])=>p);
+}
+function mdWarn(w,tt){
+  if(!w)return "";
+  const names=w.down.join(", "),off=!names?"":w.down.length>1?tt("{x} are off",{x:names}):tt("{x} is off",{x:names});
+  if(w.state==="unknown")return (off?off+"; ":"")+tt("{x}: not checked yet",{x:w.unknown});
+  const then=w.state==="moved"||w.effect==="runs"&&w.to?tt("it runs on {m}",{m:w.to})
+    :w.effect==="runs"?tt("it runs on the request's model, else Claude Code's")
+    :w.effect==="skip"?tt("the validation does not run; the card waits for you without it")
+    :w.effect==="refuse"?tt("questions are refused until a server answers"):tt("these phases wait until a server answers");
+  return off+": "+then;
+}
+function mdDefault(phase,what,tt){
+  if(phase==="sanitize"||what==="effort"&&phase==="qa")return tt("Claude Code's");
+  if(what==="effort")return tt("the pipeline's, else Claude Code's");
+  return phase==="qa"?tt("the request's model, else sonnet"):tt("the request's model, else Claude Code's");
+}
+function mdCovers(phase,tt){
+  return {concept:tt("features and maintenance"),"concept-validation":tt("features and maintenance"),spec:tt("also the diagnosis of a bug fix"),
+    plan:tt("also the plan of a production release"),"plan-validation":tt("features, bug fixes and maintenance"),
+    build:tt("also the report of an analysis, the local commit of «Publish» and the regression of a release"),
+    review:tt("also the check of an analysis, the publication and the promotion"),
+    qa:tt("«Ask the worker»; the model chosen on the card for the current phase wins"),
+    sanitize:tt("the vault check and the names of the links in the vault map")}[phase]||"";
+}
+function mdConfirm(c,tt){
+  return c.to.map(x=>{
+    if(x.unknown)return tt("{n} waiting phase(s) may change model; {m}: not checked yet",{n:x.n,m:x.model})+(c.fallback?" "+tt("and may start on Anthropic"):"");
+    if(x.wait)return tt("{n} waiting phase(s) keep waiting, for another server",{n:x.n});
+    if(!x.anthropic)return tt("{n} waiting phase(s) will run on {m}",{n:x.n,m:x.model});
+    return x.model?tt("{n} waiting phase(s) will run on {m}, on Anthropic",{n:x.n,m:x.model}):tt("{n} waiting phase(s) will run on the model of Claude Code, on Anthropic",{n:x.n});
+  }).join(". ")+".";
+}
+function mdFixed(tt){
+  return {model:tt("Model: what you choose on a card and the models of your own pipelines win over these settings."),
+    effort:tt("Effort: these settings win over the pipeline."),
+    when:tt("A change applies the next time each phase starts, waiting phases included. Workers already running keep their model."),
+    hand:tt("Saving also puts in effect what was edited by hand in projects.json for these settings."),
+    off:[tt("the phases routed to it wait in the queue until a server answers"),tt("the validation of the concept or of the plan does not run, and the card waits for you without it"),
+      tt("questions to the worker are refused")]};
+}
+// the menu of one line; a value is "d" (the default) or "=" and the model or effort. What is saved but not offered stays as an option
+function mdMenu(map,key,now,o){
+  const opt=(v,text)=>`<option value="${esc(v)}"${(now===null?"d":"="+now)===v?" selected":""}>${esc(text)}</option>`;
+  const names=o.names.includes(now)||now===null||now===""?o.names:[...o.names,now];
+  return `<label><span class="mdl">${esc(o.title)}</span><select data-md="${map}" data-key="${esc(key)}" aria-label="${esc(o.title+": "+o.line)}">`
+    +(o.def?opt("d",o.def):"")+(o.follow?opt("=",o.follow):"")+names.map(m=>opt("="+m,m)).join("")+"</select></label>";
+}
+function mdMark(state,tt){
+  return state==="offmenu"?tt("not in the menu: it still applies"):state==="invalid"?tt("invalid: ignored")
+    :state==="noprofile"?tt("it does not work here: choose a model of the menu"):"";
+}
+// what is said under a line; about what is saved, so nothing once the draft changes it
+function mdNotes(x,now,tt){
+  const mark=(what,s)=>s?`<p class="mdnote mdmark">${esc(what+": "+s)}</p>`:"";
+  return (now.model?mark(tt("Model"),mdMark(x.model_state,tt)):"")+(now.effort?mark(tt("Effort"),mdMark(x.effort_state,tt)):"")
+    +(now.model&&x.warn?`<p class="mdnote mdwarn">${esc(mdWarn(x.warn,tt))}</p>`:"");
+}
+function mdRowHtml(view,d,r,tt,nm){
+  const line=nm.phase(r.phase),all=r.phase==="sanitize"?view.models:[...view.models,...view.profiles],def=w=>tt("Default")+" · "+mdDefault(r.phase,w,tt);
+  return `<div class="mdrow${r.changed?" chg":""}"><div class="mdn"><b>${esc(line)}</b><span class="m">${esc(mdCovers(r.phase,tt))}</span></div>`
+    +mdMenu("pm",r.phase,r.now,{title:tt("Model"),line,names:all,def:def("model"),follow:r.phase==="qa"?tt("The model of the request"):""})
+    +mdMenu("pe",r.phase,r.nowEffort,{title:tt("Effort"),line,names:view.efforts,def:def("effort")})
+    +mdNotes(r,{model:!(r.phase in d.pm),effort:!(r.phase in d.pe)},tt)+"</div>";
+}
+function mdExcHtml(view,x,tt,nm){
+  const line=nm.kind(x.kind)+" · "+nm.phase(x.phase,x.kind),gone=x.state==="removed";
+  const btn=gone?`<button class="btn sm ghost" type="button" data-mdb="keep" data-map="pm" data-key="${esc(x.key)}">${esc(tt("Keep it"))}</button>`
+    :`<button class="btn sm ghost" type="button" data-mdb="rm" data-map="pm" data-key="${esc(x.key)}">${esc(tt("Remove"))}</button>`;
+  return `<div class="mdrow mdexc${x.state==="saved"?"":" chg"}${gone?" gone":""}"><div class="mdn"><b>${esc(line)}</b></div>`
+    +(gone?`<span class="m">${esc(tt("removed when you save"))}</span>`:mdMenu("pm",x.key,x.now,{title:tt("Model"),line,names:[...view.models,...view.profiles],follow:tt("The model of the request")}))
+    +btn+(gone?"":mdNotes(x,{model:x.state==="saved",effort:false},tt))+"</div>";
+}
+function mdDeadHtml(d,x,tt){
+  const map=x.map==="phase_models"?"pm":"pe",gone=x.key in d[map];
+  return `<div class="mdrow mdexc${gone?" chg gone":""}"><div class="mdn"><b>${esc(x.key)}</b><span class="m">${esc(x.map+": "+x.value)}</span></div>`
+    +`<span class="m">${esc(gone?tt("removed when you save"):tt("has no effect"))}</span>`
+    +`<button class="btn sm ghost" type="button" data-mdb="${gone?"keep":"rm"}" data-map="${map}" data-key="${esc(x.key)}">${esc(gone?tt("Keep it"):tt("Remove"))}</button></div>`;
+}
+// what the «Add exception» line has chosen: a type with something free, one of its free phases, a model
+function mdPick(view,d,add){
+  const kinds=[...new Set(view.pairs.map(p=>p[0]))].filter(k=>mdFree(view,d,k).length),kind=kinds.includes(add.kind)?add.kind:kinds[0]||"";
+  const phases=mdFree(view,d,kind),names=["",...view.models,...view.profiles];
+  return {kinds,phases,names,kind,phase:phases.includes(add.phase)?add.phase:phases[0]||"",model:names.includes(add.model)?add.model:""};
+}
+function mdAddHtml(view,d,add,tt,nm){
+  const p=mdPick(view,d,add);if(!p.kind)return "";
+  const sel=(what,title,list,now,text)=>`<label><span class="mdl">${esc(title)}</span><select data-mda="${what}" aria-label="${esc(tt("New exception")+": "+title)}">`
+    +list.map(v=>`<option value="${esc(v)}"${v===now?" selected":""}>${esc(text(v))}</option>`).join("")+"</select></label>";
+  return `<div class="mdadd">${sel("kind",tt("Type"),p.kinds,p.kind,nm.kind)}${sel("phase",tt("Phase"),p.phases,p.phase,v=>nm.phase(v,p.kind))}`
+    +`${sel("model",tt("Model"),p.names,p.model,v=>v||tt("The model of the request"))}<button class="btn" type="button" data-mdb="add">${esc(tt("Add exception"))}</button></div>`;
+}
+function mdHtml(view,d,ui,tt,nm){
+  const n=mdCount(d),t=mdFixed(tt),exc=mdExceptions(view,d),on=d.fb===null?view.anthropic_fallback:d.fb,p=s=>`<p class="m">${esc(s)}</p>`;
+  return `<h4>${esc(tt("Models"))}</h4>${p(t.when)}${p(t.model+" "+t.effort)}
+    <div class="mdrows">${mdRows(view,d).map(r=>mdRowHtml(view,d,r,tt,nm)).join("")}</div>
+    <details class="mdadv"${ui.open?" open":""}><summary>${esc(tt("Advanced"))} · ${esc(tt("exceptions per request type"))} (${exc.length})</summary>
+      ${p(tt("An exception wins over the line of its phase, for one type of request. Without it the type follows the line again."))}
+      ${exc.map(x=>mdExcHtml(view,x,tt,nm)).join("")}${view.dead.map(x=>mdDeadHtml(d,x,tt)).join("")}${mdAddHtml(view,d,ui.add,tt,nm)}</details>
+    <label class="row"><input type="checkbox" data-md="fb" data-key=""${on?" checked":""}> <span>${esc(tt("Fall back to Anthropic when the profiles are off"))}</span></label>
+    <p class="m">${esc(tt("Switched off, when no server of a profile answers:"))}</p><ul class="mdoff">${t.off.map(x=>`<li class="m">${esc(x)}</li>`).join("")}</ul>
+    ${p(t.hand)}${ui.ask?`<p class="mdask" role="alert">${esc(mdConfirm(ui.ask,tt))}</p>`:""}
+    <div class="row"><button class="btn pri" type="button" data-mdb="save"${n?"":" disabled"}>${esc(ui.ask?tt("Confirm and save"):n?tt("Save ({n})",{n}):tt("Save"))}</button>${
+      n?`<button class="btn ghost" type="button" data-mdb="discard">${esc(tt("Discard changes"))}</button>`:""}</div>`;
+}
+// fresh defaults for an open card; what the user picked there and has not saved stays
+const pmMerge=(old,data)=>({data,sel:old.sel||{...(data.chosen||{})}});
+// </models>
 // <review>
 // may the "/" shortcut take the key? never while the user is typing in a field
 const slashFocuses=(key,tag,editable)=>key==="/"&&!editable&&!["INPUT","TEXTAREA","SELECT"].includes(String(tag||"").toUpperCase());
@@ -3706,8 +3914,9 @@ function openNewRequest(pre){
 $("newBtn").addEventListener("click",()=>openNewRequest());
 // ---------- settings ----------
 let SET=null;
+const MD={draft:mdNew(),open:false,add:{},ask:null};   // «Models»: outside what Settings draws again, so other actions there do not lose it
 async function loadSettings(){
-  try{const r=await fetch("/api/settings",{headers:{"X-Token":T}});if(!r.ok)throw new Error(tt("Error"));SET=await r.json();renderSettings();}
+  try{const r=await fetch("/api/settings",{headers:{"X-Token":T}});if(!r.ok)throw new Error(tt("Error"));SET=await r.json();if(SET.models)MD.draft=mdPrune(MD.draft,SET.models);renderSettings();}
   catch(err){toast(err.message,true);}
 }
 function renderSettings(){
@@ -3730,6 +3939,7 @@ function renderSettings(){
       <div class="row"><input id="sRoot" placeholder="D:/Projects" maxlength="400" aria-label="${esc(tt("New project folder"))}"><button class="btn" data-sact="root-add" type="button">${tt("Add folder")}</button></div>
       <h4>${tt("Ignored folders")}</h4>${ign}</section>
     <section class="sset"><h4>${tt("Plan usage and limits")}</h4>${planSet(SET.plan)}</section>
+    <section class="sset" id="setModels"></section>
     <section class="sset sgit"><h4>${tt("Git and GitHub")}</h4>${gh}${login}<p class="m">${helpers}</p>
       <p class="m">${tt("Private repos: the Chief uses the login your git already has and never asks for or stores passwords or tokens.")}</p>
       <div class="row"><input id="sHosts" value="${esc(SET.hosts.join(", "))}" maxlength="300" aria-label="${esc(tt("Hosts allowed for cloning"))}"><button class="btn" data-sact="hosts" type="button">${tt("Save")}</button></div>
@@ -3741,6 +3951,7 @@ function renderSettings(){
       <div class="row"><button class="btn" type="button" data-srv="restart" data-id="restart">${tt("Restart the Chief")}</button>
         <button class="btn" type="button" data-srv="stop" data-id="stop">${tt("Stop the Chief")}</button></div>
       <p class="m">${tt("To start it again without a window:")} ${cp("python app/server.py --background")}</p></section>`;
+  renderModels();
 }
 function planSet(pl){
   const c=pl.connection;
@@ -3753,6 +3964,41 @@ function planSet(pl){
     <label class="row"><input type="checkbox" id="sResume" ${pl.resume_after_limit?"checked":""} data-sact="resume"> <span>${tt("Restart a phase automatically once a usage limit has reset")}</span></label>
     <p class="m">${tt("A worker stopped by a limit is restarted after the limit resets (at most 3 times per request), unless Claude Code continues by itself.")}</p>`;
 }
+// ---- Settings → «Models» (pure parts in the `// <models>` region)
+const MD_NAMES={kind:k=>KIND_LABEL[k]||k,phase:(p,k)=>k?PHASE_NAME(k,p):p==="sanitize"?tt("Vault check"):tt(PHASE_LABEL[p]||p)};
+function renderModels(){
+  const box=$("setModels");if(!box||!SET||!SET.models)return;
+  const a=box.contains(document.activeElement)?document.activeElement:null,same=e=>JSON.stringify({...e.dataset}),was=a&&same(a);
+  box.innerHTML=mdHtml(SET.models,MD.draft,MD,tt,MD_NAMES);
+  if(a){const e=[...box.querySelectorAll(a.tagName)].find(x=>same(x)===was);if(e)e.focus();}      // redrawn: the keyboard stays where it was
+}
+function mdChange(draft){MD.draft=draft;MD.ask=null;renderModels();}      // a confirmation is only for the changes it showed
+async function mdSave(b){
+  const sent=MD.draft;b.disabled=true;
+  try{
+    const r=await api("/api/settings/models",mdBody(sent,MD.ask?MD.ask.expect:""));
+    if(!r.saved){if(MD.draft===sent)MD.ask=r.confirm;renderModels();return;}
+    if(MD.draft===sent)MD.draft=mdNew();
+    MD.ask=null;nfModelsKey="";toast(tt("Saved."));pmRefresh();
+  }catch(err){toast(err.message,true);MD.ask=null;renderModels();return;}
+  await loadSettings();await load();
+}
+$("setBody").addEventListener("change",e=>{
+  const t=e.target;if(!SET||!SET.models)return;
+  if(t.dataset.mda){MD.add={...MD.add,[t.dataset.mda]:t.value};renderModels();return;}
+  if(t.dataset.md==="fb")mdChange(mdSet(MD.draft,SET.models,"fb","",t.checked));
+  else if(t.dataset.md)mdChange(mdSet(MD.draft,SET.models,t.dataset.md,t.dataset.key,t.value==="d"?null:t.value.slice(1)));
+});
+$("setBody").addEventListener("click",e=>{
+  const b=e.target.closest("[data-mdb]");if(!b||!SET||!SET.models)return;
+  const v=SET.models,{map,key}=b.dataset;
+  if(b.dataset.mdb==="save"){mdSave(b);return;}
+  if(b.dataset.mdb==="discard"){MD.draft=mdNew();MD.add={};MD.ask=null;renderModels();return;}
+  if(b.dataset.mdb==="rm")mdChange(mdSet(MD.draft,v,map,key,null));
+  if(b.dataset.mdb==="keep")mdChange(mdSet(MD.draft,v,map,key,mdSaved(v,map,key)));
+  if(b.dataset.mdb==="add"){const p=mdPick(v,MD.draft,MD.add);MD.add={};mdChange(mdSet(MD.draft,v,"pm",p.kind+":"+p.phase,p.model));}
+});
+$("setBody").addEventListener("toggle",e=>{if(e.target.matches("details.mdadv"))MD.open=e.target.open;},true);
 async function setAct(path,body,ok){
   try{const r=await api("/api/settings/"+path,body);toast(ok||tt("Saved."));
     if(r&&r.restart)toast(tt("Vault saved. Restart the server to use it."));
@@ -3932,8 +4178,17 @@ function pmEdit(f){
 async function pmLoad(id){
   const u=fui(id);u.pm={};
   try{const r=await getJson(`/api/phase-models?request=${encodeURIComponent(id)}`);
-    if(r&&r.ok)u.pm={data:r.data,sel:{...(r.data.chosen||{})}};else u.pm={err:true};}
+    if(r&&r.ok)u.pm=pmMerge({},r.data);else u.pm={err:true};}
   catch(e){u.pm={err:true};}
+  featHtml="";renderFeatures(lastFs,lastFiltering);
+}
+// the defaults changed in Settings: the cards that show them get the new ones, and keep what was picked there and not saved
+async function pmRefresh(){
+  const open=Object.entries(FUI).filter(([,u])=>u.pmOpen&&u.pm&&u.pm.data);if(!open.length)return;
+  await Promise.all(open.map(async([id,u])=>{
+    try{const r=await getJson(`/api/phase-models?request=${encodeURIComponent(id)}`);if(r&&r.ok)u.pm=pmMerge(u.pm||{},r.data);}
+    catch(_){/* the old defaults stay on the card until it is opened again */}
+  }));
   featHtml="";renderFeatures(lastFs,lastFiltering);
 }
 document.addEventListener("toggle",e=>{

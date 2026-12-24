@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import chief
+import modelsettings
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 HOST_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,60}\.[a-z]{2,}$")
@@ -23,9 +24,9 @@ MAX_HOSTS = 12
 
 # ---------------------------------------------------------------- saving
 def _save(patch: dict) -> None:
-    fresh = chief.home.read_config(chief.HOME)
-    chief._write_config({**fresh, **patch})
-    chief.CFG = {**chief.CFG, **patch}
+    with chief.config_edit() as fresh:
+        chief._write_config({**fresh, **patch})
+        chief.CFG = {**chief.CFG, **patch}
 
 
 def _project(name: str) -> dict:
@@ -341,5 +342,5 @@ def snapshot() -> dict:
     known = sorted({r["domain"] for r in rows if r["domain"]} | {h["domain"] for h in chief.hubs() if h["domain"]})
     return {"vault": chief.CFG.get("vault") or "", "roots": list(chief.CFG["roots"]), "ignore": list(chief.CFG["ignore"]),
             "hosts": hosts(), "plan": {"resume_after_limit": chief.CFG.get("resume_after_limit", True), "connection": plan_connection()},
-            "auto_trust_state": chief.CFG.get("auto_trust_state", True),
+            "auto_trust_state": chief.CFG.get("auto_trust_state", True), "models": modelsettings.view(),
             "domains": known, "projects": rows, "github": github_status()}
