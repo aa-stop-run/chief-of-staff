@@ -1,6 +1,7 @@
 """«Install on this server»: bring a project's checkout up to date with its upstream (fast-forward only) and install it
 (`docker compose up -d --build`, or the project's own command from projects.json). Real git repositories in a temporary
 folder, with a local bare repository as the remote; the install step itself is a recorded fake."""
+import shlex
 import subprocess
 import sys
 import time
@@ -12,6 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dockerstack  # noqa: E402
 import install  # noqa: E402
+from i18n import translate  # noqa: E402
+from installlog import InstallLog  # noqa: E402
 from test_chief_actions import _repo  # noqa: E402
 
 
@@ -94,6 +97,42 @@ def test_an_invalid_install_entry_is_reported_not_run(bad):
     assert entry == {} and err.startswith("the install entry of this project in projects.json is invalid")
 
 
+CHECK = {"command": ["curl", "-fsS", "http://localhost:8000/health"], "timeout": 120}
+
+
+def _entry(raw):
+    return install.config_for({"install": {"X": raw}}, "X")
+
+
+def test_verify_alone_is_valid():
+    want = {"verify": CHECK}
+    assert _entry({"verify": {"command": "curl -fsS http://localhost:8000/health"}}) == (want, "")
+    assert _entry({"verify": {"command": CHECK["command"]}}) == (want, "")
+    entry, err = _entry({"command": "make up", "verify": {"command": "curl x", "timeout": 10}})
+    assert err == "" and entry == {"command": ["make", "up"], "timeout": install.COMMAND_TIMEOUT, "verify": {"command": ["curl", "x"], "timeout": 10}}
+    assert _entry({"verify": {"command": "x", "timeout": 900}})[1] == ""
+
+
+def test_the_current_entries_stay_valid():
+    raw = {"command": ["bash", "-c", "x"], "timeout": 1800}
+    assert _entry(raw) == (raw, "")
+
+
+@pytest.mark.parametrize("bad,why", [
+    ({"timeout": 600}, "«timeout» without «command»"), ({"timeout": 600, "verify": {"command": "x"}}, "«timeout» without «command»"),
+    ({"verify": "curl x"}, "«verify» must be an object"), ({"verify": None}, "«verify» must be an object"), ({"verify": []}, "«verify» must be an object"),
+    ({"verify": {}}, "«verify.command» must be"), ({"verify": {"command": ""}}, "«verify.command» must be"),
+    ({"verify": {"command": ["a", ""]}}, "«verify.command» must be"), ({"verify": {"command": 'a "b'}}, "«verify.command»"),
+    ({"verify": {"command": "x", "retries": 3}}, "unknown field: retries"),
+    *(({"command": "x", "verify": {"command": "x", "timeout": t}}, "«verify.timeout» must be") for t in (9, 901, True, "60", 60.0))])
+def test_an_invalid_verify_blocks_the_plan(proj, bad, why):
+    root, _ = proj
+    entry, err = _entry(bad)
+    assert entry == {} and err.startswith("the install entry of this project in projects.json is invalid") and why in err
+    p = install.plan(root, entry, config_error=err)
+    assert not p["ok"] and err in p["problems"]
+
+
 # ---------------------------------------------------------------- plan
 def test_up_to_date_with_compose_rebuilds_and_changes_nothing(proj):
     root, _ = proj
@@ -165,6 +204,43 @@ def test_a_config_error_is_a_problem(proj):
     root, _ = proj
     p = install.plan(root, {}, config_error="the install entry of this project in projects.json is invalid: x")
     assert not p["ok"] and "invalid" in p["problems"][0]
+
+
+def test_the_plan_shows_the_verification(proj):
+    root, _ = proj
+    p = install.plan(root, {"verify": CHECK})
+    assert p["ok"] and p["verify"] == {"command": "curl -fsS http://localhost:8000/health", "timeout": 120}
+    assert p["expect"]["verify"] == CHECK and p["method"] == "compose"
+    p = install.plan(root, {})
+    assert p["verify"] is None and p["expect"]["verify"] == {}
+
+
+def _only_code(proj):
+    """The project without its compose file, and a new commit on the remote: installing it only updates the code."""
+    root, other = proj
+    _g(root, "rm", "-q", "docker-compose.yml")
+    _g(root, "commit", "-q", "-m", "chore: no compose")
+    _g(root, "push", "-q")
+    _g(other, "pull", "-q")
+    _push_from_other(other)
+    return root
+
+
+def test_a_project_of_only_code_is_not_verified_and_the_plan_says_so(proj):
+    p = install.plan(_only_code(proj), {"verify": CHECK})
+    assert p["ok"] and p["verify"] is None and p["expect"]["verify"] == {}
+    (note,) = [n for n in p["notes"] if "verification does not run" in n]
+    assert translate(note, "pt") != note
+
+
+def test_a_changed_verify_refuses_the_confirmation(proj):
+    root, _ = proj
+    shown = install.plan(root, {"verify": CHECK})
+    runner = Runner()
+    for changed in ({"verify": {**CHECK, "timeout": 121}}, {"verify": {**CHECK, "command": ["true"]}}, {}):
+        with pytest.raises(ValueError, match="changed since the plan was shown"):
+            _installer(runner).start(root, install.plan(root, changed), shown["expect"])
+    assert runner.calls == []
 
 
 def test_no_upstream_installs_the_folder_as_it_is(proj):
@@ -379,3 +455,433 @@ def test_the_result_says_when_the_install_started(proj, rc):
     ins.start(root, p, p["expect"])
     last = ins.status(root)["last"]
     assert before <= last["started"] <= at_run[0] <= last["at"]
+
+
+# ---------------------------------------------------------------- the way back
+def _head(root):
+    return _g(root, "rev-parse", "HEAD")
+
+
+def _next(root, n):
+    _commit(root, "app.py", f"v = {n}\n", f"feat: v{n}")
+    return _head(root)
+
+
+def _last(commit, **kw):
+    return {"commit": commit, "branch": "main", "method": "compose", **kw}
+
+
+UP = install.install_argv("compose", [])
+
+
+def test_the_way_back_prefers_a_verified_commit(proj):
+    root, _ = proj
+    log = InstallLog()
+    a = _head(root)
+    log.mark(root, a, "verified")
+    log.mark(root, _next(root, 1), "installed")
+    c = _next(root, 2)
+    log.mark(root, c, "failed")
+    back = install.back_to(root, log, _last(c), UP)
+    assert (back["commit"], back["state"], back["undone"]) == (a[:12], "verified", 2)
+    assert back["step1"] == [f"cd {root}", f"git switch --detach {a[:12]}", "docker compose up -d --build"]
+    assert back["step2"] == ["git switch main"] and back["at"] <= back["computed"]
+
+
+def test_no_earlier_commit_is_known(proj):
+    root, _ = proj
+    log = InstallLog()
+    log.mark(root, _head(root), "failed")
+    assert install.back_to(root, log, _last(_head(root)), UP) is None
+
+
+def test_a_commit_that_no_longer_exists_is_skipped(proj):
+    root, _ = proj
+    log = InstallLog()
+    a = _head(root)
+    log.mark(root, a, "installed")
+    log.mark(root, "f" * 40, "verified")
+    assert install.back_to(root, log, _last(_next(root, 1)), UP)["commit"] == a[:12]
+
+
+@pytest.mark.parametrize("method,command,line", [("command", ["bash", "-c", "a && b"], "bash -c 'a && b'"),
+                                                 ("compose", [], "docker compose up -d --build")])
+def test_the_way_back_ends_with_the_install_command(proj, method, command, line):
+    root, _ = proj
+    log = InstallLog()
+    log.mark(root, _head(root), "verified")
+    back = install.back_to(root, log, _last(_next(root, 1)), install.install_argv(method, command))
+    if sys.platform != "win32":
+        assert back["step1"][-1] == line
+        assert shlex.split(back["step1"][-1]) == install.install_argv(method, command)
+
+
+def test_a_folder_with_spaces_is_quoted(tmp_path):
+    root = tmp_path / "o meu projeto"
+    root.mkdir()
+    _repo(root)
+    log = InstallLog()
+    log.mark(root, _head(root), "verified")
+    line = install.back_to(root, log, _last(_next(root, 1)), UP)["step1"][0]
+    assert line != f"cd {root}" and str(root) in line
+
+
+# ---------------------------------------------------------------- install, then verify
+class Verifier:
+    """Stands in for installverify.run; `during` runs inside it, like something that happens while the service is checked."""
+
+    def __init__(self, ok=True, output="", during=None, exc=None, **kw):
+        self.result = {"ok": ok, "output": output, "once": False, "cut": 0, **kw}
+        self.during, self.exc, self.calls = during, exc, []
+
+    def __call__(self, argv, cwd, timeout):
+        self.calls.append((argv, cwd, timeout))
+        if self.during:
+            self.during()
+        if self.exc:
+            raise self.exc
+        return dict(self.result)
+
+
+VERIFY = {"verify": CHECK}
+
+
+def _run(root, entry=VERIFY, runner=None, verifier=None, log=None, **kw):
+    """One whole install of `root`: (the installer, its last result)."""
+    ins = _installer(runner or Runner(), verifier=verifier or Verifier(), log=log or InstallLog(), **kw)
+    p = install.plan(root, entry)
+    ins.start(root, p, p["expect"])
+    return ins, ins.status(root)["last"]
+
+
+def _marks(log, root):
+    return {c["commit"]: c["state"] for c in log.candidates(root, "")}
+
+
+def test_a_verified_install(proj):
+    root, _ = proj
+    log, check, phases = InstallLog(), Verifier(), []
+    seen = Verifier(during=lambda: phases.append((ins.status(root)["phase"], ins.busy(root))))
+    ins = _installer(Runner(), verifier=seen, log=log)
+    p = install.plan(root, VERIFY)
+    ins.start(root, p, p["expect"])
+    st = ins.status(root)
+    assert seen.calls == [(CHECK["command"], str(root), 120)] and check.calls == []
+    assert phases == [("verifying", "compose")] and st["phase"] == "" and st["busy"] is None
+    last = st["last"]
+    assert last["ok"] and last["state"] == "verified" and last["commit"] == _head(root) and last["branch"] == "main"
+    assert last["moved"] is False and last["dirty"] is False and last["back"] is None and "Started" in last["output"]
+    assert _marks(log, root) == {_head(root): "verified"} and log.last(root) == last
+
+
+def test_without_a_verification_it_is_installed_and_says_it_was_not_verified(proj):
+    root, _ = proj
+    log, check = InstallLog(), Verifier()
+    _, last = _run(root, {}, verifier=check, log=log)
+    assert last["ok"] and last["state"] == "unverified" and check.calls == [] and last["moved"] is False
+    assert _marks(log, root) == {_head(root): "installed"}
+
+
+def test_a_failed_verification_says_what_to_go_back_to(proj):
+    root, _ = proj
+    log = InstallLog()
+    a = _head(root)
+    _run(root, log=log)
+    c = _next(root, 1)
+    (root / "app.py").write_text("v = 9\n", encoding="utf-8")
+    done = []
+    _, last = _run(root, log=log, verifier=Verifier(ok=False, output="503", once=True, cut=10), on_done=done.append)
+    assert not last["ok"] and last["state"] == "verify-failed" and last["output"] == "503" and last["once"] and last["cut"] == 10
+    assert last["back"]["commit"] == a[:12] and last["back"]["state"] == "verified" and last["back"]["undone"] == 1
+    assert last["dirty"] is True and done == [str(root)]
+    assert _head(root) == c and _marks(log, root) == {a: "verified"}                 # nothing went back by itself
+
+
+def test_the_status_never_runs_git(proj, monkeypatch):
+    root, _ = proj
+    ins, _ = _run(root, verifier=Verifier(ok=False))
+    monkeypatch.setattr(install, "_git", lambda *a, **k: pytest.fail("git ran"))
+    assert ins.status(root)["last"]["state"] == "verify-failed"
+
+
+def test_a_failed_install_never_verifies_nor_marks(proj):
+    root, _ = proj
+    log, check = InstallLog(), Verifier()
+    _run(root, log=log)
+    a = _head(root)
+    _, last = _run(root, log=log, runner=Runner(rc=1, out="no space"), verifier=check)
+    assert last["state"] == "failed" and check.calls == [] and _marks(log, root) == {a: "verified"}
+    _next(root, 1)
+    _run(root, log=log, runner=Runner(rc=1), verifier=check)
+    assert check.calls == [] and _marks(log, root) == {a: "verified"} and log.last(root)["state"] == "failed"
+
+
+def test_a_failed_fast_forward_changes_no_history(proj, monkeypatch):
+    root, other = proj
+    _push_from_other(other)
+    log, real = InstallLog(), install._git
+    monkeypatch.setattr(install, "_git", lambda cwd, *a, **k: (1, "", "no") if a[:1] == ("merge",) else real(cwd, *a, **k))
+    _, last = _run(root, log=log)
+    assert last["state"] == "failed" and log.candidates(root, "") == [] and log.last(root)["state"] == "failed"
+
+
+def test_the_first_merge_of_an_install_keeps_the_head_before_it(proj):
+    root, other = proj
+    before = _head(root)
+    _push_from_other(other)
+    _, last = _run(root, verifier=Verifier(ok=False))
+    assert last["back"]["commit"] == before[:12] and last["back"]["state"] == "before"
+
+
+def test_a_secret_in_the_output_is_hidden(proj, tmp_path):
+    root, _ = proj
+    code = "print('password=hunter22'); raise SystemExit(1)"
+    path = tmp_path / "installs.json"
+    ins = _installer(Runner(out="token=abcdef123456"), log=InstallLog(path))
+    ins._verifier = lambda argv, cwd, timeout: install.installverify.run(argv, cwd, 2)
+    p = install.plan(root, {"verify": {"command": [sys.executable, "-c", code], "timeout": 10}})
+    ins.start(root, p, p["expect"])
+    assert "[secret]" in ins.status(root)["last"]["output"]
+    text = path.read_text(encoding="utf-8")
+    assert "hunter22" not in text and "abcdef123456" not in text
+
+
+@pytest.mark.parametrize("when", ["install", "verification", "after"])
+def test_a_restart_never_shows_the_previous_result(proj, tmp_path, when):
+    root, _ = proj
+    path = tmp_path / "installs.json"
+    _run(root, log=InstallLog(path))                                    # the previous result: verified
+    a, b = _head(root), _next(root, 1)
+    seen = []
+
+    def restart():
+        """A second Chief on the same file, while the first one is in the middle of it."""
+        seen.append(install.Installer(log=InstallLog(path)).status(root))
+    runner = Runner()
+    run = (lambda cmd, **kw: restart() or runner(cmd, **kw)) if when == "install" else runner
+    _run(root, runner=run, log=InstallLog(path), verifier=Verifier(ok=False, output="503", during=restart if when == "verification" else None))
+    if when == "after":
+        restart()
+    (st,) = seen
+    assert st["busy"] is None and st["phase"] == "" and st["last"]["commit"] == b and not st["last"]["ok"]
+    assert st["last"]["state"] == {"install": "unknown", "verification": "unfinished", "after": "verify-failed"}[when]
+    if when == "after":
+        assert st["last"]["output"] == "503" and st["last"]["back"]["commit"] == a[:12] and len(st["last"]["back"]["step1"]) == 3
+
+
+@pytest.mark.parametrize("when", ["install, no verify", "install", "verification, new commit", "verification, known commit"])
+def test_a_moved_head_marks_nothing(proj, tmp_path, when):
+    root, _ = proj
+    path = tmp_path / "installs.json"
+    log = InstallLog(path)
+    before = _head(root)
+    if when == "verification, known commit":
+        log.mark(root, before, "verified")
+    runner, check = Runner(), Verifier()
+    if when.startswith("install"):
+        run = lambda cmd, **kw: _next(root, 1) and runner(cmd, **kw)  # noqa: E731
+    else:
+        run, check.during = runner, lambda: _next(root, 1)
+    _, last = _run(root, {} if "no verify" in when else VERIFY, runner=run, verifier=check, log=log)
+    assert last["moved"] is True and last["commit"] == before
+    assert (last["state"], last["ok"]) == (("unverified", True) if "no verify" in when else ("moved", False))
+    assert len(check.calls) == (1 if when.startswith("verification") else 0)
+    assert _marks(log, root) == ({before: "verified"} if when == "verification, known commit" else {})
+    again = install.Installer(log=InstallLog(path)).status(root)["last"]
+    assert again["moved"] is True and again["state"] == last["state"]
+
+
+def test_a_verification_that_breaks_is_unfinished_not_failed(proj):
+    root, _ = proj
+    log = InstallLog()
+    ins, last = _run(root, log=log, verifier=Verifier(exc=RuntimeError("x")))
+    assert last["state"] == "unfinished" and not last["ok"] and "RuntimeError" in last["output"] and ins.busy(root) is None
+    assert _marks(log, root) == {_head(root): "installed"}
+
+
+def test_a_thread_that_does_not_start_is_a_failed_install(proj):
+    root, _ = proj
+
+    def no_thread(target, daemon=True):
+        raise RuntimeError("can't start new thread")
+    ins = install.Installer(run=Runner(), docker=lambda: "docker", spawn=no_thread)
+    p = install.plan(root, {})
+    with pytest.raises(ValueError, match="could not start the install"):
+        ins.start(root, p, p["expect"])
+    last = ins.status(root)["last"]
+    assert last["state"] == "failed" and "new thread" in last["output"] and ins.busy(root) is None
+
+
+def test_the_page_is_told_when_the_verification_starts_and_an_error_there_stops_nothing(proj):
+    root, _ = proj
+    told = []
+
+    def on_phase(path):
+        told.append(path)
+        raise RuntimeError("page")
+    _, last = _run(root, on_phase=on_phase)
+    assert told == [str(root)] and last["state"] == "verified"
+
+
+def test_docker_cannot_be_changed_while_verifying(proj):
+    root, _ = proj
+    stacks = dockerstack.Stacks(run=lambda cmd, **kw: R(1, "", ""), docker=lambda: "docker", spawn=inline)
+    refused = []
+
+    def click():
+        with pytest.raises(ValueError, match="being installed"):
+            stacks.start(root, "up")
+        refused.append(True)
+    ins = _installer(Runner(), verifier=Verifier(during=click))
+    stacks.blocked = ins.busy
+    p = install.plan(root, VERIFY)
+    ins.start(root, p, p["expect"])
+    assert refused == [True] and ins.status(root)["last"]["state"] == "verified"
+
+
+# ---------------------------------------------------------------- verify again
+def _again(root, ins, entry=VERIFY, err=""):
+    return install.verify_plan(root, entry, err, ins.status(root)["last"])
+
+
+def _failed(root, log=None, entry=VERIFY):
+    """An installer whose last verification failed, and its verifier (which now succeeds)."""
+    log = log or InstallLog()
+    check = Verifier(ok=False, output="503")
+    ins, _ = _run(root, entry, verifier=check, log=log)
+    check.result = {**check.result, "ok": True, "output": ""}
+    return ins, check, log
+
+
+def test_verify_again_shows_the_command_and_the_commit(proj):
+    root, _ = proj
+    ins, _, _ = _failed(root)
+    p = _again(root, ins)
+    assert p["ok"] and p["command"] == "curl -fsS http://localhost:8000/health" and p["timeout"] == 120
+    assert p["commit"] == _head(root)[:12] and p["subject"] == "chore: compose" and p["branch"] == "main" and p["unknown"] is False
+
+
+def test_verify_again_keeps_the_original_start(proj):
+    root, _ = proj
+    ins, check, log = _failed(root)
+    before, done = ins.status(root)["last"], []
+    ins.on_done = done.append
+    p = _again(root, ins)
+    st = ins.verify(root, p, p["expect"])
+    last = st["last"]
+    assert len(check.calls) == 2 and last["state"] == "verified" and last["ok"] and last["back"] is None and last["output"] == ""
+    assert last["started"] == before["started"] and last["at"] > before["at"] and done == [str(root)]
+    assert _marks(log, root) == {_head(root): "verified"} and log.last(root) == last
+
+
+def test_verify_again_after_an_unknown_result(proj, tmp_path):
+    """The Chief was restarted during the install: nothing says the commit was installed until the verification passes."""
+    root, _ = proj
+    path = tmp_path / "installs.json"
+    log = InstallLog(path)
+    log.set_last(root, {"method": "compose", "state": "installing", "ok": False, "commit": _head(root), "branch": "main", "started": 5.0, "at": 5.0,
+                        "steps": [], "output": "", "dirty": False, "moved": False, "once": False, "cut": 0, "back": None})
+    seen = []
+    ins = _installer(Runner(), log=log, verifier=Verifier(during=lambda: seen.append(install.Installer(log=InstallLog(path)).status(root)["last"]["state"])))
+    p = _again(root, ins)
+    assert p["ok"] and p["unknown"] is True
+    ins.verify(root, p, p["expect"])
+    assert seen == ["unknown"] and ins.status(root)["last"]["state"] == "verified" and ins.status(root)["last"]["started"] == 5.0
+
+
+def test_verify_again_shows_the_current_install_command(proj):
+    root, _ = proj
+    log = InstallLog()
+    _run(root, log=log)
+    _next(root, 1)
+    x, y = ({**VERIFY, "command": [c], "timeout": 60} for c in ("old-way", "new-way"))
+    ins, check, _ = _failed(root, log, x)
+    assert ins.status(root)["last"]["back"]["step1"][-1] == "old-way"
+    check.result["ok"] = False
+    p = _again(root, ins, y)
+    ins.verify(root, p, p["expect"])
+    last = ins.status(root)["last"]
+    assert last["state"] == "verify-failed" and last["back"]["step1"][-1] == "new-way"
+
+
+def test_verify_again_refusals(proj):
+    root, _ = proj
+    ins, check, _ = _failed(root)
+    last = ins.status(root)["last"]
+
+    def why(entry=VERIFY, err="", last=last):
+        p = install.verify_plan(root, entry, err, last)
+        assert not p["ok"] and p["problems"]
+        assert all(translate(x, "pt") != x for x in p["problems"])
+        with pytest.raises(ValueError):
+            ins.verify(root, p, p["expect"])
+        return " ".join(p["problems"])
+    assert "is invalid" in why({}, "the install entry of this project in projects.json is invalid: x")
+    assert "no verification command" in why({"command": ["x"], "timeout": 60})
+    assert "no install" in why(last=None)
+    for state, words in (("failed", "install failed"), ("verified", "already verified")):
+        assert words in why(last={**last, "state": state})
+    for state in ("moved", "unverified"):
+        assert "changed during the install" in why(last={**last, "state": state, "moved": True})
+    _g(root, "checkout", "-q", "--detach")
+    assert "detached" in why()
+    _g(root, "checkout", "-q", "main")
+    good = _again(root, ins)
+    for changed in ({**VERIFY, "command": ["other"], "timeout": 60}, {"verify": {**CHECK, "timeout": 60}}):
+        with pytest.raises(ValueError, match="changed since the plan was shown"):
+            ins.verify(root, _again(root, ins, changed), good["expect"])
+    _next(root, 1)
+    assert "not the one that was installed" in why()
+    _g(root, "rm", "-q", "docker-compose.yml")
+    assert "only updates the code" in why()
+    assert len(check.calls) == 1 and ins.status(root)["last"] == last
+
+
+def test_verify_again_waits_for_what_is_running(proj):
+    root, _ = proj
+    ins, _, _ = _failed(root)
+    p = _again(root, ins)
+    held = []
+    ins._spawn = lambda target, daemon=True: type("T", (), {"start": lambda s: held.append(target)})()
+    ins.verify(root, p, p["expect"])
+    assert ins.status(root)["phase"] == "verifying"
+    with pytest.raises(ValueError, match="already being installed"):
+        ins.verify(root, p, p["expect"])
+    held[0]()
+    with pytest.raises(ValueError, match="changed since the plan was shown"):          # the result it was asked about is gone
+        ins.verify(root, p, p["expect"])
+    ins.other_busy = lambda path: "up"
+    ins2, _, _ = _failed(root)
+    ins2.other_busy = lambda path: "up"
+    p = _again(root, ins2)
+    with pytest.raises(ValueError, match="Docker services are being changed"):
+        ins2.verify(root, p, p["expect"])
+    assert ins2.busy(root) is None and ins2.status(root)["phase"] == ""
+
+
+def test_verify_again_that_does_not_start_keeps_the_last_result(proj):
+    root, _ = proj
+    log = InstallLog()
+    _run(root, log=log)
+    _next(root, 1)
+    ins, _, _ = _failed(root, log)
+    before, done = ins.status(root)["last"], []
+    assert before["back"]
+
+    def no_thread(target, daemon=True):
+        raise RuntimeError("no thread")
+    ins._spawn, ins.on_done = no_thread, done.append
+    p = _again(root, ins)
+    with pytest.raises(ValueError, match="could not start the verification"):
+        ins.verify(root, p, p["expect"])
+    assert ins.status(root) == {"busy": None, "phase": "", "last": before} and log.last(root) == before and done == []
+
+
+def test_a_head_that_moves_while_verifying_again_leaves_the_commit_as_it_was(proj):
+    root, _ = proj
+    ins, check, log = _failed(root)
+    check.during = lambda: _next(root, 1)
+    p = _again(root, ins)
+    ins.verify(root, p, p["expect"])
+    last = ins.status(root)["last"]
+    assert last["state"] == "moved" and last["moved"] is True and _marks(log, root) == {}

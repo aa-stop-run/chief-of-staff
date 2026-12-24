@@ -527,3 +527,11 @@ def test_a_token_like_script_key_and_fenced_line_never_appear_as_tool_names(tmp_
     out = projectview.tools(tmp_path)
     assert tok not in json.dumps(out) and "ghp_" not in json.dumps(out)
     assert "build" in {c["name"] for c in out["commands"]}
+
+
+@pytest.mark.parametrize("extra,shown", [({"landing": "install", "land_state": "verify-failed"}, "verify-failed"), ({"landing": "install"}, ""),
+                                         ({"land_state": "verify-failed"}, "")])
+def test_a_request_row_carries_the_state_of_its_verification(extra, shown):
+    out = projectview.requests_view("p", [{"id": "a", "project": "p", "title": "t", "status": "done", **extra}])
+    (row,) = out["open"] + out["closed"]
+    assert row["land_state"] == shown

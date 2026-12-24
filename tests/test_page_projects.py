@@ -369,3 +369,18 @@ def test_a_stale_fix_key_is_not_found_and_the_click_shows_a_toast():
     src = HTML.read_text(encoding="utf-8")
     i = src.index("const fb=e.target.closest")
     assert "fixKeys(fl)" in src[i:i + 600] and "no longer listed" in src[i:i + 600]
+
+
+@pytest.mark.parametrize("land_state,words", [("verify-failed", "Verification failed"), ("unfinished", "To verify"), ("", "To install")])
+def test_the_request_lists_say_the_verification_failed(land_state, words):
+    src = HTML.read_text(encoding="utf-8")
+    row = json.dumps({"id": "a", "title": "T", "kind": "fix", "stage": "review", "status": "done", "landing": "install", "land_state": land_state})
+    a = src.index("function pjAttention(")
+    code = "\n".join([src[src.index("// <routes>"):src.index("// </routes>")], src[src.index("// <review>"):src.index("// </review>")],
+                      src[a:src.index("function pjRequests(", a)],
+                      "const esc=String,tt=s=>s,stageName=r=>r.stage,ST_LABEL={},STATUS_CHIP={},KIND_LABEL={fix:'Bug fix'},ESTIMATE=()=>'',cap=String;",
+                      "const pjBlock=(id,title,body)=>body;",
+                      f"const r={row};console.log(JSON.stringify([pjAttention({{fixes:[],requests:{{open:[r]}},header:{{name:'p'}}}}),pjReqRow(r)]))"])
+    r = subprocess.run(["node", "-"], input=code, capture_output=True, text=True, encoding="utf-8", timeout=20)
+    assert r.returncode == 0, r.stderr
+    assert all(f">{words}<" in html for html in json.loads(r.stdout))

@@ -88,7 +88,7 @@ def test_every_raised_user_message_in_the_code_is_translated():
     patterns = [i18n._compile(eng) for eng, _ in PAIRS]
     missing = []
     for rel in ("app/server.py", "scripts/features.py", "scripts/pending.py", "scripts/chief.py", "scripts/curation.py", "scripts/settings.py",
-                "scripts/junction.py", "scripts/junction_flow.py"):
+                "scripts/junction.py", "scripts/junction_flow.py", "scripts/install.py"):
         text = (ROOT / rel).read_text(encoding="utf-8")
         for m in re.finditer(r'raise (?:FeatureError|PendingError|ValueError|CurationError)\(f?"((?:[^"\\]|\\.)*)"', text):
             raw = re.sub(r"\{[^}]*\}", "{0}", m.group(1))
