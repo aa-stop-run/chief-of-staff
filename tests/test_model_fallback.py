@@ -418,3 +418,41 @@ def test_ask_the_worker_refuses_when_no_profile_is_up(tmp_path):
     with pytest.raises(FeatureError, match="unavailable"):
         fs2.ask(f["id"], "What is it about?")
     assert len(calls) == n
+
+
+# ---------------------------------------------------------------- the same walk for a screen: only what the cache knows
+def _chain(set_, s):
+    set_({"qwen": {"settings": s, "health": HEALTH, "fallback": "qwen-laptop"},
+          "qwen-laptop": {"settings": s, "health": "http://laptop:8080/v1/models", "fallback": "sonnet"}, "always": {"settings": s}})
+
+
+def test_profile_cached_has_three_answers_and_never_probes(profiles, monkeypatch):
+    set_, s = profiles
+    _chain(set_, s)
+    monkeypatch.setattr(chief, "_probe", lambda *a, **k: pytest.fail("probed"))
+    now = time.time()
+    assert chief.profile_cached("always") is True and chief.profile_cached("qwen") is None
+    chief._HEALTH[HEALTH] = (now, False)
+    assert chief.profile_cached("qwen") is False
+    chief._HEALTH[HEALTH] = (now, True)
+    assert chief.profile_cached("qwen") is True
+    chief._HEALTH[HEALTH] = (now - chief.HEALTH_TTL_S - 1, True)
+    assert chief.profile_cached("qwen") is None                       # too old to be trusted
+
+
+def test_walk_chain_stops_at_the_first_server_nobody_has_asked(profiles):
+    set_, s = profiles
+    _chain(set_, s)
+    assert chief.walk_chain("qwen", {}, {"qwen": False}.get) == (None, ["qwen"], "qwen-laptop")
+    assert chief.walk_chain("qwen", {}, {"qwen": False, "qwen-laptop": True}.get) == ("qwen-laptop", ["qwen"], "")
+    assert chief.walk_chain("qwen", {}, lambda n: False) == ("sonnet", ["qwen", "qwen-laptop"], "")
+    assert chief.walk_chain("qwen", {"anthropic_fallback": False}, lambda n: False) == (False, ["qwen", "qwen-laptop"], "")
+    assert chief.walk_chain("opus", {}, lambda n: pytest.fail("asked")) == ("opus", [], "")
+
+
+def test_resolve_profile_takes_a_configuration_and_a_source_of_health(profiles):
+    set_, s = profiles
+    _chain(set_, s)
+    assert chief.resolve_profile("qwen", up=lambda n: None) == (None, [])
+    assert chief.resolve_profile("qwen", {"anthropic_fallback": False}, lambda n: False) == (False, ["qwen", "qwen-laptop"])
+    assert chief.resolve_profile("qwen", {}, lambda n: False) == ("sonnet", ["qwen", "qwen-laptop"])

@@ -83,12 +83,20 @@ def test_every_junction_message_is_translated():
     assert "objeto" in translate(projcommand.invalid("tests", projcommand.NO_OBJECT), "pt")          # the reason too, not only the prefix
 
 
+def test_the_messages_kept_in_constants_about_projects_json_are_translated():
+    import chief
+    import home
+    import modelsettings
+    for m in (home.CONFIG_UNREADABLE, chief.CONFIG_BUSY, modelsettings.NOT_OBJECTS):
+        assert translate(m, "pt") != m, m
+
+
 def test_every_raised_user_message_in_the_code_is_translated():
     """Look for `raise XxxError("...")` with literal text in the modules that talk to the user."""
     patterns = [i18n._compile(eng) for eng, _ in PAIRS]
     missing = []
     for rel in ("app/server.py", "scripts/features.py", "scripts/pending.py", "scripts/chief.py", "scripts/curation.py", "scripts/settings.py",
-                "scripts/junction.py", "scripts/junction_flow.py", "scripts/install.py"):
+                "scripts/junction.py", "scripts/junction_flow.py", "scripts/install.py", "scripts/modelsettings.py", "scripts/home.py"):
         text = (ROOT / rel).read_text(encoding="utf-8")
         for m in re.finditer(r'raise (?:FeatureError|PendingError|ValueError|CurationError)\(f?"((?:[^"\\]|\\.)*)"', text):
             raw = re.sub(r"\{[^}]*\}", "{0}", m.group(1))

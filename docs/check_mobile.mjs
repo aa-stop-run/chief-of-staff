@@ -10,13 +10,14 @@
 // with a 300 px keyboard the dialog's action row stays on screen and a toast sits above it. Needs Node 22+, Python, and Chrome/Chromium/Edge.
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Cdp, findChrome, sleep, waitHttp } from "./cdp.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const SERVER_PORT = 8791, DEBUG_PORT = 9334, W = 360, H = 800, KEYBOARD_H = 500, TARGET = 44, MIN_TEXT = 12, MAX_HEADER = 64;
+const W = 360, H = 800, KEYBOARD_H = 500, TARGET = 44, MIN_TEXT = 12, MAX_HEADER = 64;
 const MENU_IDS = ["addProjBtn", "notifBtn", "setBtn", "langSw", "curInfo", "curBtn", "costsBtn"];
 const PYTHON = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
 const INJECT = process.argv.includes("--inject-small");
@@ -55,6 +56,39 @@ const MEASURE = `window.__measure = (view, scope) => {
 
 const visible = (sel) => `(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return false; const r = e.getBoundingClientRect();
   return getComputedStyle(e).display !== "none" && r.width > 0 && r.height > 0; })()`;
+
+// Settings → «Models», on the demo's `qwen` profile (its server is off): what is not saved survives another load of Settings; a save warns
+// about the server that is off and is what «New request» shows next.
+async function checkModels(page, measure) {
+  const problems = [], menu = (phase) => `document.querySelector('#setModels select[data-md="pm"][data-key="${phase}"]')`;
+  const reviewDefault = async () => {
+    await page.eval(`(() => { document.querySelector("#setD").close(); openNewRequest(); document.querySelector("#nfModels").open = true; })()`);
+    await sleep(600);
+    const text = await page.eval(`document.querySelector('#nfModelRows select[data-phase="review"] option').textContent`);
+    await page.eval(`(() => { document.querySelector("#newF").close(); document.querySelector("#setBtn").click(); })()`);
+    await page.waitFor(`document.querySelector("#setD").open && !!${menu("review")}`);
+    return text;
+  };
+  const before = await reviewDefault();
+  await page.eval(`(() => { const s = ${menu("review")}; s.value = "=qwen"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await page.eval(`loadSettings()`);
+  if (await page.eval(`${menu("review")}.value`) !== "=qwen") problems.push("models: a choice that is not saved is lost when Settings loads again");
+  await page.eval(`document.querySelector('#setModels [data-mdb="save"]').click()`);
+  await page.waitFor(`!!document.querySelector("#setModels .mdwarn") && !document.querySelector('#setModels [data-mdb="discard"]')`);
+  await page.eval(`document.querySelector("#setModels .mdadv > summary").click()`);
+  await page.eval(`document.querySelector('#setModels [data-mdb="add"]').click()`);   // an exception, not saved: its line is measured too
+  await sleep(300);
+  if (!(await page.eval(`document.querySelector("#setModels .mdadv").open && !!document.querySelector("#setModels .mdexc.chg")`)))
+    problems.push("models: the new exception is not shown in «Advanced»");
+  await measure("settings, models", "#setD");
+  for (const o of await page.eval(`[...document.querySelectorAll("#setModels *")].filter((e) => { const r = e.getBoundingClientRect();
+      return r.width > 0 && r.right > innerWidth + 0.5; }).slice(0, 3).map((e) => e.tagName.toLowerCase() + "." + e.className)`))
+    problems.push(`settings, models: ${o} sticks out of the screen`);
+  await page.eval(`document.querySelector('#setModels [data-mdb="discard"]').click()`);
+  const after = await reviewDefault();
+  if (before.includes("qwen") || !after.includes("qwen")) problems.push(`models: «New request» shows «${after}» after the save (before: «${before}»)`);
+  return problems;
+}
 
 async function check(page) {
   const problems = [];
@@ -159,11 +193,16 @@ async function check(page) {
   await page.waitFor(`document.querySelector("#setD").open && document.querySelectorAll("#setBody section.sset").length >= 3`);
   await sleep(500);
   await measure("settings", "#setD");
+  problems.push(...await checkModels(page, measure));
   await page.eval(`document.querySelector("#setD").close()`);
   return problems;
 }
 
+// A free port each time: with a fixed one, a server left behind by another checkout would be the one that is checked.
+const freePort = () => new Promise((ok, fail) => { const s = createServer(); s.once("error", fail); s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => ok(port)); }); });
+
 async function main() {
+  const SERVER_PORT = await freePort(), DEBUG_PORT = await freePort();
   const chromePath = findChrome();   // before anything is started, so a missing Chrome leaves nothing running
   const profile = mkdtempSync(join(tmpdir(), "chief-mobile-"));
   const demo = join(mkdtempSync(join(tmpdir(), "chief-mobile-demo-")), "demo");
