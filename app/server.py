@@ -68,7 +68,11 @@ from i18n import request_lang, translate  # noqa: E402
 from onboarding import Onboarding  # noqa: E402
 from pending import Pending, PendingError  # noqa: E402
 from proposals import ProposalError, Proposals  # noqa: E402
+import analysisrun  # noqa: E402
+import archify  # noqa: E402
+import codelangs  # noqa: E402
 import dockerstack  # noqa: E402
+import documents  # noqa: E402
 import finish  # noqa: E402
 import install  # noqa: E402
 import installlog  # noqa: E402
@@ -308,6 +312,18 @@ INSTALL_LOG = installlog.InstallLog(chief.STATE / "installs.json")      # the la
 INSTALLS = install.Installer(other_busy=STACKS.busy, on_done=lambda path: _install_done(path), log=INSTALL_LOG,      # «Install on this server»
                              on_phase=lambda path: invalidate_cache())
 STACKS.blocked = INSTALLS.busy       # Start/Stop wait while the project is being installed
+DOCS = documents.Store(chief.STATE)      # «Diagrams and analysis»: the last version of each document, outside the repo
+RUNS = None if DEMO else analysisrun.Runs(chief.HOME, DOCS, chief.secret_paths)      # one code analysis at a time; the demo runs nothing
+TICKETS = documents.Tickets()            # what opens a document: never the token
+DOC_FACTS = projectpage.TtlCache(ttl_s=60)
+DOC_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; "
+           "connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'")      # it holds the repo's text: no token, no API, no requests.
+# Two exceptions no CSP stops in Chrome: WebRTC (`webrtc 'block'` was tried) sends packets out, `<link rel="preconnect">` opens a connection
+NO_GIT = "This project does not use git"
+NO_COMMITS = "This project has no commits yet"
+NO_LANGUAGE = "No language that can be analysed here (Python, TypeScript/JavaScript, Java, Kotlin)"
+DEMO_ANALYSIS = "the code analysis is disabled in the demo"
+DIAGRAM_MESSAGES = (NO_GIT, NO_COMMITS, NO_LANGUAGE, DEMO_ANALYSIS)
 
 
 def _integrate(path, work, branch, expect=None) -> dict:
@@ -386,6 +402,68 @@ def docker_block(p: dict, lang: str) -> dict | None:
     if st and st.get("error"):
         st = {**st, "error": translate(st["error"], lang)}
     return st
+
+
+def _code_of(path: str) -> dict:
+    """What the last commit holds to analyse: {why, proposals}."""
+    if chief.git(path, "rev-parse", "--verify", "--quiet", "HEAD") is None:
+        return {"why": NO_COMMITS, "proposals": []}
+    files, _ = codelangs.tree(path)
+    return {"why": "" if codelangs.supported(files) else NO_LANGUAGE, "proposals": codelangs.propose(files)}
+
+
+def _document_row(path: str, r: dict, lang: str) -> dict:
+    """A document for the page: without its list of files nor anything about processes, and saying whether it still holds."""
+    out = {k: v for k, v in r.items() if k not in (*analysisrun.PRIVATE, "files", "html", "run")}
+    if r.get("commit"):          # the commit is in the key: a new version never gets the state of the one before
+        out.update(files_n=len(r["files"]), fresh=DOC_FACTS.get(("fresh", r["id"], r["commit"]), lambda: documents.freshness(path, r)))
+    if r.get("run"):
+        run = {k: v for k, v in r["run"].items() if k in ("state", "reason", "at")}
+        out["run"] = {**run, "reason": translate(run.get("reason", ""), lang)}
+    return out
+
+
+def diagrams_block(p: dict, lang: str) -> dict | None:
+    """«Diagrams and analysis» for the project page: the documents, what can be asked for, and why nothing can (`reason`)."""
+    if DEMO:
+        return None
+    path = p["path"]
+    git = (Path(path) / ".git").exists()
+    code = DOC_FACTS.get(("langs", path), lambda: _code_of(path)) if git else {"why": NO_GIT, "proposals": []}
+    reason = (NO_GIT if not git else "") or DOC_FACTS.get(("archify",), lambda: archify.problem(chief.HOME)) or code["why"]
+    rows = [_document_row(path, r, lang) for r in DOCS.list(path)]
+    have = {(r["lang"], r["folder"]) for r in rows}
+    return {"reason": translate(reason, lang), "branch": GIT_CACHE.get(path, chief.git_info).get("branch", ""), "langs": list(codelangs.LANGS),
+            "proposals": [x for x in code["proposals"] if (x["lang"], x["folder"]) not in have], "rows": rows}
+
+
+class NotFound(FeatureError):
+    """Answered with 404."""
+
+
+def document_action(p: dict, body: dict, lang: str) -> dict:
+    """Generate, cancel or open a document of this project. The page only names a language and a folder: both are checked here."""
+    path, action, id = p["path"], body.get("action"), body.get("id")
+    if action == "generate":
+        why = diagrams_block(p, "en")["reason"] or codelangs.check(body.get("lang"), body.get("folder", ""), codelangs.tree(path)[1])
+        if why:
+            raise FeatureError(why)
+        try:
+            RUNS.start(path, body["lang"], body.get("folder", ""))
+        except ValueError as e:
+            raise FeatureError(str(e)) from e
+    elif action == "cancel":
+        if not RUNS.cancel(path, id):
+            raise NotFound("document not found")
+    elif action == "open":
+        if DOCS.html(path, id) is None:
+            raise NotFound("document not found")
+        return {"ok": True, "url": f"/document/{id}/{TICKETS.issue(path, id)}"}
+    else:
+        raise FeatureError("unknown action")
+    return {"ok": True, "diagrams": diagrams_block(p, lang)}
+
+
 _WORKER_KEYS = ("id", "name", "state", "model", "started", "phase", "request")
 
 
@@ -646,19 +724,23 @@ def _token_ok(query: dict, headers=None) -> bool:
     return secrets.compare_digest(given.encode("utf-8"), TOKEN.encode("utf-8"))
 
 
+PAGE_CSP = "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'"
+
+
 class Handler(BaseHTTPRequestHandler):
     _lang = "en"
 
     def log_message(self, *args):
         pass
 
-    def _send(self, code: int, body: bytes, ctype: str) -> None:
+    def _send(self, code: int, body: bytes, ctype: str, csp: str = PAGE_CSP, extra: tuple = ()) -> None:
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy",
-                         "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", csp)
+        for name, value in extra:
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -725,7 +807,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, b"token", "text/plain")
             self._lang = request_lang(self.headers.get("X-Lang"))
             return self._project_route(u.path, q)
+        if u.path.startswith("/document/"):
+            return self._document(u.path.split("/")[2:])
         self._send(404, b"not found", "text/plain")
+
+    def _document(self, parts: list) -> None:
+        """A generated page, opened by its ticket and only inside the dashboard's iframe: opened on its own it could navigate away."""
+        path = TICKETS.resolve(*parts) if len(parts) == 2 and self.headers.get("Sec-Fetch-Dest", "iframe") == "iframe" else None
+        file = DOCS.html(path, parts[0]) if path else None
+        try:
+            page = file.read_bytes() if file else None
+        except OSError:                      # replaced by a new version just now: the page asks for another ticket
+            page = None
+        if page is None:
+            return self._send(404, b"not found", "text/plain")
+        self._send(200, page, "text/html; charset=utf-8", DOC_CSP, (("Referrer-Policy", "no-referrer"),))
 
     # ---- pipelines (the user's own, in <home>/pipelines): list, read, create, update, delete ----
     PIPELINE_STATUS = {"invalid": 422, "exists": 409, "builtin": 403, "notfound": 404, "inuse": 409}
@@ -767,7 +863,8 @@ class Handler(BaseHTTPRequestHandler):
             if p is None:
                 return self._err(404, "document not found" if path == "/api/project/doc" else "project not found")
             if path == "/api/project":
-                return self._json(200, {**project_page(p), "docker": docker_block(p, self._lang), "install": install_block(p, self._lang)})
+                return self._json(200, {**project_page(p), "docker": docker_block(p, self._lang), "install": install_block(p, self._lang),
+                                        "diagrams": diagrams_block(p, self._lang)})
             try:
                 root, rel = Path(p["path"]), q.get("path", [""])[0].replace("\\", "/")
                 if rel in {d["path"] for d in projectview.list_docs(root)}:     # only what the page lists
@@ -807,7 +904,7 @@ class Handler(BaseHTTPRequestHandler):
         except pipelines_store.StoreError as e:
             self._pipeline_error(e)
         except (FeatureError, PendingError, ProposalError) as e:
-            self._err(400, str(e))
+            self._err(404 if isinstance(e, NotFound) else 400, str(e))
         except Exception:
             traceback.print_exc(file=sys.stderr)
             self._err(500, "internal error (see the server console)")
@@ -901,6 +998,13 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 raise FeatureError(str(e)) from e
             return {"ok": True, "docker": docker_block(p, self._lang)}
+        if parts == ["api", "project", "document"]:        # «Diagrams and analysis»: generate, cancel, open
+            if DEMO:
+                raise FeatureError(DEMO_ANALYSIS)
+            p = find_project(str(body.get("name", "")))
+            if p is None:
+                raise FeatureError("project not found")
+            return document_action(p, body, self._lang)
         if parts in (["api", "project", "install"], ["api", "project", "verify"]):      # «Install on this server» and «Verify again»:
             again = parts[2] == "verify"                                                 # plan first, then the confirmed plan only
             if DEMO:
@@ -1237,6 +1341,11 @@ def main() -> None:
     try:                              # only now: a second server on a busy port must not touch the tests of the one that is running
         FEATURES.recover_junctions()
     except Exception:  # noqa: BLE001 - a test left half-way never prevents startup
+        traceback.print_exc(file=sys.stderr)
+    try:
+        if RUNS:
+            RUNS.recover()
+    except Exception:  # noqa: BLE001 - nor does a code analysis left half-way
         traceback.print_exc(file=sys.stderr)
     control.announce(chief.STATE, PORT, TOKEN)      # lets `chief.py requests | approve | ask` find this server
     atexit.register(control.withdraw, chief.STATE)

@@ -511,6 +511,14 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
 .pjtodo{display:grid;gap:3px}.pjtodo .ptop{gap:8px}.pjtodo strong{font:600 13px/1.35 var(--font-display);flex:1;min-width:0}
 .pjtodo p{margin:0;font-size:12.5px;color:var(--mute);line-height:1.45}
 .pjsep{margin:18px 0 10px;font:600 11px var(--font-ui);letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.pjdgm{display:grid;gap:4px;padding:10px 0;border-top:1px solid var(--line)}.pjdgm:first-child{border-top:0;padding-top:0}
+.pjdgm b{font-weight:600;font-size:13px;overflow-wrap:anywhere}.pjdgm .pmute{overflow-wrap:anywhere}.pjdgm .acts{margin-top:6px}.pjdgm p{margin:0;font-size:12.5px;overflow-wrap:anywhere}
+.pjdgm p.bad{color:var(--bad)}.pjdgm p.warn{color:var(--warn)}.pjdgmf{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-top:10px}
+.pjdgmf label{display:grid;gap:4px;font-size:12px;color:var(--mute);flex:1 1 150px;min-width:0}
+.pjdgmf input,.pjdgmf select{width:100%;min-width:0;box-sizing:border-box;padding:8px 10px;font:inherit;font-size:13px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:var(--rs)}
+#dgmD{width:100%;max-width:100%;height:100%;max-height:100%;margin:0;border:0;border-radius:0;overflow:hidden}
+#dgmD[open]{display:flex;flex-direction:column}#dgmD .shead{position:static;flex:none;gap:10px;margin:0;padding:8px 14px;border-bottom:1px solid var(--line)}
+#dgmD .shead h3{margin:0;min-width:0;overflow-wrap:anywhere}#dgmD iframe{flex:1;width:100%;min-height:0;border:0;background:#fff}
 .pjhist{margin-top:10px}.pjhist>summary{cursor:pointer;font-size:12px;color:var(--mute)}.pjhist>summary:hover{color:var(--ink)}.pjhist .pjws{margin-top:10px}
 .pjmiss{margin:40px 0;max-width:60ch}.pjmiss h1{margin:8px 0 6px;font:700 26px var(--font-display);letter-spacing:-.02em;overflow-wrap:anywhere}.pjmiss p{color:var(--mute)}
 .pjquiet{color:var(--mute);font-size:13px}
@@ -545,6 +553,7 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   .opt,.fseg label{min-height:44px;align-items:center}
   .fseg label{display:inline-flex}
   .art summary,.hist summary,.qa>summary,.cls>summary,.cl>summary,.dbt summary,.padv summary,.nfmodels>summary,summary.m{min-height:44px;padding-top:12px;padding-bottom:12px}
+  .pjdgmf input,.pjdgmf select{min-height:44px}
   dialog input,dialog select,.clbar select,.pproj select,.kindsw select{min-height:44px}
   input[type=checkbox],input[type=radio]{width:22px;height:22px}
   .qnote,.acts textarea{min-height:44px}
@@ -631,6 +640,7 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   .sbody{padding:0 14px 16px}
   .shead{position:sticky;top:0;z-index:1;margin:0 -14px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
   .ask textarea{font-size:16px;min-height:44px}
+  .pjdgmf input,.pjdgmf select{font-size:16px}
   dialog input,dialog select,dialog textarea{font-size:16px;min-width:0;max-width:100%}
   .sset .row input,.sset .smv{min-width:0}
   .sset li{flex-wrap:wrap}.sact{white-space:normal}
@@ -738,6 +748,7 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   <div class="shead"><h3 id="docTitle"></h3><button class="btn" id="docClose" type="button">Close</button></div>
   <p class="note" id="docNote" hidden>This document is long: only its beginning is shown.</p>
 </div><div class="md" id="docBody"></div></dialog>
+<dialog id="dgmD" aria-labelledby="dgmTitle"><div class="shead"><h3 id="dgmTitle"></h3><button class="btn" id="dgmClose" type="button">Close</button></div></dialog>
 <div id="toast" class="toast" popover="manual" hidden role="status"></div>
 <script>
 const T="__TOKEN__";
@@ -1585,7 +1596,19 @@ const PT = {
   "Remove from list":"Remover da lista",
   "Removing takes the project off the list and never deletes the folder.":"Remover tira o projeto da lista e nunca apaga a pasta.",
   "Remove this project from the list?":"Remover este projeto da lista?",
-  "Project removed from the list.":"Projeto removido da lista."
+  "Project removed from the list.":"Projeto removido da lista.",
+  "Diagrams and analysis":"Diagramas e análise","Code analysis":"Análise de código","made by the Chief, kept outside the repo":"feito pelo Chief, guardado fora do repo",
+  "Cited files unchanged · {n} commit(s) since":"Ficheiros citados sem alterações · {n} commit(s) desde então",
+  "{n} cited file(s) changed · {m} commit(s) since":"{n} ficheiro(s) citado(s) mudaram · {m} commit(s) desde então",
+  "Cannot be compared: the commit no longer exists in this repo":"Não comparável: o commit já não existe neste repo",
+  "No import was linked to a file of the project: the dependencies may be missing. Try «Another language or folder»":"Nenhum import ficou ligado a um ficheiro do projeto: podem faltar dependências. Experimenta «Outra linguagem ou pasta»",
+  "Waiting its turn":"À espera da vez","Being made…":"A gerar…","Failed: {e}":"Falhou: {e}",
+  "Contains excerpts of the code: do not share it outside the team":"Contém excertos do código: não partilhar fora da equipa",
+  "Made from the last commit of {b}; uncommitted changes are left out":"Gera-se a partir do último commit de {b}; as alterações por comitar não entram",
+  "Open@document":"Abrir","Generate":"Gerar","Generate again":"Gerar de novo","free":"grátis","{n} code files":"{n} ficheiros de código",
+  "Files left out because of their name, and links ({n})":"Ficheiros retirados pelo nome, e ligações ({n})",
+  "Another language or folder":"Outra linguagem ou pasta","Language@code":"Linguagem","Folder (empty: the whole repo)":"Pasta (vazio: o repo todo)",
+  "Making the analysis…":"A gerar a análise…","Cancelling…":"A cancelar…"
 };
 let LANG="en";
 try{const q=new URLSearchParams(location.search).get("lang"),sv=localStorage.getItem("lang");
@@ -1760,6 +1783,23 @@ function installWords(l){
   if(l.moved)return "the code changed during the install: install again";
   return {verified:"installed, verified",unverified:"installed, not verified","verify-failed":"Verification failed",
     unfinished:"installed, verification not finished",unknown:"result unknown (the install may still be running)"}[l.state]||(l.ok?"done":"failed");
+}
+// «Diagrams and analysis» on a project page (null: the demo): what each document's line says and which buttons it offers
+const DGM_LANGS={py:"Python",ts:"TypeScript/JavaScript",java:"Java",kotlin:"Kotlin"};
+function dgmView(b,t){
+  if(!b)return null;
+  t=t||_rt;const off=b.reason||"",name=x=>[DGM_LANGS[x.lang]||x.lang,x.folder].filter(Boolean).join(" · ");
+  const fresh=f=>f.state==="same"?{cls:"",text:t("Cited files unchanged · {n} commit(s) since",{n:f.passed})}
+    :f.state==="changed"?{cls:"warn",text:t("{n} cited file(s) changed · {m} commit(s) since",{n:f.changed,m:f.passed})}
+    :{cls:"warn",text:t("Cannot be compared: the commit no longer exists in this repo",{})};
+  const ran=r=>r.state==="waiting"?{cls:"",text:t("Waiting its turn",{})}:r.state==="running"?{cls:"",text:t("Being made…",{})}
+    :r.state==="cancelled"?{cls:"",text:t("Cancelled",{})}:r.state==="interrupted"?{cls:"bad",text:r.reason||""}
+    :{cls:"bad",text:t("Failed: {e}",{e:r.reason||""})};
+  const rows=(b.rows||[]).map(r=>{
+    const has=!!r.commit,live=!!r.run&&["waiting","running"].includes(r.run.state);
+    return {...r,title:t("Code analysis",{})+" · "+name(r),words:[...(has?[fresh(r.fresh||{})]:[]),...(has&&r.unlinked?[{cls:"warn",text:t("No import was linked to a file of the project: the dependencies may be missing. Try «Another language or folder»",{})}]:[]),...(r.run?[ran(r.run)]:[])],canOpen:has,canAgain:!live&&!off,canCancel:live};
+  });
+  return {off,rows,proposals:(b.proposals||[]).map(p=>({...p,title:t("Code analysis",{})+" · "+name(p)}))};
 }
 // </routes>
 // <pipelines>
@@ -2137,7 +2177,7 @@ function syncChrome(){
 }
 // ---------- project page ----------
 // every block says where its data came from and is left out when it has nothing to show
-const PJ={name:"",data:null,state:"loading",failed:false,html:"",busy:false,open:{}};
+const PJ={name:"",data:null,state:"loading",failed:false,html:"",busy:false,open:{},dgm:{}};
 function projLink(name,cls){
   const href=projectHref(name,S?S.projects.map(p=>p.name):[]);
   if(!href)return cls?esc(cap(name)||"-"):`<span class="fp">${esc(cap(name))}</span>`;   // not a project (any more): plain text
@@ -2247,6 +2287,28 @@ function pjDocs(docs){
   const body=`<div class="pjdocs">${groups.map(([k,list])=>`<div class="pjdg"><h3>${esc(label[k])}<em>${list.length}</em></h3><ul>${list.map(x=>
     `<li><button type="button" class="pjdoc" data-doc="${esc(x.path)}"><span class="pjdt">${esc(x.title||x.path)}</span><span class="pjdp">${esc(x.path)}</span><span class="pjda">${esc(tt("updated {t}",{t:agoS(x.age_s)}))}</span></button></li>`).join("")}</ul></div>`).join("")}</div>`;
   return pjBlock("docs",tt("Documents"),body,tt("from the project folder"),"",docs.length);
+}
+function pjDiagrams(b){
+  const v=dgmView(b,tt);if(!v)return "";
+  const dis=v.off?" disabled":"",btn=(act,label,data,cls)=>`<button class="btn${cls||""}" type="button" data-dgmact="${act}"${data}>${esc(label)}</button>`;
+  const what=x=>` data-lang="${esc(x.lang)}" data-folder="${esc(x.folder)}"`,id=r=>` data-id="${esc(r.id)}"`;
+  const rows=v.rows.map(r=>{
+    const meta=r.canOpen?[r.branch,r.commit.slice(0,7),agoS(Date.now()/1000-r.at),r.cost?fmtMoney(r.cost):tt("free")]:[];
+    const gone=r.removed||[];
+    return `<li class="pjdgm"><b>${esc(r.title)}</b>${meta.length?`<span class="pmute">${esc(meta.filter(Boolean).join(" · "))}</span>`:""}${r.words.map(w=>`<p class="${w.cls}">${esc(w.text)}</p>`).join("")}
+      ${gone.length?`<details class="pjhist" data-pjopen="dgm-${esc(r.id)}"${PJ.open["dgm-"+r.id]?" open":""}><summary>${esc(tt("Files left out because of their name, and links ({n})",{n:gone.length}))}</summary><ul class="pjws">${gone.map(n=>`<li class="path">${esc(n)}</li>`).join("")}</ul></details>`:""}
+      <div class="acts">${r.canOpen?btn("open",tt("Open@document"),id(r)+` data-title="${esc(r.title)}"`," pri"):""}${r.canCancel?btn("cancel",tt("Cancel"),id(r)):btn("generate",tt("Generate again"),what(r)+dis)}</div></li>`;
+  }).join("");
+  const props=v.proposals.map(p=>`<li class="pjdgm"><b>${esc(p.title)}</b><span class="pmute">${esc(tt("{n} code files",{n:p.files}))}</span><div class="acts">${btn("generate",tt("Generate"),what(p)+dis)}</div></li>`).join("");
+  const d=PJ.dgm||{},langs=b.langs||[];
+  const form=v.off?(rows||props?"":`<div class="acts">${btn("generate",tt("Generate"),' data-lang="" data-folder="" disabled')}</div>`)
+    :`<details class="pjhist" data-pjopen="dgm"${PJ.open.dgm?" open":""}><summary>${esc(tt("Another language or folder"))}</summary><div class="pjdgmf">
+      <label>${esc(tt("Language@code"))}<select id="dgmLang">${langs.map(l=>`<option value="${esc(l)}"${l===d.lang?" selected":""}>${esc(DGM_LANGS[l]||l)}</option>`).join("")}</select></label>
+      <label>${esc(tt("Folder (empty: the whole repo)"))}<input id="dgmFolder" value="${esc(d.folder||"")}" maxlength="500" autocomplete="off" spellcheck="false"></label>
+      ${btn("other",tt("Generate"),"")}</div></details>`;
+  const notes=[v.off?"":tt("Made from the last commit of {b}; uncommitted changes are left out",{b:b.branch||"HEAD"}),tt("Contains excerpts of the code: do not share it outside the team")];
+  return pjBlock("diagrams",tt("Diagrams and analysis"),`${v.off?`<p class="pjnote pjerr">${esc(v.off)}</p>`:""}${rows||props?`<ul class="pjws">${rows}${props}</ul>`:""}${form}${notes.filter(Boolean).map(n=>`<p class="pjnote">${esc(n)}</p>`).join("")}`,
+    tt("made by the Chief, kept outside the repo"),"",v.rows.filter(r=>r.canOpen).length||"");
 }
 function pjTools(t){
   const cmds=(t&&t.commands)||[],cl=(t&&t.claude)||{};
@@ -2406,7 +2468,7 @@ function projectHtml(){
   if(PJ.state==="missing")return `<div class="pjmiss">${back}<h1>${esc(PJ.name)}</h1><p>${esc(tt("There is no project with this name, or it is hidden."))}</p></div>`;
   if(!PJ.data)return `<div class="pjmiss">${back}<h1>${esc(PJ.name)}</h1><p>${esc(PJ.failed?tt("Could not load the project."):tt("Loading project…"))}</p></div>`;
   const d=PJ.data,desc=firstParagraph(d.overview&&d.overview.text);
-  const main=[pjAbout(d.header),pjAttention(d),pjRequests(d.requests||{}),pjOverview(d.overview,desc),pjDocs(d.docs)].join("");
+  const main=[pjAbout(d.header),pjAttention(d),pjRequests(d.requests||{}),pjOverview(d.overview,desc),pjDocs(d.docs),pjDiagrams(d.diagrams)].join("");
   const side=[pjInstall(d.install),pjDocker(d.docker),pjTools(d.tools),pjCosts(d.costs),pjWork(d.workers,d.todos)].join("");
   const none=!main&&!side?`<p class="pjquiet">${esc(tt("No requests, documents or tools for this project yet."))}</p>`:"";
   return `<div class="pj">${pjHeader(d.header,d.overview)}${none}<div class="pjgrid${side&&main?"":" one"}">${main?`<div class="pjmain">${main}</div>`:""}${side?`<aside class="pjside">${side}</aside>`:""}</div></div>`;
@@ -2418,7 +2480,7 @@ function paintProject(){
   swapHtml($("projectView"),html);
 }
 function renderProject(name){
-  if(PJ.name!==name){Object.assign(PJ,{name,data:null,state:"loading",failed:false,open:{},install:null,verify:null});window.scrollTo(0,0);}
+  if(PJ.name!==name){Object.assign(PJ,{name,data:null,state:"loading",failed:false,open:{},install:null,verify:null,dgm:{}});window.scrollTo(0,0);}
   paintProject();refreshProject();
 }
 async function refreshProject(){
@@ -2436,6 +2498,34 @@ async function refreshProject(){
   if(name!==PJ.name){refreshProject();return;}   // another project was opened while this one was loading
   paintProject();
 }
+async function diagramAction(b){
+  const name=PJ.data&&PJ.data.header.name,{dgmact:act,id,lang,folder}=b.dataset;
+  if(!name)return;
+  b.disabled=true;
+  try{
+    if(act==="open")return await openDiagram(name,id,b.dataset.title);
+    const ask=act==="other"?{lang:$("dgmLang").value,folder:$("dgmFolder").value.trim().replace(/^\.\/|\/+$/g,"")}:{lang,folder};
+    const r=await api("/api/project/document",act==="cancel"?{name,action:"cancel",id}:{name,action:"generate",...ask});
+    if(PJ.data&&PJ.data.header.name===name){PJ.data.diagrams=r.diagrams;if(act==="other"){PJ.dgm={};PJ.open.dgm=false;}paintProject();}
+    toast(act==="cancel"?tt("Cancelling…"):tt("Making the analysis…"));
+  }catch(err){toast(act==="open"?tt("Could not open the document: {e}",{e:err.message}):err.message,true);}
+  finally{if(b.isConnected)b.disabled=false;}
+}
+// the page holds the repo's text and runs its own scripts: it only ever lives in this sandboxed frame, opened by a ticket and never by the token
+async function openDiagram(name,id,title){
+  const r=await api("/api/project/document",{name,action:"open",id}),f=document.createElement("iframe");
+  closeDiagram();
+  for(const [k,v] of [["sandbox","allow-scripts"],["referrerpolicy","no-referrer"],["title",title],["src",r.url]])f.setAttribute(k,v);
+  $("dgmTitle").textContent=title;$("dgmD").append(f);$("dgmD").showModal();
+}
+const closeDiagram=()=>{const f=$("dgmD").querySelector("iframe");if(f)f.remove();};
+$("dgmClose").addEventListener("click",()=>$("dgmD").close());
+$("dgmD").addEventListener("close",closeDiagram);       // the button or Esc
+// what is being typed is part of the drawn page, so the 8 s poll neither loses it nor takes the focus away
+$("projectView").addEventListener("input",e=>{
+  if(e.target.id!=="dgmLang"&&e.target.id!=="dgmFolder")return;
+  PJ.dgm={lang:$("dgmLang").value,folder:$("dgmFolder").value};PJ.html=projectHtml();
+});
 let docSeq=0;
 async function openDoc(path){
   const seq=++docSeq,name=PJ.name;
@@ -2463,6 +2553,8 @@ $("projectView").addEventListener("click",e=>{
   if(dkb)dockerAction(dkb.dataset.dkact);
   const inb=e.target.closest("[data-insact]");
   if(inb)installAction(inb.dataset.insact);
+  const dgb=e.target.closest("[data-dgmact]");
+  if(dgb)diagramAction(dgb);
 });
 $("projectView").addEventListener("toggle",e=>{const k=e.target.dataset&&e.target.dataset.pjopen;if(k)PJ.open[k]=e.target.open;},true);
 async function saveAbout(name,what){
