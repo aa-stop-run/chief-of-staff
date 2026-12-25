@@ -81,6 +81,7 @@ import installlog  # noqa: E402
 import junction  # noqa: E402
 import landing  # noqa: E402
 import planusage  # noqa: E402
+import profiles  # noqa: E402
 import projectpage  # noqa: E402
 import projectview  # noqa: E402
 import report  # noqa: E402
@@ -761,6 +762,14 @@ def _token_ok(query: dict, headers=None) -> bool:
 PAGE_CSP = "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'"
 
 
+def settings_view(lang: str) -> dict:
+    """What Settings shows. The reasons of the model profiles are kept in English and translated here, each a whole message."""
+    snap = settings.snapshot()
+    section = snap["profiles"]
+    rows = [{**p, "problems": [translate(m, lang) for m in p["problems"]]} for p in section["profiles"]]
+    return {**snap, "profiles": {**section, "profiles": rows}}
+
+
 class Handler(BaseHTTPRequestHandler):
     _lang = "en"
 
@@ -822,7 +831,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/settings":
             if not _token_ok(parse_qs(u.query), self.headers):
                 return self._send(403, b"token", "text/plain")
-            return self._json(200, settings.snapshot())
+            self._lang = request_lang(self.headers.get("X-Lang"))
+            return self._json(200, settings_view(self._lang))
         if u.path == "/api/phase-models":
             q = parse_qs(u.query)
             if not _token_ok(q, self.headers):
@@ -997,6 +1007,16 @@ class Handler(BaseHTTPRequestHandler):
         if action == "models":              # the requests are held first, then the file: what waits is counted and saved in one go
             with FEATURES.holding():
                 return modelsettings.save(body, effect=lambda before, after: FEATURES.queue_effect(before, after, chief.profile_cached))
+        if action in ("profile_save", "profile_remove") and DEMO:
+            raise FeatureError("model profiles cannot be changed in the demo")
+        if action == "profile_save":        # what may take seconds (the server's answer, the open sessions) is asked before anything is held
+            draft = profiles.prepare(body)
+            with FEATURES.holding():
+                return profiles.commit(draft, FEATURES)
+        if action == "profile_remove":
+            seen = profiles.look()
+            with FEATURES.holding():
+                return profiles.remove(body, FEATURES, seen)
         if action == "plan_connect":
             return settings.connect_plan()
         if action == "plan_disconnect":
@@ -1383,6 +1403,11 @@ def main() -> None:
         if RUNS:
             RUNS.recover()
     except Exception:  # noqa: BLE001 - nor does a code analysis left half-way
+        traceback.print_exc(file=sys.stderr)
+    try:
+        if not DEMO:
+            profiles.rewrite_all()    # before the ticker launches anything: a worker reads its profile's file when it starts
+    except Exception:  # noqa: BLE001 - nor do the model profiles' files
         traceback.print_exc(file=sys.stderr)
     control.announce(chief.STATE, PORT, TOKEN)      # lets `chief.py requests | approve | ask` find this server
     atexit.register(control.withdraw, chief.STATE)

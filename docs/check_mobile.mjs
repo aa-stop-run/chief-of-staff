@@ -90,6 +90,31 @@ async function checkModels(page, measure) {
   return problems;
 }
 
+// «Model profiles»: the form of a new one and the one of `qwen`, both measured. The demo refuses to save, so «Save» is not pressed.
+async function checkProfiles(page, measure) {
+  const problems = [], click = (sel) => page.eval(`document.querySelector('#setProfiles ${sel}').click()`);
+  const look = async (view) => {
+    await sleep(200);
+    await measure(view, "#setD");
+    for (const o of await page.eval(`[...document.querySelectorAll("#setProfiles *")].filter((e) => { const r = e.getBoundingClientRect();
+        return r.width > 0 && r.right > innerWidth + 0.5; }).slice(0, 3).map((e) => e.tagName.toLowerCase() + "." + e.className)`))
+      problems.push(`${view}: ${o} sticks out of the screen`);
+  };
+  await click('[data-pfb="new"]');
+  await page.eval(`(() => { const set = (k, v) => { const i = document.querySelector('#setProfiles [data-pf="' + k + '"]'); i.value = v; i.dispatchEvent(new Event("input", { bubbles: true })); };
+    set("base_url", "http://a-rather-long-server-name.example.internal:4000/anthropic"); set("cost", "prices"); set("name", "typed"); })()`);
+  await page.eval(`loadSettings()`);
+  if (await page.eval(`document.querySelector('#setProfiles [data-pf="name"]').value`) !== "typed") problems.push("profiles: what was typed is lost when Settings loads again");
+  if (!(await page.eval(`document.querySelector('#setProfiles [data-pf="health"]').value.endsWith("/anthropic/v1/models")`))) problems.push("profiles: the health address did not follow the API's");
+  await look("settings, new profile");
+  await click('[data-pfb="cancel"]');
+  await click('[data-pfb="edit"][data-name="qwen"]');
+  if (!(await page.eval(`!!document.querySelector('#setProfiles [data-pf="settings"]')`))) problems.push("profiles: the form of qwen did not open");
+  await look("settings, edit profile");
+  await click('[data-pfb="cancel"]');
+  return problems;
+}
+
 async function check(page) {
   const problems = [];
   const measure = async (view, scope) => problems.push(...await page.eval(`__measure(${JSON.stringify(view)}, ${JSON.stringify(scope)})`));
@@ -194,6 +219,7 @@ async function check(page) {
   await sleep(500);
   await measure("settings", "#setD");
   problems.push(...await checkModels(page, measure));
+  problems.push(...await checkProfiles(page, measure));
   await page.eval(`document.querySelector("#setD").close()`);
   return problems;
 }

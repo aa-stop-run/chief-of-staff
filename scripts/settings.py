@@ -16,6 +16,7 @@ from pathlib import Path
 
 import chief
 import modelsettings
+import profiles
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 HOST_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,60}\.[a-z]{2,}$")
@@ -23,10 +24,14 @@ MAX_HOSTS = 12
 
 
 # ---------------------------------------------------------------- saving
-def _save(patch: dict) -> None:
+def _save(patch) -> dict:
+    """Save some keys of projects.json and put them in effect. A function gets the file as it is now and returns them: a list is always
+    changed on what the file has, never on what is in memory, which would lose what the user wrote by hand meanwhile."""
     with chief.config_edit() as fresh:
+        patch = patch(fresh) if callable(patch) else patch
         chief._write_config({**fresh, **patch})
         chief.CFG = {**chief.CFG, **patch}
+    return patch
 
 
 def _project(name: str) -> dict:
@@ -44,10 +49,7 @@ def set_domain(name: str, raw) -> dict:
     """A project's category, a Chief setting (empty = the vault hub's own applies again). The vault is not touched."""
     p = _project(name)
     dom = clean_domain(raw)
-    domains = {k: v for k, v in chief.CFG.get("domains", {}).items() if k != name}
-    if dom:
-        domains[name] = dom
-    _save({"domains": domains})
+    _save(lambda fresh: {"domains": {**{k: v for k, v in (fresh.get("domains") or {}).items() if k != name}, **({name: dom} if dom else {})}})
     return {"name": name, "domain": dom or p["domain"]}
 
 
@@ -117,44 +119,45 @@ def add_root(raw) -> dict:
     if chief._inside(path, chief.VAULT):
         raise ValueError("this is the Vault (or inside it): knowledge lives there, it is not a project")
     stored = str(path).replace("\\", "/")
-    if any(chief.norm(r) == chief.norm(stored) for r in chief.CFG["roots"]):
-        raise ValueError("that folder is already in the list")
-    _save({"roots": [*chief.CFG["roots"], stored]})
-    return {"roots": chief.CFG["roots"]}
+
+    def change(fresh: dict) -> dict:
+        roots = fresh.get("roots") or []
+        if any(chief.norm(r) == chief.norm(stored) for r in roots):
+            raise ValueError("that folder is already in the list")
+        return {"roots": [*roots, stored]}
+    return _save(change)
 
 
 def remove_root(raw) -> dict:
-    roots = [r for r in chief.CFG["roots"] if chief.norm(r) != chief.norm(raw or "")]
-    if len(roots) == len(chief.CFG["roots"]):
-        raise ValueError("that folder is not in the list")
-    if not roots:
-        raise ValueError("at least one projects folder must remain (it is where repos are cloned)")
-    _save({"roots": roots})
-    return {"roots": roots}
+    def change(fresh: dict) -> dict:
+        have = fresh.get("roots") or []
+        roots = [r for r in have if chief.norm(r) != chief.norm(raw or "")]
+        if len(roots) == len(have):
+            raise ValueError("that folder is not in the list")
+        if not roots:
+            raise ValueError("at least one projects folder must remain (it is where repos are cloned)")
+        return {"roots": roots}
+    return _save(change)
 
 
 def set_ignored(name: str, ignored: bool) -> dict:
-    cur = list(chief.CFG["ignore"])
-    if ignored and name not in cur:
-        cur.append(name)
-    if not ignored:
-        cur = [x for x in cur if x != name]
-    _save({"ignore": cur})
-    return {"ignore": cur}
+    return _save(lambda fresh: {"ignore": [*(x for x in fresh.get("ignore") or [] if x != name), *([name] if ignored else [])]})
 
 
 def remove_project(name: str) -> dict:
     """Take a project off the list: an extra stops being one; a child of a projects folder becomes ignored. Nothing is deleted from disk."""
     p = _project(name)
     n = chief.norm(p["path"])
-    extras = [x for x in chief.CFG["extras"] if chief.norm(x) != n]
-    if len(extras) != len(chief.CFG["extras"]):
-        _save({"extras": extras})
-        return {"removed": name, "how": "extra"}
-    if any(chief.norm(Path(p["path"]).parent) == chief.norm(r) for r in chief.CFG["roots"]):
-        set_ignored(Path(p["path"]).name, True)
-        return {"removed": name, "how": "ignored"}
-    raise ValueError("I could not tell where this project comes from")
+
+    def change(fresh: dict) -> dict:
+        have, folder = fresh.get("extras") or [], Path(p["path"])
+        extras = [x for x in have if chief.norm(x) != n]
+        if len(extras) != len(have):
+            return {"extras": extras}
+        if any(chief.norm(folder.parent) == chief.norm(r) for r in chief.CFG["roots"]):
+            return {"ignore": [*(x for x in fresh.get("ignore") or [] if x != folder.name), folder.name]}
+        raise ValueError("I could not tell where this project comes from")
+    return {"removed": name, "how": "extra" if "extras" in _save(change) else "ignored"}
 
 
 def move_extra(name: str, raw) -> dict:
@@ -170,7 +173,13 @@ def move_extra(name: str, raw) -> dict:
     finally:
         chief.CFG = saved
     stored = str(new).replace("\\", "/")
-    _save({"extras": [stored if chief.norm(x) == old else x for x in saved["extras"]]})
+
+    def change(fresh: dict) -> dict:
+        have = fresh.get("extras") or []
+        if not any(chief.norm(x) == old for x in have):
+            raise ValueError("unknown project")            # taken off the file by hand meanwhile
+        return {"extras": [stored if chief.norm(x) == old else x for x in have]}
+    _save(change)
     return {"name": name, "path": stored}
 
 
@@ -343,4 +352,5 @@ def snapshot() -> dict:
     return {"vault": chief.CFG.get("vault") or "", "roots": list(chief.CFG["roots"]), "ignore": list(chief.CFG["ignore"]),
             "hosts": hosts(), "plan": {"resume_after_limit": chief.CFG.get("resume_after_limit", True), "connection": plan_connection()},
             "auto_trust_state": chief.CFG.get("auto_trust_state", True), "models": modelsettings.view(),
+            "profiles": profiles.view(),
             "domains": known, "projects": rows, "github": github_status()}

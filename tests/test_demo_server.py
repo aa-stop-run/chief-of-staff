@@ -604,3 +604,17 @@ def test_the_page_sends_the_token_in_a_header_and_offers_the_new_option(ro):
     _, html = ro.request("GET", "/", token=False)
     assert "?t=" not in html and '"t="+T' not in html
     assert 'id="nfAuto"' in html and "function alertBanner" in html
+
+
+def test_model_profiles_are_shown_but_not_changed(ro):
+    section = ro.get("/api/settings")[1]["profiles"]
+    assert "qwen" in [p["name"] for p in section["profiles"]] and section["menu"]
+    config = next(ro.dir.rglob("projects.json"))
+    before = config.read_bytes()
+    fields = {"base_url": "http://127.0.0.1:1", "model": "m", "context": 65536}
+    for action, body in (("profile_save", {"name": "new", "create": True, "changes": fields}), ("profile_remove", {"name": "qwen"})):
+        for lang, text in (("en", "model profiles cannot be changed in the demo"), ("pt", "os perfis de modelos não se mudam na demonstração")):
+            status, r = ro.post(f"/api/settings/{action}", body, headers={"X-Lang": lang})
+            assert status == 400 and r["error"] == text
+        assert ro.post(f"/api/settings/{action}", body, token=False)[0] == 403
+    assert config.read_bytes() == before and not (config.parent / "profiles").exists()

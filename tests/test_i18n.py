@@ -91,12 +91,20 @@ def test_the_messages_kept_in_constants_about_projects_json_are_translated():
         assert translate(m, "pt") != m, m
 
 
+def test_every_model_profile_message_is_translated():
+    import profilerules
+    import profiles
+    for m in (*profilerules.MESSAGES, *profiles.MESSAGES):
+        assert translate(m.replace("{0}", "x"), "pt") != m.replace("{0}", "x"), m
+
+
 def test_every_raised_user_message_in_the_code_is_translated():
     """Look for `raise XxxError("...")` with literal text in the modules that talk to the user."""
     patterns = [i18n._compile(eng) for eng, _ in PAIRS]
     missing = []
     for rel in ("app/server.py", "scripts/features.py", "scripts/pending.py", "scripts/chief.py", "scripts/curation.py", "scripts/settings.py",
-                "scripts/junction.py", "scripts/junction_flow.py", "scripts/install.py", "scripts/modelsettings.py", "scripts/home.py"):
+                "scripts/junction.py", "scripts/junction_flow.py", "scripts/install.py", "scripts/modelsettings.py", "scripts/home.py",
+                "scripts/profiles.py", "scripts/profilerules.py"):
         text = (ROOT / rel).read_text(encoding="utf-8")
         for m in re.finditer(r'raise (?:FeatureError|PendingError|ValueError|CurationError)\(f?"((?:[^"\\]|\\.)*)"', text):
             raw = re.sub(r"\{[^}]*\}", "{0}", m.group(1))
