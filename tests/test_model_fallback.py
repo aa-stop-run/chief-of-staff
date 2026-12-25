@@ -456,3 +456,41 @@ def test_resolve_profile_takes_a_configuration_and_a_source_of_health(profiles):
     assert chief.resolve_profile("qwen", up=lambda n: None) == (None, [])
     assert chief.resolve_profile("qwen", {"anthropic_fallback": False}, lambda n: False) == (False, ["qwen", "qwen-laptop"])
     assert chief.resolve_profile("qwen", {}, lambda n: False) == ("sonnet", ["qwen", "qwen-laptop"])
+
+
+# ---------------------------------------------------------------- the code behind the yes or no
+@pytest.mark.parametrize("code,up", [(200, True), (302, True), (401, True), (404, True), (503, False)])
+def test_probe_code_and_up_agree(code, up):
+    import http.server
+    import threading
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(code)
+            self.send_header("Location", "http://127.0.0.1:1/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{srv.server_port}/"
+        assert chief._probe_code(url) == code and chief._probe(url) is up and chief.answer_is_up(code) is up
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_no_answer_has_no_code():
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    assert chief._probe_code(f"http://127.0.0.1:{port}/", 1) is None                  # bound, not listening: refused
+    s.listen(1)                                                                       # it takes the connection and never answers
+    began = __import__("time").monotonic()
+    assert chief._probe_code(f"http://127.0.0.1:{port}/", 0.3) is None and chief._probe(f"http://127.0.0.1:{port}/", 0.3) is False
+    assert __import__("time").monotonic() - began < 3 and chief.answer_is_up(None) is False
+    s.close()

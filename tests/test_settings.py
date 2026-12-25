@@ -351,3 +351,63 @@ def test_parallel_saves_keep_both(env, monkeypatch):
     [t.join() for t in ts]
     assert saved(root)["clone_hosts"] == ["github.com"] and saved(root)["resume_after_limit"] is False
     assert chief.CFG["clone_hosts"] == ["github.com"] and chief.CFG["resume_after_limit"] is False
+
+
+# ---------------------------------------------------------------- the lists are changed on the file, not on what is in memory
+def _changes(tmp, proj_root):
+    """{function: (the key it changes, what the user wrote by hand meanwhile, the call, whether the change is there)}."""
+    outside = [tmp / "Out" / n for n in ("one", "two", "hand")]
+    for d in outside:
+        d.mkdir(parents=True, exist_ok=True)
+    one, two, hand = (str(d).replace("\\", "/") for d in outside)
+    root2 = tmp / "Root2"
+    root2.mkdir(exist_ok=True)
+    root2, mine = str(root2).replace("\\", "/"), str(proj_root)
+    return {
+        "set_domain": ("domains", {}, {"hand": "home"}, lambda: settings.set_domain("beta", "work"), lambda v: v == {"hand": "home", "beta": "work"}),
+        "add_root": ("roots", [mine], [mine, hand], lambda: settings.add_root(root2), lambda v: v == [mine, hand, root2]),
+        "remove_root": ("roots", [mine, root2], [mine, root2, hand], lambda: settings.remove_root(root2), lambda v: v == [mine, hand]),
+        "set_ignored": ("ignore", ["hidden"], ["hidden", "hand"], lambda: settings.set_ignored("hidden", False), lambda v: v == ["hand"]),
+        "remove_project": ("ignore", ["hidden"], ["hidden", "hand"], lambda: settings.remove_project("beta"), lambda v: v == ["hidden", "hand", "beta"]),
+        "remove_extra": ("extras", [one], [one, hand], lambda: settings.remove_project("one"), lambda v: v == [hand]),
+        "move_extra": ("extras", [one], [one, hand], lambda: settings.move_extra("one", two), lambda v: v == [two, hand]),
+    }
+
+
+LIST_CHANGES = ("set_domain", "add_root", "remove_root", "set_ignored", "remove_project", "remove_extra", "move_extra")
+
+
+@pytest.mark.parametrize("which", LIST_CHANGES)
+def test_a_hand_edit_survives_each_list_change(env, which):
+    tmp, root, _, proj_root = env
+    key, memory, by_hand, call, there = _changes(tmp, proj_root)[which]
+    chief.CFG = {**chief.CFG, key: memory}
+    (root / "projects.json").write_text(json.dumps({**saved(root), key: by_hand}), encoding="utf-8")
+    call()
+    assert there(saved(root)[key]), saved(root)[key]
+    assert chief.CFG[key] == saved(root)[key]
+
+
+@pytest.mark.parametrize("which", LIST_CHANGES)
+def test_an_unreadable_file_refuses_each_list_change(env, which):
+    tmp, root, _, proj_root = env
+    key, memory, _, call, _ = _changes(tmp, proj_root)[which]
+    chief.CFG = {**chief.CFG, key: memory}
+    (root / "projects.json").write_text("{broken", encoding="utf-8")
+    with pytest.raises(ValueError, match="cannot be read"):
+        call()
+    assert (root / "projects.json").read_text(encoding="utf-8") == "{broken" and chief.CFG[key] == memory
+
+
+@pytest.mark.parametrize("which", LIST_CHANGES)
+def test_a_missing_list_counts_as_empty(env, which):
+    tmp, root, _, proj_root = env
+    key, memory, _, call, _ = _changes(tmp, proj_root)[which]
+    chief.CFG = {**chief.CFG, key: memory}
+    (root / "projects.json").write_text(json.dumps({k: v for k, v in saved(root).items() if k != key}), encoding="utf-8")
+    try:
+        call()
+    except ValueError as e:                        # nothing to take off, or no projects folder left: said, never a KeyError
+        assert which in ("remove_root", "remove_extra", "move_extra"), e
+    else:
+        assert key in saved(root)

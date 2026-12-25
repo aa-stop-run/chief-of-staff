@@ -284,6 +284,13 @@ dialog.wide{width:min(1040px,calc(100vw - 28px));max-height:calc(100vh - 40px);o
 @media (min-width:641px){.mdrow select,.mdadd select{font-size:12.5px;padding-left:8px;padding-right:4px}}
 .mdadv>summary{cursor:pointer;font:500 12.5px var(--font-ui);color:var(--mute)}#setModels .mdadv>.m{margin:8px 0}
 .mdadd{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:8px 12px;align-items:end;padding:10px 0;border-top:1px solid var(--line)}
+#setProfiles p,#setProfiles h5{margin:0}#setProfiles h5{font:600 13.5px var(--font-ui)}
+.pfrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:9px 0 9px 10px;border-top:1px solid var(--line)}.pfbtn{display:flex;gap:4px}
+.pfres{grid-column:1/-1;display:grid;gap:6px;font-size:12.5px;padding:8px 10px;border-left:2px solid var(--acc);overflow-wrap:anywhere}
+.pfform{display:grid;gap:12px;padding:12px;border:1px solid var(--line-2);border-radius:var(--rs)}.pfform input,.pfform select{min-width:0;width:100%}.pfform label{min-width:0}
+.pfprices{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px 12px;align-items:end}
+.pfform .mdask{display:grid;gap:6px;overflow-wrap:anywhere}.pfform .mdask:empty{display:none}.pfcmd{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+#setProfiles .mdask li,.pfres li{flex-wrap:wrap}
 .sset .smv{width:100%;min-width:200px}.sact{white-space:nowrap}.sact .btn{margin-left:4px}
 .sgit p{margin:0}.sgit .ok{color:var(--ok)}.sgit .warn{color:var(--warn)}
 dialog h3{margin:0;font:600 20px var(--font-display);letter-spacing:-.01em}
@@ -1670,7 +1677,74 @@ const PT = {
   "Open@document":"Abrir","Generate":"Gerar","Generate again":"Gerar de novo","free":"grátis","{n} code files":"{n} ficheiros de código",
   "Files left out because of their name, and links ({n})":"Ficheiros retirados pelo nome, e ligações ({n})",
   "Another language or folder":"Outra linguagem ou pasta","Language@code":"Linguagem","Folder (empty: the whole repo)":"Pasta (vazio: o repo todo)",
-  "Making the analysis…":"A gerar a análise…","Cancelling…":"A cancelar…"
+  "Making the analysis…":"A gerar a análise…","Cancelling…":"A cancelar…",
+  "Model profiles":"Perfis de modelos",
+  "Models reached through another server, such as a gateway or a model of your own. They show in every model menu.":"Modelos que respondem noutro servidor, como um gateway ou um modelo teu. Aparecem em todos os menus de modelos.",
+  "model_profiles in projects.json is not an object: fix it by hand first.":"model_profiles no projects.json não é um objeto: corrige-o primeiro à mão.",
+  "Add model":"Adicionar modelo",
+  "Lowercase letters, numbers, dots, hyphens and underscores. It cannot be changed later.":"Letras minúsculas, números, pontos, hífenes e sublinhados. Não se pode mudar depois.",
+  "API address":"Endereço da API",
+  "http:// or https://, without /v1: Claude Code adds /v1/messages by itself.":"http:// ou https://, sem /v1: o Claude Code acrescenta /v1/messages sozinho.",
+  "Model on the server":"Modelo no servidor",
+  "Small model (optional)":"Modelo pequeno (opcional)",
+  "For Claude Code's small tasks; empty: the same model.":"Para as tarefas pequenas do Claude Code; vazio: o mesmo modelo.",
+  "Context window (tokens)":"Janela de contexto (tokens)",
+  "At least 32000. Below 100000, long tasks and a big CLAUDE.md may fail.":"No mínimo 32000. Abaixo de 100000, tarefas longas e um CLAUDE.md grande podem falhar.",
+  "Command that prints the key (optional)":"Comando que mostra a chave (opcional)",
+  "Write the command that prints the key, never the key nor a password. Claude Code runs it; the Chief never does, nor sees what it prints.":"Escreve o comando que mostra a chave, nunca a chave nem uma senha. Quem o corre é o Claude Code; o Chief nunca o corre nem vê o que ele mostra.",
+  "Settings file":"Ficheiro de settings",
+  "Your own file: the Chief never opens it nor writes to it.":"O teu ficheiro: o Chief nunca o abre nem escreve nele.",
+  "Health address":"Endereço de saúde",
+  "If the API is a gateway, give the address of the model's own server: a gateway answers even when the model is off. Empty: always taken as on.":"Se for um gateway, indica o endereço do próprio servidor do modelo: um gateway responde mesmo com o modelo desligado. Vazio: conta sempre como ligado.",
+  "When its server is off, use":"Com o servidor desligado, usar",
+  "«Anthropic», or a model of the menu, means waiting until a server of the chain answers: falling back to Anthropic is switched off.":"«Anthropic», ou um modelo do menu, significa esperar até um servidor da cadeia responder: o recurso à Anthropic está desligado.",
+  "Most requests at once":"Máximo de pedidos em simultâneo",
+  "Empty: no limit.":"Vazio: sem limite.",
+  "Cost":"Custo",
+  "Without a price":"Sem preço",
+  "Local: it costs nothing":"Local: não custa nada",
+  "Prices per million tokens":"Preços por milhão de tokens",
+  "Its tokens are counted and its cost shows as «no price».":"Os tokens são contados e o custo aparece como «sem preço».",
+  "Input (USD)":"Entrada (USD)",
+  "Output (USD)":"Saída (USD)",
+  "Cache write, 5 min":"Escrita na cache, 5 min",
+  "Cache write, 1 h":"Escrita na cache, 1 h",
+  "Cache read (USD)":"Leitura da cache (USD)",
+  "The cache prices are optional: empty, they are the same as the input's.":"Os preços da cache são opcionais: vazios, são iguais ao de entrada.",
+  "The Chief writes the settings file, in {p}. Changes made to it by hand are lost at the next start.":"O Chief escreve o ficheiro de settings, em {p}. Alterações feitas à mão neste ficheiro perdem-se no próximo arranque.",
+  "From 16/02/2027 on, Claude Code refuses, on these models, the commands it cannot check.":"A partir de 16/02/2027 o Claude Code recusa, nestes modelos, os comandos que não consegue verificar.",
+  "written by the Chief":"escrito pelo Chief",
+  "your own file":"ficheiro teu",
+  "ignored":"ignorado",
+  "server on":"servidor ligado",
+  "server off":"servidor desligado",
+  "not checked yet":"ainda não verificado",
+  "no health address":"sem endereço de saúde",
+  "Removed: {n}.":"Removido: {n}.",
+  "Its settings file could not be deleted: delete it by hand at {p}":"Não foi possível apagar o ficheiro de settings dele: apaga-o à mão em {p}",
+  "Not removed: it is still used. Change these first:":"Não foi removido: ainda está a ser usado. Muda primeiro:",
+  "«Models» in Settings":"«Modelos» nas Definições",
+  "Fallback of another profile":"Recurso de outro perfil",
+  "Your pipelines":"Os teus pipelines",
+  "Claude Code will run this command on this machine and send what it prints to {u}:":"O Claude Code vai correr este comando nesta máquina e enviar o que ele mostrar para {u}:",
+  "These workers end with the old data; the change is for the next ones:":"Estes workers acabam com os dados antigos; a mudança vale para os próximos:",
+  "These waiting phases may move to another model:":"Estas fases em fila podem passar para outro modelo:",
+  "Claude Code did not say which workers are running: any on this profile end with the old data.":"O Claude Code não disse que workers estão a correr: os que estiverem neste perfil acabam com os dados antigos.",
+  "Context window below 100000: long tasks and a big CLAUDE.md may fail.":"Janela de contexto abaixo de 100000: tarefas longas e um CLAUDE.md grande podem falhar.",
+  "The health address stayed as it was: check that it still belongs to this server.":"O endereço de saúde ficou como estava: confirma que ainda é o deste servidor.",
+  "The price of zero left by the profile that was removed is gone: what its workers did now shows without a price.":"O preço zero deixado pelo perfil removido foi apagado: o que os workers dele fizeram aparece agora sem preço.",
+  "The settings file is not there yet: until it is, no worker can start on this profile.":"O ficheiro de settings ainda não existe: até existir, nenhum worker arranca neste perfil.",
+  "No price: its tokens are counted and its cost shows as «no price».":"Sem preço: os tokens são contados e o custo aparece como «sem preço».",
+  "It has no health address: nothing was asked, and the Chief takes it as always on.":"Não tem endereço de saúde: nada foi perguntado e o Chief conta-o sempre como ligado.",
+  "The server answers ({c}).":"O servidor responde ({c}).",
+  "The server answers and asks for a key ({c}).":"O servidor responde e pede chave ({c}).",
+  "The server answers 404: check the address.":"O servidor responde 404: confirma o URL.",
+  "The server is off (a gateway answered {c}). The profile was saved.":"O servidor está em baixo (um gateway respondeu {c}). O perfil foi gravado.",
+  "The server did not answer: it is off. The profile was saved.":"O servidor não respondeu: está em baixo. O perfil foi gravado.",
+  "The server answered {c}.":"O servidor respondeu {c}.",
+  "This does not prove that the server speaks Anthropic's protocol, nor that the key works.":"Isto não prova que o servidor fala o protocolo da Anthropic, nem que a chave serve.",
+  "«{n}» is also a Claude model: whatever uses that name next goes to Anthropic.":"«{n}» é também um modelo do Claude: quem usar esse nome a seguir vai para a Anthropic.",
+  "This removes the profile «{n}».":"Isto remove o perfil «{n}»."
 };
 let LANG="en";
 try{const q=new URLSearchParams(location.search).get("lang"),sv=localStorage.getItem("lang");
@@ -2112,6 +2186,118 @@ function mdHtml(view,d,ui,tt,nm){
 // fresh defaults for an open card; what the user picked there and has not saved stays
 const pmMerge=(old,data)=>({data,sel:old.sel||{...(data.chosen||{})}});
 // </models>
+// <profiles>  «Model profiles» in Settings: the draft of the form, what is sent, the sentences and the HTML. No DOM; the server
+// decides what is valid (`profilerules.py`, `profiles.py`) and nothing here ever holds a key, only the command that prints it.
+const PF_API=["base_url","model","small_model","context","key_command"],PF_PRICES=["input","output","cache_write_5m","cache_write_1h","cache_read"];
+const pfHealthDefault=base=>base.trim()?base.trim().replace(/\/+$/,"")+"/v1/models":"";
+// a form for a profile of the list, or for a new one; every value is the text of its field
+function pfNew(p){
+  const s=x=>x===null||x===undefined?"":String(x),was={};
+  if(!p||p.generated)PF_API.forEach(k=>was[k]=s(p&&p.api&&p.api[k]));
+  else was.settings=s(p.settings);
+  if(!p)was.name="";
+  ["health","fallback","max_running"].forEach(k=>was[k]=s(p&&p[k]));
+  was.cost=p&&p.local?"local":p&&p.prices?"prices":"none";
+  PF_PRICES.forEach(k=>was[k]=s(p&&p.prices&&p.prices[k]));
+  return {name:p?p.name:"",create:!p,bad:!!(p&&p.problems.length),was,now:{...was}};
+}
+// the health address follows the API's while nobody wrote another one
+function pfSet(d,key,value){
+  const now={...d.now,[key]:value};
+  if(key==="base_url"&&d.now.health===pfHealthDefault(d.now.base_url))now.health=pfHealthDefault(value);
+  return {...d,now};
+}
+const pfNum=t=>{const x=t.trim().replace(",",".");return x!==""&&Number.isFinite(+x)?+x:t.trim();};
+function pfBody(d,ask){
+  const n=d.now,w=d.was,out={},value={context:pfNum,max_running:pfNum,fallback:x=>x};
+  for(const k of [...PF_API,"settings","health","fallback","max_running"]){
+    if(!(k in n))continue;
+    const hidden=k==="key_command"&&d.bad&&!n[k];           // the server hid a key written in the command: an empty field takes it out
+    if(d.create?n[k].trim()||(k==="health"&&n.base_url.trim()):n[k]!==w[k]||hidden)out[k]=k==="fallback"||n[k].trim()?(value[k]||(x=>x.trim()))(n[k]):null;
+  }
+  const prices=PF_PRICES.some(k=>n[k]!==w[k]);
+  if(n.cost==="local"&&w.cost!=="local")out.local=true;
+  if(n.cost==="none"&&w.cost!=="none"){out.local=null;out.prices=null;}
+  if(n.cost==="prices"&&(w.cost!=="prices"||prices))out.prices=Object.fromEntries(PF_PRICES.filter(k=>n[k].trim()).map(k=>[k,pfNum(n[k])]));
+  return {name:d.create?n.name.trim():d.name,create:d.create,changes:out,...(ask?{expect:ask.expect}:{})};
+}
+const pfReady=d=>d.create||Object.keys(pfBody(d,null).changes).length>0;
+function pfHealthText(h,tt){
+  if(h.state==="none")return tt("It has no health address: nothing was asked, and the Chief takes it as always on.");
+  const c=h.code,said=h.state==="ok"?tt("The server answers ({c}).",{c}):h.state==="auth"?tt("The server answers and asks for a key ({c}).",{c})
+    :h.state==="missing"?tt("The server answers 404: check the address.")
+    :h.state==="down"?(c?tt("The server is off (a gateway answered {c}). The profile was saved.",{c}):tt("The server did not answer: it is off. The profile was saved."))
+    :tt("The server answered {c}.",{c});
+  return said+" "+tt("This does not prove that the server speaks Anthropic's protocol, nor that the key works.");
+}
+function pfNotices(list,tt){
+  const words={context_small:tt("Context window below 100000: long tasks and a big CLAUDE.md may fail."),
+    health_kept:tt("The health address stayed as it was: check that it still belongs to this server."),
+    old_costs:tt("The price of zero left by the profile that was removed is gone: what its workers did now shows without a price."),
+    settings_missing:tt("The settings file is not there yet: until it is, no worker can start on this profile."),
+    no_price:tt("No price: its tokens are counted and its cost shows as «no price».")};
+  return list.map(k=>words[k]||k);
+}
+const pfList=(title,items)=>`<p>${esc(title)}</p><ul>${items.map(x=>`<li>${x}</li>`).join("")}</ul>`;
+const pfWorker=w=>`<span>${esc(w.name||w.id)} · ${esc(w.state)}</span><button type="button" class="cp" data-cp="claude stop ${esc(w.id)}">claude stop ${esc(w.id)}</button>`;
+function pfConfirm(c,tt){
+  return c.reasons.map(r=>r.code==="command"?`<p>${esc(tt("Claude Code will run this command on this machine and send what it prints to {u}:",{u:r.url}))}</p><code class="pfcmd">${esc(r.command)}</code>`
+    :r.code==="live"?pfList(tt("These workers end with the old data; the change is for the next ones:"),r.workers.map(pfWorker))
+    :r.code==="queue"?pfList(tt("These waiting phases may move to another model:"),r.requests.map(x=>esc(x.title)))
+    :`<p>${esc(tt("Claude Code did not say which workers are running: any on this profile end with the old data."))}</p>`).join("");
+}
+function pfUses(u,tt){
+  const names={phases:tt("«Models» in Settings"),fallbacks:tt("Fallback of another profile"),pipelines:tt("Your pipelines"),requests:tt("Open requests"),workers:tt("Workers")};
+  return `<p>${esc(tt("Not removed: it is still used. Change these first:"))}</p>`+Object.entries(u).map(([k,list])=>
+    pfList(names[k]||k,list.map(x=>k==="workers"?pfWorker(x):esc(k==="requests"?x.title:x)))).join("");
+}
+function pfResultHtml(r,tt){
+  const p=s=>`<p>${esc(s)}</p>`;
+  return `<div class="pfres" role="status">${r.saved?p(pfHealthText(r.saved.health,tt))+pfNotices(r.saved.notices,tt).map(p).join(""):r.uses?pfUses(r.uses,tt)
+    :p(tt("Removed: {n}.",{n:r.name}))+(r.removed.file_left?p(tt("Its settings file could not be deleted: delete it by hand at {p}",{p:r.removed.file_left})):"")}</div>`;
+}
+function pfRowHtml(p,ui,tt){
+  const kind={generated:tt("written by the Chief"),manual:tt("your own file"),ignored:tt("ignored")}[p.kind],
+    state={up:tt("server on"),down:tt("server off"),unknown:tt("not checked yet"),none:tt("no health address")}[p.state];
+  return `<div class="pfrow"><div class="mdn"><b>${esc(p.name)}</b><span class="m">${esc(kind+(p.kind==="ignored"?"":" · "+state))}</span>
+      <span class="m">${esc(p.api?p.api.model+" · "+p.api.base_url:p.settings)}</span></div>
+    <div class="pfbtn"><button class="btn sm ghost" type="button" data-pfb="edit" data-name="${esc(p.name)}">${esc(tt("Edit"))}</button><button class="btn sm ghost" type="button" data-pfb="remove" data-name="${esc(p.name)}">${esc(tt("Remove"))}</button></div>
+    ${p.problems.map(x=>`<p class="mdnote mdmark">${esc(x)}</p>`).join("")}${ui.result&&ui.result.name===p.name?pfResultHtml(ui.result,tt):""}</div>`;
+}
+function pfFormHtml(view,ui,tt){
+  const d=ui.draft,n=d.now,api="base_url" in n,p=s=>`<p class="m">${esc(s)}</p>`;
+  const field=(k,label,note="",more="")=>`<label>${esc(label)}<input data-pf="${k}" value="${esc(n[k])}" maxlength="400" autocomplete="off" autocapitalize="off" spellcheck="false" ${more}>${note?`<span class="m">${esc(note)}</span>`:""}</label>`;
+  const opt=(v,text,now)=>`<option value="${esc(v)}"${v===now?" selected":""}>${esc(text)}</option>`;
+  const others=[...view.profiles.filter(x=>x.kind!=="ignored"&&x.name!==d.name).map(x=>x.name),...view.menu],num='inputmode="numeric"',dec='inputmode="decimal"';
+  if(n.fallback&&!others.includes(n.fallback))others.push(n.fallback);
+  return `<div class="pfform"><h5>${esc(d.create?tt("Add model"):d.name)}</h5>
+    ${d.create?field("name",tt("Name"),tt("Lowercase letters, numbers, dots, hyphens and underscores. It cannot be changed later.")):""}
+    ${api?field("base_url",tt("API address"),tt("http:// or https://, without /v1: Claude Code adds /v1/messages by itself."),'inputmode="url" placeholder="http://server:4000"')
+      +field("model",tt("Model on the server"))+field("small_model",tt("Small model (optional)"),tt("For Claude Code's small tasks; empty: the same model."))
+      +field("context",tt("Context window (tokens)"),tt("At least 32000. Below 100000, long tasks and a big CLAUDE.md may fail."),num)
+      +field("key_command",tt("Command that prints the key (optional)"),tt("Write the command that prints the key, never the key nor a password. Claude Code runs it; the Chief never does, nor sees what it prints."),'placeholder="cat ~/keys/server"')
+      :field("settings",tt("Settings file"),tt("Your own file: the Chief never opens it nor writes to it."))}
+    ${field("health",tt("Health address"),tt("If the API is a gateway, give the address of the model's own server: a gateway answers even when the model is off. Empty: always taken as on."),'inputmode="url"')}
+    <label>${esc(tt("When its server is off, use"))}<select data-pf="fallback">${opt("","Anthropic",n.fallback)}${others.map(x=>opt(x,x,n.fallback)).join("")}</select>${
+      view.anthropic_fallback?"":`<span class="m">${esc(tt("«Anthropic», or a model of the menu, means waiting until a server of the chain answers: falling back to Anthropic is switched off."))}</span>`}</label>
+    ${field("max_running",tt("Most requests at once"),tt("Empty: no limit."),num)}
+    <label>${esc(tt("Cost"))}<select data-pf="cost">${opt("none",tt("Without a price"),n.cost)}${opt("local",tt("Local: it costs nothing"),n.cost)}${opt("prices",tt("Prices per million tokens"),n.cost)}</select>${
+      n.cost==="none"?`<span class="m">${esc(tt("Its tokens are counted and its cost shows as «no price»."))}</span>`:""}</label>
+    ${n.cost==="prices"?`<div class="pfprices">${field("input",tt("Input (USD)"),"",dec)}${field("output",tt("Output (USD)"),"",dec)}${field("cache_write_5m",tt("Cache write, 5 min"),"",dec)}${
+      field("cache_write_1h",tt("Cache write, 1 h"),"",dec)}${field("cache_read",tt("Cache read (USD)"),"",dec)}</div>${p(tt("The cache prices are optional: empty, they are the same as the input's."))}`:""}
+    ${api?p(tt("The Chief writes the settings file, in {p}. Changes made to it by hand are lost at the next start.",{p:view.home_dir})):""}
+    ${p(tt("From 16/02/2027 on, Claude Code refuses, on these models, the commands it cannot check."))}
+    <div class="mdask" role="alert">${ui.ask?pfConfirm(ui.ask,tt):""}</div>
+    <div class="row"><button class="btn pri" type="button" data-pfb="save"${pfReady(d)?"":" disabled"}>${esc(ui.ask?tt("Confirm and save"):tt("Save"))}</button><button class="btn ghost" type="button" data-pfb="cancel">${esc(tt("Cancel"))}</button></div></div>`;
+}
+function pfHtml(view,ui,tt){
+  const names=view.profiles.map(p=>p.name),lost=ui.result&&!names.includes(ui.result.name);
+  return `<h4>${esc(tt("Model profiles"))}</h4><p class="m">${esc(tt("Models reached through another server, such as a gateway or a model of your own. They show in every model menu."))}</p>
+    ${view.broken?`<p class="mdwarn">${esc(tt("model_profiles in projects.json is not an object: fix it by hand first."))}</p>`:""}
+    <div class="mdrows">${view.profiles.map(p=>pfRowHtml(p,ui,tt)+(ui.open===p.name?pfFormHtml(view,ui,tt):"")).join("")}</div>${lost?pfResultHtml(ui.result,tt):""}
+    ${ui.open===""?pfFormHtml(view,ui,tt):`<div class="row"><button class="btn" type="button" data-pfb="new">${esc(tt("Add model"))}</button></div>`}`;
+}
+// </profiles>
 // <review>
 // may the "/" shortcut take the key? never while the user is typing in a field
 const slashFocuses=(key,tag,editable)=>key==="/"&&!editable&&!["INPUT","TEXTAREA","SELECT"].includes(String(tag||"").toUpperCase());
@@ -4007,8 +4193,9 @@ $("newBtn").addEventListener("click",()=>openNewRequest());
 // ---------- settings ----------
 let SET=null;
 const MD={draft:mdNew(),open:false,add:{},ask:null};   // «Models»: outside what Settings draws again, so other actions there do not lose it
+const PF={open:null,draft:null,ask:null,result:null};   // «Model profiles»: the same; `open` is the profile being edited, "" for a new one
 async function loadSettings(){
-  try{const r=await fetch("/api/settings",{headers:{"X-Token":T}});if(!r.ok)throw new Error(tt("Error"));SET=await r.json();if(SET.models)MD.draft=mdPrune(MD.draft,SET.models);renderSettings();}
+  try{const r=await fetch("/api/settings",{headers:{"X-Lang":LANG,"X-Token":T}});if(!r.ok)throw new Error(tt("Error"));SET=await r.json();if(SET.models)MD.draft=mdPrune(MD.draft,SET.models);renderSettings();}
   catch(err){toast(err.message,true);}
 }
 function renderSettings(){
@@ -4032,6 +4219,7 @@ function renderSettings(){
       <h4>${tt("Ignored folders")}</h4>${ign}</section>
     <section class="sset"><h4>${tt("Plan usage and limits")}</h4>${planSet(SET.plan)}</section>
     <section class="sset" id="setModels"></section>
+    <section class="sset" id="setProfiles"></section>
     <section class="sset sgit"><h4>${tt("Git and GitHub")}</h4>${gh}${login}<p class="m">${helpers}</p>
       <p class="m">${tt("Private repos: the Chief uses the login your git already has and never asks for or stores passwords or tokens.")}</p>
       <div class="row"><input id="sHosts" value="${esc(SET.hosts.join(", "))}" maxlength="300" aria-label="${esc(tt("Hosts allowed for cloning"))}"><button class="btn" data-sact="hosts" type="button">${tt("Save")}</button></div>
@@ -4043,7 +4231,7 @@ function renderSettings(){
       <div class="row"><button class="btn" type="button" data-srv="restart" data-id="restart">${tt("Restart the Chief")}</button>
         <button class="btn" type="button" data-srv="stop" data-id="stop">${tt("Stop the Chief")}</button></div>
       <p class="m">${tt("To start it again without a window:")} ${cp("python app/server.py --background")}</p></section>`;
-  renderModels();
+  renderModels();renderProfiles();
 }
 function planSet(pl){
   const c=pl.connection;
@@ -4091,6 +4279,59 @@ $("setBody").addEventListener("click",e=>{
   if(b.dataset.mdb==="add"){const p=mdPick(v,MD.draft,MD.add);MD.add={};mdChange(mdSet(MD.draft,v,"pm",p.kind+":"+p.phase,p.model));}
 });
 $("setBody").addEventListener("toggle",e=>{if(e.target.matches("details.mdadv"))MD.open=e.target.open;},true);
+// ---- Settings → «Model profiles» (pure parts in the `// <profiles>` region)
+function renderProfiles(){
+  const box=$("setProfiles");if(!box||!SET||!SET.profiles)return;
+  const a=box.contains(document.activeElement)?document.activeElement:null,same=e=>JSON.stringify({...e.dataset}),was=a&&same(a),at=a&&a.tagName==="INPUT"?a.selectionStart:null;
+  box.innerHTML=pfHtml(SET.profiles,PF,tt);
+  if(a){const e=[...box.querySelectorAll(a.tagName)].find(x=>same(x)===was);if(e){e.focus();if(at!==null)e.setSelectionRange(at,at);}}
+}
+function pfOpen(name){
+  const p=name===null?null:SET.profiles.profiles.find(x=>x.name===name);
+  Object.assign(PF,{open:name===null?"":name,draft:pfNew(p),ask:null,result:null});renderProfiles();
+  const first=$("setProfiles").querySelector("[data-pf]");if(first)first.focus();
+}
+async function pfDone(result){
+  Object.assign(PF,{open:null,draft:null,ask:null,result});nfModelsKey="";pmRefresh();
+  await loadSettings();await load();
+}
+async function pfSave(b){
+  const sent=PF.draft;b.disabled=true;
+  let r;
+  try{r=await api("/api/settings/profile_save",pfBody(sent,PF.ask));}
+  catch(err){toast(err.message,true);if(PF.draft===sent)PF.ask=null;renderProfiles();return;}
+  if(!r.saved){if(PF.draft===sent)PF.ask=r.confirm;renderProfiles();return;}
+  toast(tt("Saved."));
+  if(PF.draft===sent)await pfDone({name:pfBody(sent,null).name,saved:r});
+  else{nfModelsKey="";pmRefresh();await loadSettings();await load();}      // something else was typed or opened meanwhile: it stays
+}
+async function pfRemove(b){
+  const name=b.dataset.name,p=SET.profiles.profiles.find(x=>x.name===name);if(!p)return;
+  if(!armed(b,p.real?tt("«{n}» is also a Claude model: whatever uses that name next goes to Anthropic.",{n:name}):tt("This removes the profile «{n}».",{n:name})))return;
+  b.disabled=true;
+  let r;
+  try{r=await api("/api/settings/profile_remove",{name});}
+  catch(err){toast(err.message,true);renderProfiles();return;}
+  if(r.removed){if(PF.open===name)Object.assign(PF,{open:null,draft:null,ask:null});await pfDone({name,removed:r});return;}
+  PF.result={name,uses:r.uses};renderProfiles();
+}
+$("setBody").addEventListener("input",e=>{
+  const t=e.target,key=t.dataset.pf;if(!key||!PF.draft)return;
+  PF.draft=pfSet(PF.draft,key,t.value);
+  if(PF.ask||t.tagName==="SELECT"){PF.ask=null;renderProfiles();return;}       // a confirmation is only for what it showed
+  const box=$("setProfiles"),h=box.querySelector('[data-pf="health"]'),save=box.querySelector('[data-pfb="save"]');
+  if(h&&h!==t)h.value=PF.draft.now.health;
+  save.disabled=!pfReady(PF.draft);
+});
+$("setBody").addEventListener("click",e=>{
+  const b=e.target.closest("[data-pfb]");if(!b||!SET||!SET.profiles)return;
+  const act=b.dataset.pfb;
+  if(act==="new")pfOpen(null);
+  else if(act==="edit")pfOpen(b.dataset.name);
+  else if(act==="cancel"){Object.assign(PF,{open:null,draft:null,ask:null});renderProfiles();}
+  else if(act==="save")pfSave(b);
+  else if(act==="remove")pfRemove(b);
+});
 async function setAct(path,body,ok){
   try{const r=await api("/api/settings/"+path,body);toast(ok||tt("Saved."));
     if(r&&r.restart)toast(tt("Vault saved. Restart the server to use it."));

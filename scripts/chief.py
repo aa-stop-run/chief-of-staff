@@ -18,6 +18,7 @@
   python scripts/chief.py archify install <folder>   # the audited copy of Archify, for the projects' code analysis
 """
 import argparse
+import http.client
 import json
 import os
 import re
@@ -43,6 +44,7 @@ import home
 import masking
 import migrations
 import planusage
+import profilerules
 import trust
 import report
 import usage
@@ -286,12 +288,12 @@ _SSH_URL = re.compile(r"git@([a-z0-9.-]+):([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?
 DOMAIN_RE = re.compile(r"^[a-zà-ú0-9][a-zà-ú0-9 _-]{0,29}$")
 
 
-DEFAULT_MODELS = ("opus", "sonnet", "haiku")
+DEFAULT_MODELS = profilerules.DEFAULT_MODELS
 
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")      # what `claude --effort` accepts
 DEFAULT_PHASE_MODELS = {"qa": "sonnet"}                  # read-only questions are cheap work; a request's own model or `phase_models` outrank this
-_MODEL_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,79}$")
+_MODEL_OK = profilerules.MODEL_OK
 
 
 def config_map(key: str, cfg: "dict | None" = None) -> dict:
@@ -430,29 +432,12 @@ def models() -> list:
 def model_profiles() -> dict:
     """`model_profiles` in projects.json: models reached through another endpoint (a gateway, a local model), each
     {"settings": <Claude Code settings file>, "local": bool, "max_running": int}. A worker on a profile is started with
-    `claude --settings <file>` instead of `--model`; the file (which holds the endpoint and its key) is never read by the Chief.
+    `claude --settings <file>` instead of `--model`; the file (which holds the endpoint) is never read by the Chief,
+    even when it wrote it (`profiles.py`).
     `local`: it costs nothing (tokens are still counted). `max_running`: at most that many of its workers at once, the others
-    wait. Invalid entries are dropped."""
-    raw = CFG.get("model_profiles")
-    out = {}
-    for name, p in (raw.items() if isinstance(raw, dict) else ()):
-        if not (isinstance(name, str) and _MODEL_OK.match(name) and name not in DEFAULT_MODELS and isinstance(p, dict)):
-            continue                                   # a profile may not take the name of a real model («opus»)
-        settings = p.get("settings")
-        if not (isinstance(settings, str) and settings.strip() and "\n" not in settings):
-            continue
-        settings = str(Path(settings.strip()).expanduser())
-        if not Path(settings).is_absolute():           # checked here, used from the project's folder: only an absolute path is the same
-            continue
-        cap = p.get("max_running")
-        out[name] = {"settings": settings, "local": p.get("local") is True,
-                     "max_running": cap if isinstance(cap, int) and not isinstance(cap, bool) and cap >= 1 else None}
-        health, fallback = p.get("health"), p.get("fallback")
-        if isinstance(health, str) and _HEALTH_URL_OK.match(health.strip()):
-            out[name]["health"] = health.strip()
-        if fallback == "" or (isinstance(fallback, str) and _MODEL_OK.match(fallback)):
-            out[name]["fallback"] = fallback
-    return out
+    wait. Invalid entries are dropped (`profilerules.read_entry` says why, for Settings)."""
+    read = ((name, profilerules.read_entry(name, p)[0]) for name, p in config_map("model_profiles").items())
+    return {name: clean for name, clean in read if clean is not None}
 
 
 REVIEW_SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
@@ -484,7 +469,7 @@ def profile_slots(model) -> "int | None":
 # A profile's `health` URL says whether its server is on: a plain GET, any HTTP answer (a 401 included) is "up"; refused, timed
 # out or unresolvable is "down". Results are kept HEALTH_TTL_S per URL. `fallback` names the profile to use when it is down ("" =
 # Anthropic: the request's own model or Claude Code's default). A busy profile is never a reason to switch: its phases wait.
-_HEALTH_URL_OK = re.compile(r"^https?://[^\s/@]+(/\S*)?$")
+_HEALTH_URL_OK = profilerules.HEALTH_URL_OK
 HEALTH_TIMEOUT_S = 3.0
 HEALTH_TTL_S = 30
 MAX_CHAIN = 5
@@ -503,24 +488,44 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)   # no proxy: it would answer for a dead server
 
 
-def _probe_once(url: str, timeout: float) -> bool:
+def _answer_code(url: str, timeout: float) -> "int | None":
+    """The HTTP status `url` answers with, or None without an answer."""
     try:
-        with _OPENER.open(urllib.request.Request(url, method="GET"), timeout=timeout):
-            return True
+        with _OPENER.open(urllib.request.Request(url, method="GET"), timeout=timeout) as r:
+            return r.status
     except urllib.error.HTTPError as e:
-        return e.code not in _GATEWAY_DOWN             # it answered: a 401 or 404 still means the server is there
-    except (urllib.error.URLError, OSError, ValueError):
-        return False                                   # refused, timed out (socket.timeout is an OSError), bad address
+        return e.code
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+        return None                                    # refused, timed out (socket.timeout is an OSError), bad address, not HTTP
+
+
+def answer_is_up(code: "int | None") -> bool:
+    """It answered: a 401 or 404 still means the server is there."""
+    return code is not None and code not in _GATEWAY_DOWN
+
+
+def _probe_once(url: str, timeout: float) -> bool:
+    return answer_is_up(_answer_code(url, timeout))
+
+
+def _deadline(ask, url: str, timeout: float):
+    """`ask(url, timeout)`, or None when it takes longer. The deadline is hard: it runs in its own thread, so a name lookup that hangs
+    (which urllib's timeout does not bound) ends too."""
+    out = []
+    t = threading.Thread(target=lambda: out.append(ask(url, timeout)), daemon=True)
+    t.start()
+    t.join(timeout + 0.5)
+    return out[0] if out else None
 
 
 def _probe(url: str, timeout: float = HEALTH_TIMEOUT_S) -> bool:
-    """Whether a server answers `url` within `timeout` seconds (no credentials, no proxy, no redirects followed). The deadline
-    is hard: the check runs in its own thread, so a name lookup that hangs (which urllib's timeout does not bound) is "down"."""
-    out = []
-    t = threading.Thread(target=lambda: out.append(_probe_once(url, timeout)), daemon=True)
-    t.start()
-    t.join(timeout + 0.5)
-    return bool(out and out[0])
+    """Whether a server answers `url` within `timeout` seconds (no credentials, no proxy, no redirects followed)."""
+    return bool(_deadline(_probe_once, url, timeout))
+
+
+def _probe_code(url: str, timeout: float = HEALTH_TIMEOUT_S) -> "int | None":
+    """The same question, answered with the HTTP status: Settings shows it when a profile is saved."""
+    return _deadline(_answer_code, url, timeout)
 
 
 def profile_up(name: str) -> bool:
@@ -1231,10 +1236,22 @@ def launch_worker(project, task, model=None, extra_dirs=(), mode="auto", label=N
         return _launch_worker_locked(project, task, model, extra_dirs, mode, label, effort, allow, deny)
 
 
+REMOVED_AGAIN = "the profile «{0}» was removed: choose another model for this request, or add it again"
+REMOVED_BY_HAND = "the profile «{0}» was removed: choose another model for this request, or write it again in model_profiles"
+
+
+def _refuse_removed(model) -> None:
+    """A profile that was removed in Settings is still named by closed requests: launched with `--model <name>` it would go to Anthropic."""
+    removed = CFG.get("removed_profiles")
+    if isinstance(model, str) and isinstance(removed, list) and model in removed and model not in model_profiles() and not profilerules.is_real_model(model):
+        raise RuntimeError((REMOVED_AGAIN if profilerules.NAME_NEW.fullmatch(model) else REMOVED_BY_HAND).format(model))
+
+
 def _launch_worker_locked(project, task, model, extra_dirs, mode, label=None, effort=None, allow=(), deny=()):
     p = lookup(project, load_projects())
     if not task.strip():
         raise ValueError("empty task")
+    _refuse_removed(model)
     profile = model_profiles().get(model) if model else None
     if profile and not Path(profile["settings"]).is_file():
         raise RuntimeError(f"model profile «{model}»: its settings file does not exist on this machine ({profile['settings']})")
@@ -1374,6 +1391,7 @@ def launch_sanitizer(prompt, stage):
     cmd = ["claude", "--bg", "-n", "cos-sanitize", "--permission-mode", "auto", "--plugin-dir", str(workerask.plugin(STATE)), "--settings", BG_NO_ISOLATION, "--disallowedTools=" + ",".join(fixed_deny()), "--", prompt]
     model, effort = config_map("phase_models").get("sanitize"), config_map("phase_efforts").get("sanitize")
     model = model if isinstance(model, str) and _MODEL_OK.match(model) else None
+    _refuse_removed(model)
     cmd[1:1] = [*(("--model", model) if model else ()), *(("--effort", effort) if effort in EFFORTS else ())]
     with _LAUNCH_LOCK:
         r = subprocess.run(cmd, cwd=str(Path(stage).parent), capture_output=True, text=True, encoding="utf-8", timeout=120, creationflags=NO_WINDOW)

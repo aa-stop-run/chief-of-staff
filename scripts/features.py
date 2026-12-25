@@ -1412,6 +1412,39 @@ class Features(CheckFlow, JunctionFlow):
                     out.append({"id": f["id"], "to": unknown or new, "unknown": bool(unknown)})
         return out
 
+    # ---- who needs a model profile (before it is changed or removed in Settings) ----
+    def profile_uses(self, name: str) -> list:
+        """The open requests that name the profile, held parts and failed ones included: [{"id", "title"}]."""
+        out = []
+        with self._lock:
+            for f in self._load():
+                if f["status"] in (DONE, CANCELLED):
+                    continue
+                q = f.get("queued") or {}
+                named = [f.get("model"), f.get("profile"), q.get("model"), q.get("routed"), *(f.get("phase_models") or {}).values(),
+                         *(step.get("model") for step in self._pipe(f)[0].steps)]
+                if name in named:
+                    out.append({"id": f["id"], "title": f["title"]})
+        return out
+
+    def waiting_on(self, name: str) -> list:
+        """The waiting phases whose way to a model passes by the profile `name`, so a change of its `fallback` may move them:
+        [{"id", "title"}]. The launch's own routing is followed with every server taken as off; none is asked."""
+        out = []
+        with self._lock:
+            for f in self._load():
+                if f["status"] != WORKING or not f.get("queued"):
+                    continue
+                passed = []
+
+                def off(profile, passed=passed):
+                    passed.append(profile)
+                    return False
+                self._destination(f, f["queued"].get("stage", f["stage"]), None, off)
+                if name in passed:
+                    out.append({"id": f["id"], "title": f["title"]})
+        return out
+
     def _wait_for(self, f: dict, stage: str, model: str, feedback: str, routed=None, down=None) -> None:
         """The phase waits for a free slot of `model`, or (`down`: the profiles that did not answer) for one of its servers to come
         back; the ticker (start_queued) starts it. Nothing is launched or moved."""

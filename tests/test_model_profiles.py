@@ -363,3 +363,54 @@ def test_switching_local_off_reprices_what_was_measured(tmp_path, monkeypatch):
     ledger.refresh([w], None, {"qwen": {"local": True}})
     assert ledger.refresh([w], None, {"qwen": {"local": False}}) == 1
     assert ledger.load()["cccc3333"]["models"]["qwen"]["unpriced_messages"] == 1
+
+
+# ---------------------------------------------------------------- a profile that was removed
+def _launch_env(monkeypatch):
+    monkeypatch.setattr(chief, "load_projects", lambda: [P])
+    ran = []
+
+    class R:
+        stdout, stderr = "backgrounded · abcdef12", ""
+    monkeypatch.setattr(chief.subprocess, "run", lambda cmd, **k: ran.append(cmd) or R())
+    return ran
+
+
+def test_a_removed_profile_never_launches(profiles, monkeypatch, tmp_path):
+    """`claude --model <name>` would go to Anthropic: a closed request that names it, a dispatch and the vault check are refused."""
+    from features import FeatureError
+    from i18n import translate
+    set_, settings = profiles
+    set_({}, phase_models={"sanitize": "qwen"})
+    monkeypatch.setitem(chief.CFG, "removed_profiles", ["qwen", "Org/Old"])
+    ran = _launch_env(monkeypatch)
+    fake = Fake()
+    fs = Features(tmp_path / "state", lambda project, task, model, extra, label=None, **kw: chief.launch_worker(project, task, model, extra, label=label),
+                  fake.is_active, route=chief.route, resolve=chief.resolve_profile, slots=chief.profile_slots)
+    chief.STATE.mkdir(parents=True, exist_ok=True)
+    f = fs.create("A", "T", "x", "opus")
+    ran.clear()
+    all_ = fs._load()
+    all_[0].update(status="done", phase_models={all_[0]["stage"]: "qwen"})
+    fs._save(all_)
+    with pytest.raises(FeatureError) as e:
+        fs.ask(f["id"], "why?")
+    assert "«qwen» was removed" in str(e.value) and "add it again" in str(e.value)
+    pt = translate(str(e.value), "pt")
+    assert "«qwen» foi removido" in pt and "removed" not in pt and pt.startswith("não consegui lançar o worker")
+    with pytest.raises(RuntimeError, match="model_profiles"):                  # a name the form does not take: only by hand
+        chief.launch_worker("A", "task", "Org/Old")
+    with pytest.raises(RuntimeError, match="was removed"):
+        chief.launch_sanitizer("x", tmp_path / "a" / "b")
+    assert ran == []
+
+
+def test_a_removed_name_written_again_by_hand_works(profiles, monkeypatch):
+    monkeypatch.setitem(chief.CFG, "removed_profiles", ["qwen", "opus"])
+    ran = _launch_env(monkeypatch)
+    chief.STATE.mkdir(parents=True, exist_ok=True)
+    chief.launch_worker("A", "task", "qwen")
+    chief.launch_worker("A", "task", "opus")                                    # a real model is never blocked
+    monkeypatch.setitem(chief.CFG, "removed_profiles", [None, "qwen"])
+    chief.launch_worker("A", "task", None)                                      # nor Claude Code's default, whatever the list has
+    assert len(ran) == 3
