@@ -13,9 +13,12 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
+import chief  # noqa: E402
 import demo  # noqa: E402
 import report  # noqa: E402
 import usage  # noqa: E402
+from pathfree import without_paths  # noqa: E402
 
 TODAY, YESTERDAY, BEFORE = demo.SESSION_NOW, demo.SESSION_YESTERDAY, demo.SESSION_BEFORE
 
@@ -491,12 +494,26 @@ def test_the_state_carries_the_plan_percentages_and_what_the_chiefs_workers_spen
     assert p["spend"]["five_hour_usd"] >= 0 and p["spend"]["seven_day_usd"] >= p["spend"]["five_hour_usd"]
 
 
+def shows_a_token(plan: dict, root=ROOT) -> bool:
+    """A token in the plan block; the paths of the status line's command (Python, application) do not count."""
+    return "token" in without_paths(json.dumps(plan, ensure_ascii=False), root, sys.executable).lower()
+
+
 def test_the_costs_report_has_the_plan_block_and_the_setup_snippet_but_no_secrets(ro):
     status, c = ro.get("/api/costs")
     assert status == 200 and c["plan"]["connected"] is True
     snippet = c["plan"]["setup"]["snippet"]["statusLine"]
     assert snippet["type"] == "command" and snippet["command"].endswith("statusline")
-    assert "token" not in json.dumps(c["plan"]).lower()
+    assert not shows_a_token(c["plan"])
+
+
+def test_a_folder_named_token_is_not_a_token_in_the_plan_block(tmp_path, monkeypatch):
+    root = tmp_path / "my-token" / "work"
+    monkeypatch.setattr(chief, "ROOT", root)
+    plan = {"setup": chief.plan_setup()}
+    assert root.as_posix() in json.dumps(plan, ensure_ascii=False)
+    assert not shows_a_token(plan, root)
+    assert shows_a_token({**plan, "access_token": "x"}, root)
 
 
 def test_the_page_has_the_meters_and_the_plan_section(ro):
