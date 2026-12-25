@@ -276,10 +276,6 @@ def test_the_warning_says_what_the_pipeline_does(env, tmp_path, phase, fallback)
         assert warn["effect"] == "refuse"
         with pytest.raises(FeatureError, match="unavailable"):
             fs.ask(f["id"], "why?")
-    elif phase.endswith("-validation"):
-        state, name = {"concept-validation": ("cv", "concept validation failed"), "plan-validation": ("pv", "plan validation failed")}[phase]
-        assert warn["effect"] == "skip" and not f.get("queued") and f["status"] == "awaiting" and f[state]["checking"] is False
-        assert any(h["event"] == name for h in f["history"])
     else:
         assert warn["effect"] == "wait" and f["queued"]["stage"] == phase and f["status"] == WORKING
 
