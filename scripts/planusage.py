@@ -166,10 +166,31 @@ def _notice_text(o: dict):
     return None
 
 
+def _continues(o: dict) -> bool:
+    """Whether a log entry shows that the session carried on: a reply of a real model or a person's message. What Claude Code
+    writes by itself (API errors, «No response requested.», task notifications, tool results, summaries, any unknown origin) does
+    not: the session is still stopped."""
+    message = o.get("message") if isinstance(o.get("message"), dict) else {}
+    if o.get("type") == "assistant":
+        return not (o.get("isApiErrorMessage") or o.get("apiError") or o.get("error") or message.get("model") == "<synthetic>")
+    if o.get("type") != "user" or o.get("isMeta") or o.get("isCompactSummary"):
+        return False
+    origin = o.get("origin")
+    if origin is not None:
+        return isinstance(origin, dict) and origin.get("kind") == "human"
+    content = message.get("content")
+    if isinstance(content, list):
+        blocks = [b for b in content if isinstance(b, dict)]
+        if any(b.get("type") == "tool_result" for b in blocks):
+            return False
+        content = " ".join(str(b.get("text", "")) for b in blocks)
+    return isinstance(content, str) and not content.lstrip().startswith("<task-notification>")
+
+
 def tail_notice(path):
     """The latest limit notice in a session log that the session has not moved on from, or None.
 
-    {at, kind, auto, resume_at, text}. A notice is left behind once anything is said after it (the session continued)."""
+    {at, kind, auto, resume_at, text}. A notice is left behind once the model or a person says something after it (`_continues`)."""
     try:
         size = Path(path).stat().st_size
         with open(path, "rb") as f:
@@ -203,7 +224,7 @@ def tail_notice(path):
         except ValueError:
             continue
         at = _local(o.get("timestamp"))
-        if at and at > notice_at + timedelta(seconds=2) and o.get("type") in ("assistant", "user") and not o.get("isMeta"):
+        if at and at > notice_at + timedelta(seconds=2) and _continues(o):
             return None
     return found
 
