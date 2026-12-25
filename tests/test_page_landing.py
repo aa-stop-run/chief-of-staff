@@ -74,7 +74,7 @@ def test_the_page_compares_no_status_where_a_card_to_land_would_be_missed():
     assert "filter(f=>!CLOSED.includes(f.status))" not in SRC and "filter(f=>CLOSED.includes(f.status))" not in SRC
 
 
-@pytest.mark.parametrize("state,status", [("verify-failed", "Verification failed"), ("unfinished", "To verify")])
+@pytest.mark.parametrize("state,status", [("verify-failed", "Verification failed"), ("unfinished", "To verify"), ("unverified", "To verify")])
 def test_the_words_after_a_failed_verification(state, status):
     w = call(f"landWords({js({'landing': 'install', 'land_state': state})})")
     assert w == {"status": status, "skip": "Finish anyway", "ask": "Finish this request although the installed project was not verified?"}

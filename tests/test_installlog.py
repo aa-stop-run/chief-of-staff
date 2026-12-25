@@ -162,3 +162,39 @@ def test_a_file_that_cannot_be_written_is_said_until_it_works(path, monkeypatch)
         assert log.problem() == "unwritable" and log.last("/p") == LAST
     log.mark("/p", "a", "verified")
     assert log.problem() == "" and InstallLog(path).last("/p") == LAST
+
+
+def test_the_default_never_replaces_an_own_verification():
+    log = InstallLog(clock=Tick())
+    log.mark("/p", "a", "verified")
+    log.mark("/p", "b", "verified")
+    log.mark("/p", "a", "verified", default=True)
+    first = log.candidates("/p", "")[0]
+    assert (first["commit"], first["at"], first.get("default")) == ("a", 1.0, None)       # the own mark, now the most recent used
+    log.mark("/p", "a", "failed")
+    assert names(log) == [("b", "verified")]
+    log.mark("/p", "c", "verified", default=True)
+    assert log.candidates("/p", "")[-1]["default"] is True
+    log.mark("/p", "c", "verified")
+    assert not log.candidates("/p", "")[0].get("default")                                 # an own one replaces a default one
+    log.mark("/p", "d", "failed", default=True)
+    assert "d" not in dict(names(log))
+
+
+def test_the_order_with_defaults():
+    log = InstallLog(clock=Tick())
+    log.note_before("/p", "old")
+    log.mark("/p", "own", "verified")
+    log.mark("/p", "def1", "verified", default=True)
+    log.mark("/p", "inst", "installed")
+    log.mark("/p", "def2", "verified", default=True)
+    assert [c["commit"] for c in log.candidates("/p", "")] == ["own", "def2", "def1", "inst", "old"]
+
+
+def test_a_file_from_before_the_default(path):
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"folders": {"/p": {"last": LAST, "commits": [{"commit": "a", "state": "verified", "at": 1.0},
+                                                                            {"commit": "b", "state": "installed", "at": 2.0}]}}}),
+                    encoding="utf-8")
+    log = InstallLog(path, clock=Tick())
+    assert names(log) == [("a", "verified"), ("b", "installed")] and log.last("/p") == LAST and log.problem() == ""

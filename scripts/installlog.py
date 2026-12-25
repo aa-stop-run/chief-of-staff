@@ -52,10 +52,13 @@ def _parse(text: str) -> dict | None:
 
 
 def _ranked(folder: dict, current: str) -> list:
-    """The commits one could go back to from `current`, best first: verified, then installed, the most recent first; then the one
-    before the first merge. Never `current` nor one whose verification failed."""
+    """The commits one could go back to from `current`, best first: verified by the project's own `verify`, then by the default
+    verification, then installed, the most recent first; then the one before the first merge. Never `current` nor one whose
+    verification failed."""
     newest = list(reversed(folder.get("commits", [])))
-    known = [c for state in (VERIFIED, INSTALLED) for c in newest if c["state"] == state]
+    own = [c for c in newest if c["state"] == VERIFIED and not c.get("default")]
+    default = [c for c in newest if c["state"] == VERIFIED and c.get("default")]
+    known = own + default + [c for c in newest if c["state"] == INSTALLED]
     before = [{**folder["before"], "state": BEFORE}] if "before" in folder else []
     return [c for c in known + before if c["commit"] != current]
 
@@ -132,9 +135,9 @@ class InstallLog:
         with self._lock:
             self._change(folder, last=copy.deepcopy(last))
 
-    def mark(self, folder, commit: str, state: str) -> bool:
-        """`commit` was installed, verified or failed its verification. «installed» never replaces what a verification said.
-        True when the commit was not known yet."""
+    def mark(self, folder, commit: str, state: str, default: bool = False) -> bool:
+        """`commit` was installed, verified or failed its verification. «installed» never replaces what a verification said, and
+        passing the default verification never replaces having passed the project's own. True when the commit was not known yet."""
         if not commit:
             return False
         with self._lock:
@@ -142,7 +145,9 @@ class InstallLog:
             old = next((c for c in commits if c["commit"] == commit), None)
             if old and state == INSTALLED and old["state"] != INSTALLED:
                 return False
-            new = {"commit": commit, "state": state, "at": self._clock()}
+            new = {"commit": commit, "state": state, "at": self._clock(), **({"default": True} if default and state == VERIFIED else {})}
+            if old and new.get("default") and old["state"] == VERIFIED and not old.get("default"):
+                new = old                               # the own mark stays; only the commit is the most recently used
             self._change(folder, commits=_trimmed([c for c in commits if c is not old] + [new]))
             return old is None
 

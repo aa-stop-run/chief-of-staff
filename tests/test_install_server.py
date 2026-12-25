@@ -1,5 +1,6 @@
 """Install, verify and integrate through the server (app/server.py, in process), with real repositories and the install step faked."""
 import json
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -12,6 +13,7 @@ for sub in ("scripts", "app", "tests"):
         sys.path.insert(0, str(ROOT / sub))
 import atomicio  # noqa: E402
 import chief  # noqa: E402
+import dockerstack  # noqa: E402
 import install  # noqa: E402
 import projectpage  # noqa: E402
 import projectview  # noqa: E402
@@ -58,6 +60,10 @@ class World:
         cards, _ = self.s._shown(self.s.FEATURES.list(), {"Alfa"}, "ws-now")
         return next((c for c in cards if c["id"] == fid), None)
 
+    def extras(self, fid):
+        """What the card shows beyond the request itself, built as the server builds it (in English)."""
+        return self.s._card_extras(self.card(fid), {})
+
     def event(self, fid):
         return self.s.FEATURES._get(self.s.FEATURES._load(), fid)["history"][-1]["event"]
 
@@ -80,11 +86,22 @@ def w(repo, tmp_path, monkeypatch):  # noqa: F811
     return world
 
 
-def test_without_verify_the_card_closes_as_not_verified(w):
+def test_a_command_without_verify_keeps_the_cards(w):
     w.config({"command": ["./up.sh"]})
-    w.requests(("a-1", 1.0))
-    assert w.run()["state"] == "unverified"
-    assert w.event("a-1") == "installed, not verified" and w.card("a-1") is None
+    w.requests(("a-1", 1.0), ("a-2", 1.0), ("a-3", 1.0))
+    last = w.run()
+    assert last["state"] == "unverified" and last["unchecked"] is True
+    assert [w.card(i)["land_state"] for i in ("a-1", "a-2", "a-3")] == ["unverified"] * 3
+    w.s.Handler._feature_action("a-1", "land-skip", {"step": "install"})
+    assert w.event("a-1") == "finished without verification" and w.card("a-1") is None
+    w.config({"command": ["./up.sh"], "verify": CHECK})
+    plan = w.post("verify")["plan"]
+    assert plan["ok"], plan["problems"]
+    w.post("verify", confirm=True, expect=plan["expect"])
+    assert [w.card(i) for i in ("a-2", "a-3")] == [None, None] and w.event("a-3") == "installed, verified"
+    w.requests(("b-1", 1.0), ("b-2", 1.0), ("b-3", 1.0))             # a later install that verifies closes them all
+    w.run()
+    assert [w.card(i) for i in ("b-1", "b-2", "b-3")] == [None, None, None]
 
 
 def test_a_verified_install_closes_the_card_and_says_so(w):
@@ -233,3 +250,190 @@ def test_verify_again_is_not_offered_when_the_code_moved(w):
     w.config(VERIFY)
     w.check.during = lambda: _commit(w.root, "b.py", "y = 1\n", "feat: b")
     assert w.run()["moved"] is True and w.block()["can_verify"] is False
+
+
+# ---- the default verification
+DEFAULT_EVENT = "installed, services running (default verification); it does not prove that the application answers"
+THREE = "«api» 0/1 up; unhealthy\n«db» 0/1 up; exited with code 1\n«web» 0/1 up; a container is missing"
+THREE_PT = ["«api» 0/1 de pé; healthcheck a falhar", "«db» 0/1 de pé; saiu com o código 1", "«web» 0/1 de pé; falta um contentor"]
+
+
+def compose(w):
+    _commit(w.root, "compose.yaml", "services: {}\n", "chore: compose")
+    w.config({})
+
+
+def test_a_compose_without_verify_uses_the_default(w):
+    compose(w)
+    w.requests(("a-1", 1.0))
+    w.check.result["output"] = "«db» 1/1 running\n«web» 1/1 running, healthy"
+    assert w.block()["verification"] == "default" and w.block()["verify"] == "" and w.block()["verify_example"] == ""
+    assert w.run()["state"] == "verified" and w.check.calls[-1][0] == install.DEFAULT_VERIFY["command"]
+    assert w.event("a-1") == DEFAULT_EVENT and w.card("a-1") is None
+    assert w.s.FEATURES._get(w.s.FEATURES._load(), "a-1")["history"][-1]["note"] == "db, web"
+    assert w.block()["last"]["services"] == "«db» 1/1 running\n«web» 1/1 running, healthy"
+    assert w.block("pt")["last"]["services"] == "«db» 1/1 a correr\n«web» 1/1 a correr, saudável"
+
+
+def test_the_default_that_fails_keeps_the_card(w):
+    compose(w)
+    w.run()
+    good = w.head()
+    _commit(w.root, "b.py", "y = 1\n", "feat: b")
+    w.check.result.update(ok=False, output=THREE)
+    w.requests(("a-1", 1.0))
+    last = w.run()
+    assert last["state"] == "verify-failed" and last["back"]["commit"] == good[:12] and last["back"]["default"] is True
+    assert w.card("a-1")["land_state"] == "verify-failed"
+
+
+def test_a_default_failure_is_translated_line_by_line(w):
+    compose(w)
+    w.check.result.update(ok=False, output=THREE)
+    w.run()
+    assert w.block("pt")["last"]["output"].split("\n") == THREE_PT and w.block()["last"]["output"] == THREE
+    w.config({"command": ["./up.sh"], "verify": CHECK})
+    w.run()
+    assert w.block("pt")["last"]["output"] == THREE and "output_pt" not in w.block()["last"]   # an own command's output is left alone
+
+
+def test_the_card_carries_the_failure_in_both_languages(w):
+    compose(w)
+    w.check.result.update(ok=False, output=THREE)
+    w.requests(("a-1", 1.0))
+    w.run()
+    last = w.extras("a-1")["install"]["last"]
+    assert last["output"] == THREE and last["output_pt"].split("\n") == THREE_PT
+    w.runner = Runner(rc=1, out="boom", config_rc=1)
+    w.run()
+    last = w.extras("a-1")["install"]["last"]
+    assert last["output"].startswith("docker compose could not read") and last["output_pt"].startswith("o docker compose não conseguiu ler")
+    w.runner = Runner()
+    w.config({"verify": CHECK})
+    w.check.result.update(output="503")
+    w.run()
+    assert "output_pt" not in w.extras("a-1")["install"]["last"]
+
+
+def test_the_docker_block_translates_the_last_action(w, monkeypatch):
+    compose(w)
+    last = {"action": "up", "ok": False, "output": dockerstack.UNREADABLE.format(1), "at": 1.0}
+    status = {"error": "", "last": last}
+    monkeypatch.setattr(w.s, "STACKS", types.SimpleNamespace(status=lambda path: status, invalidate=lambda p: None))
+    assert w.s.docker_block(w.project(), "pt")["last"]["output"].startswith("o docker compose não conseguiu ler")
+    assert w.s.docker_block(w.project(), "en")["last"]["output"] == dockerstack.UNREADABLE.format(1)
+    assert status["last"] is last and last["output"] == dockerstack.UNREADABLE.format(1)
+
+
+def test_a_verify_written_later(w):
+    compose(w)
+    w.requests(("a-1", 1.0))
+    w.run()
+    assert w.block()["can_verify"] is False and w.card("a-1") is None
+    w.config({"verify": CHECK})
+    assert w.block()["can_verify"] is True
+    w.check.result.update(ok=False, output="503")
+    plan = w.post("verify")["plan"]
+    w.post("verify", confirm=True, expect=plan["expect"])
+    assert w.block()["last"]["state"] == "verify-failed" and w.card("a-1") is None
+
+
+def test_the_kind_of_verification(w, monkeypatch):
+    monkeypatch.setattr(dockerstack.subprocess, "run", lambda *a, **k: pytest.fail("docker ran"))
+    (w.root / "compose.yaml").write_text("services: {}\n", encoding="utf-8")
+    kinds = {}
+    for name, entry in (("default", {}), ("own", {"verify": CHECK}), ("none", {"command": ["./up.sh"]})):
+        w.config(entry)
+        kinds[name] = w.block()["verification"]
+        assert bool(w.block()["verify_example"]) is (name == "none")
+    assert kinds == {"default": "default", "own": "own", "none": "none"}
+    w.config({"verify": "nope"})
+    assert w.block()["verification"] == "" and w.block()["error"]
+    (w.root / "compose.yaml").unlink()
+    w.config({})
+    assert w.block()["verification"] == "code"
+    monkeypatch.setattr(install.home, "APP_ROOT", w.root)
+    w.config({"command": ["./up.sh"]})
+    assert w.block()["verification"] == "self" and w.block()["verify_example"] == ""
+
+
+def test_a_moved_head_without_verify_is_still_to_install(w):
+    w.config({"command": ["./up.sh"]})
+    w.requests(("a-1", 1.0))
+    real = w.runner
+    w.runner = lambda *a, **k: (_commit(w.root, "b.py", "y = 1\n", "feat: b"), real(*a, **k))[1]
+    last = w.run()
+    assert last["moved"] is True and last["unchecked"] is True
+    assert w.card("a-1")["landing"] == "install" and "land_state" not in w.card("a-1")
+
+
+@pytest.mark.parametrize("who", ["code", "chief"])
+def test_code_only_and_the_chief_close_as_before(w, monkeypatch, who):
+    if who == "chief":
+        monkeypatch.setattr(install.home, "APP_ROOT", w.root)
+        w.config({"command": ["./up.sh"]})
+    else:
+        w.config({})
+        _commit(w.root, "b.py", "y = 1\n", "feat: b")
+    w.requests(("a-1", 1.0))
+    if who == "code":
+        monkeypatch.setattr(w.s, "_installable", lambda path: True)
+        monkeypatch.setattr(w.s.install, "plan", lambda *a, **k: {"ok": True, "problems": [], "notes": [], "method": "", "verification": "code",
+                                                                  "commands": [], "branch": "main", "behind": 0, "verify": None,
+                                                                  "expect": {"upstream_head": "", "verify": {}, "command": []}})
+    assert w.run()["state"] == "unverified" and w.event("a-1") == "installed, not verified"
+
+
+def test_no_secret_reaches_the_page_or_the_log(w, tmp_path, monkeypatch):
+    import installverify
+    compose(w)
+    script = tmp_path / "check.py"
+    script.write_text(
+        "import subprocess, sys\n"
+        f"sys.path.insert(0, {str(ROOT / 'scripts')!r})\n"
+        "import composecheck\n"
+        "def run(cmd, **kw):\n"
+        "    return subprocess.CompletedProcess(cmd, 1, '', 'invalid containerPort: s3cr3t-value')\n"
+        "ok, lines = composecheck.check('.', run=run, docker=lambda: 'docker')\n"
+        "sys.stdout.reconfigure(encoding='utf-8')\n"
+        "print('\\n'.join(lines))\n"
+        "sys.exit(0 if ok else 1)\n", encoding="utf-8")
+    monkeypatch.setitem(install.DEFAULT_VERIFY, "command", [sys.executable, str(script)])
+    monkeypatch.setattr(install, "VERIFY_TIMEOUT", 10)
+    monkeypatch.setitem(install.DEFAULT_VERIFY, "timeout", 1)
+    w.check = lambda *a: installverify.run(*a)
+    w.requests(("a-1", 1.0))
+    log = lambda: (w.state / "installs.json").read_text(encoding="utf-8")
+    assert w.run()["state"] == "verify-failed" and "could not read" in w.block()["last"]["output"]
+    assert "s3cr3t" not in str(w.block()) + log()
+
+    w.runner = Runner(rc=1, out="invalid containerPort: s3cr3t-value", config_rc=1)
+
+    def broken(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 1, "", "invalid containerPort: s3cr3t-value")
+    stacks = dockerstack.Stacks(run=broken, docker=lambda: "docker", spawn=inline)
+    stacks._last[str(w.root)] = {"action": "up", "ok": False, "output": dockerstack.UNREADABLE.format(1), "at": 1.0}
+    monkeypatch.setattr(w.s, "STACKS", stacks)
+    assert w.run()["state"] == "failed"
+    seen = str(w.block()) + str(w.s.docker_block(w.project(), "pt")) + log() + str(w.extras("a-1"))
+    assert "s3cr3t" not in seen and "não conseguiu ler" in w.block("pt")["last"]["output"]
+
+
+@pytest.mark.parametrize("text", ['{"install": {"Alfa": {"command": ["./up.sh"]} "x": 1}}', "[1]"])
+def test_an_unreadable_projects_json_never_passes_for_no_verify(w, text):
+    compose(w)
+    (w.state / "projects.json").write_text(text, encoding="utf-8")
+    block = w.block()
+    assert block["error"].startswith("projects.json cannot be read") and block["verification"] == "" and block["verify"] == ""
+    assert "projects.json não se lê" in w.block("pt")["error"]
+    plan = w.post()["plan"]
+    assert not plan["ok"] and plan["problems"][0] == block["error"] and plan["commands"] == [] and plan["verify"] is None
+    with pytest.raises(w.s.FeatureError, match="cannot be read"):
+        w.post(confirm=True, expect=plan["expect"])
+    assert w.runner.calls == [] and w.check.calls == [] and w.s._installable(str(w.root))     # the card does not close by itself
+
+
+def test_no_projects_json_is_not_an_unreadable_one(w):
+    compose(w)
+    (w.state / "projects.json").unlink(missing_ok=True)
+    assert w.block()["error"] == "" and w.block()["verification"] == "default"
