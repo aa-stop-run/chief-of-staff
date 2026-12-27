@@ -160,7 +160,7 @@ class Features(CheckFlow, JunctionFlow):
                  auto_review: bool = False, committer=None, publisher=None, note_lang: str = "English", has_vault: bool = True,
                  session=None, on_launch=None, limit=None, route=None, tools=None, route_step=None, tools_for_step=None,
                  live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, resolve=None, installable=None,
-                 junctions=None, tests_entry=None):
+                 junctions=None, tests_entry=None, accounts=None):
         """is_active: the worker session exists; is_busy: it is really working (defaults to is_active).
 
         A worker may finish the phase and keep the session open waiting for input: active, but not busy."""
@@ -193,6 +193,7 @@ class Features(CheckFlow, JunctionFlow):
         self._installable = installable or (lambda path: False)   # installable(project_path) -> can the project be installed on this machine?
         self._junctions = junctions      # junction.Junctions: tests the junction before «Integrate»; None = integrate without it (the demo)
         self._tests_entry = tests_entry or (lambda project: ({}, ""))    # tests_entry(project name) -> (its test command, why it is invalid)
+        self._accounts = accounts        # .other(worker_id) -> a free account's name or None, .lost_login(worker_id), .end(worker_id) -> ended?
         self._lock = threading.RLock()
 
     # ---- persistence ----
@@ -254,6 +255,7 @@ class Features(CheckFlow, JunctionFlow):
                 changed = True
                 if new == AWAITING:
                     f.pop("limit_resumes", None)                    # the phase is done: a later limit is a new episode
+                    f.pop("login_restarts", None)
                 if new == AWAITING and self._auto_review:
                     self._advance(fs, f)
         return changed
@@ -307,18 +309,70 @@ class Features(CheckFlow, JunctionFlow):
                 f.pop("paused", None)
                 dirty = True
                 self._log(f, "resumed after usage limit", f["stage"], f"try {f['limit_resumes']} of {MAX_LIMIT_RESUMES}")
-                try:
-                    if self._checking(f):
-                        self._start_subcheck(fs, f, self._checking(f))
-                    else:
-                        self._start(fs, f, self._pending_feedback(f))
+                if self._start_again(fs, f):
                     restarted.append(f["id"])
-                except FeatureError as e:
-                    f["status"] = FAILED
-                    self._log(f, "resume failed", f["stage"], str(e))
             if dirty:
                 self._save(fs)
         return restarted
+
+    def _start_again(self, fs: list, f: dict) -> bool:
+        """The phase (or the check) that was running, from the start and with the same instructions."""
+        try:
+            if self._checking(f):
+                self._start_subcheck(fs, f, self._checking(f))
+            else:
+                self._start(fs, f, self._pending_feedback(f))
+            return True
+        except Exception as e:  # noqa: BLE001 - one request that cannot start must not lose what was done for the others
+            f["status"] = FAILED
+            self._log(f, "resume failed", f["stage"], str(e))
+            return False
+
+    # ---- several Claude accounts: a phase stopped by one account's limit goes on in another ----
+    def switch_accounts(self) -> list:
+        """Restart, on another account, the phases that a usage limit or an expired login stopped. The old session must have ended
+        first: it would wake up at its reset and write to the same files. A publication or promotion is never repeated by itself: it
+        waits. Finding a free account and ending the session take seconds, so they run without the lock; what was seen is checked again
+        with it. Returns the ids restarted."""
+        if not self._accounts:
+            return []
+        with self._lock:
+            stopped = [(f["id"], f["worker_id"]) for f in self._load() if self._stopped_by_account(f)]
+        restarted = []
+        for fid, wid in stopped:
+            name = self._accounts.other(wid)
+            if name and self._accounts.end(wid) and self._go_on_in(fid, wid, name):
+                restarted.append(fid)
+        return restarted
+
+    def _stopped_by_account(self, f: dict) -> str:
+        """"limit" or "login" when the request's worker stopped for that and its phase may go on in another account, else ""."""
+        wid = f.get("worker_id", "")
+        if not wid or f["status"] not in (WORKING, FAILED) or f.get("queued") or f.get("switched_from") == wid:
+            return ""
+        why = "limit" if f.get("paused") and self._limit and self._limit(wid) else \
+            "login" if f["status"] == WORKING and self._accounts.lost_login(wid) else ""
+        if not why or (why == "login" and f.get("login_restarts", 0) >= MAX_LIMIT_RESUMES):
+            return ""
+        risky = (self._stage_step(f) or {}).get("mode") in pipelines.RISKY_MODES and not self._checking(f)
+        return "" if risky else why
+
+    def _go_on_in(self, fid: str, wid: str, name: str) -> bool:
+        with self._lock:
+            fs = self._load()
+            f = next((x for x in fs if x["id"] == fid), None)
+            why = self._stopped_by_account(f) if f and f.get("worker_id") == wid else ""
+            if not why:                                            # approved, cancelled or restarted meanwhile
+                return False
+            f.pop("paused", None)
+            f["switched_from"] = wid                               # one attempt per worker: a launch that fails is not repeated every tick
+            if why == "login":
+                f["login_restarts"] = f.get("login_restarts", 0) + 1
+            self._log(f, "switched account", f["stage"], name + (": the login had expired" if why == "login" else ""))
+            self._save(fs)
+            done = self._start_again(fs, f)
+            self._save(fs)
+            return done
 
     def _give_up_after_limits(self, f: dict) -> None:
         """The phase was restarted MAX_LIMIT_RESUMES times after usage limits: it fails, with the reason, and the session left at
@@ -1020,6 +1074,7 @@ class Features(CheckFlow, JunctionFlow):
             f = self._get(fs, fid)
             self._need(f, FAILED)
             f.pop("limit_resumes", None)                            # the user's own restart: automatic restarts may run again
+            f.pop("login_restarts", None)
             f.pop("limit_gave_up", None)
             if self._checking(f):
                 self._start_subcheck(fs, f, self._checking(f))

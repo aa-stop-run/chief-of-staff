@@ -37,13 +37,14 @@ class SanitizeError(Exception):
 
 class Sanitizer:
     def __init__(self, vault, state_path, stage_root, launch, worker_state, commit, release, schema, curator=None, config=None,
-                 now=time.time, limit=None, collect=projectfacts.collect, drafts=None, note_lang="English", known_paths=None):
+                 now=time.time, limit=None, collect=projectfacts.collect, drafts=None, note_lang="English", known_paths=None, free=None):
         """launch(prompt, add_dir)->{id,name}; worker_state(id)->claude state or None; commit(path, msg)->(ok, info); release(id);
         curator()->{running, blocked, ...} (the curation's status: the two never work on the vault together); config()->the user's
         `sanitizer` settings; drafts()->(count, oldest age in seconds) of the inbox; limit(id)->a usage-limit notice or None."""
         self.vault, self.state_path, self.stage_root, self.schema = Path(vault), Path(state_path), Path(stage_root), schema
         self._launch, self._worker_state, self._commit, self._release = launch, worker_state, commit, release
         self._curator, self._config, self._now, self._limit, self._collect = curator, config, now, limit, collect
+        self._free = free or (lambda: False)     # free() -> can another Claude account work now? Then a limit is not waited for
         self._drafts, self._note_lang, self._known = drafts, note_lang, known_paths
         self._lock = threading.RLock()
 
@@ -154,7 +155,7 @@ class Sanitizer:
             return False, "the sanitizer is off"
         if s["run"]:
             return False, "a check is running"
-        if s["paused_until"] > self._now():
+        if s["paused_until"] > self._now() and not self._free():
             return False, "paused by a usage limit"
         if s["attempts"] >= MAX_ATTEMPTS:
             return False, f"stopped after {MAX_ATTEMPTS} consecutive failures: use «Check the vault now»"
