@@ -36,7 +36,7 @@ def page(expr, lang="en"):
                       cut("function ago(iso", "\nconst _PHASES"), "const _fmt=(k)=>k;", cut("const agoS=", "\n"), cut("// <routes>", "// </routes>"),
                       "const PJ={open:{},dgm:{}};", cut("function pjBlock(", "\nfunction stageName"), cut("const DOC_GROUPS=", "\nfunction pjTools"),
                       f"console.log(JSON.stringify({expr}))"])
-    r = subprocess.run(["node", "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=20)
+    r = subprocess.run(["node", "-"], input=code, capture_output=True, text=True, encoding="utf-8", timeout=20)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
 

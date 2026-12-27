@@ -96,7 +96,7 @@ def test_good_health_addresses():
 
 
 def test_fallback():
-    s = {"settings": "/x"}
+    s = {"settings": str(Path("/x").absolute())}
     raw = {"a": {**s, "fallback": "b"}, "b": s, "c": {**s, "fallback": "d"}, "d": {**s, "fallback": "c"}, "bad": {"settings": "rel"}}
     ok = lambda name, fb: pr.check_fallback(name, fb, raw, ["opus"])   # noqa: E731
     assert ok("a", "b") == "b" and ok("a", "") == "" and ok("a", None) == "" and ok("a", "opus") == "opus"
@@ -162,7 +162,7 @@ def test_the_program_may_be_a_path_under_the_home(monkeypatch, tmp_path):
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     asked = []
     pr.check_command("~/bin/key --now", DIRS, lambda p: asked.append(p) or p)
-    assert asked == [str(tmp_path / "bin" / "key")]
+    assert [Path(p) for p in asked] == [tmp_path / "bin" / "key"]
 
 
 def test_windows_knows_type(monkeypatch):
@@ -177,7 +177,7 @@ def test_the_command_of_an_api_is_checked_without_looking_for_the_program():
 
 
 # ---------------------------------------------------------------- reading projects.json
-S = "/x/qwen.settings.json"
+S = str(Path("/x/qwen.settings.json").absolute())        # with its drive on Windows, where «/x» alone is not a full path
 
 
 @pytest.mark.parametrize("name,raw,clean,problems", [

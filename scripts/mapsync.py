@@ -33,12 +33,13 @@ class MapError(Exception):
 
 class Mapper:
     def __init__(self, vault, state_path, stage_root, launch, worker_state, commit, release, hub_dirs, busy=None, config=None,
-                 now=time.time, limit=None, note_lang="Portuguese (European)"):
+                 now=time.time, limit=None, note_lang="Portuguese (European)", free=None):
         """launch(prompt, stage)->{id,name}; worker_state(id); commit(path, msg)->(ok, info); release(id); busy()->a reason to wait
         (the curation or the sanitizer is working on the vault) or ""; config()->the user's `vault_map` settings."""
         self.vault, self.state_path, self.stage_root, self.hub_dirs = Path(vault), Path(state_path), Path(stage_root), tuple(hub_dirs)
         self._launch, self._worker_state, self._commit, self._release = launch, worker_state, commit, release
         self._busy, self._config, self._now, self._limit, self._lang = busy, config, now, limit, note_lang
+        self._free = free or (lambda: False)     # free() -> can another Claude account work now? Then a limit is not waited for
         self._lock = threading.RLock()
 
     def _load(self) -> dict:
@@ -103,7 +104,7 @@ class Mapper:
                 s.update(attempts=0, paused_until=0.0)
             elif s["attempts"] >= MAX_ATTEMPTS:
                 raise MapError(f"stopped after {MAX_ATTEMPTS} failures: use «Update the map»")
-            elif s["paused_until"] > self._now():
+            elif self._waits(s):
                 raise MapError("paused by a usage limit")
             mp = vaultmap.collect(self.vault, self.hub_dirs)
             written = self.write(s, mp, "links of the notes")
@@ -138,7 +139,7 @@ class Mapper:
             s = self._load()
             if s["run"]:
                 return self._poll(s)
-            if not self.cfg()["enabled"] or s["attempts"] >= MAX_ATTEMPTS or s["paused_until"] > self._now() or self._waiting():
+            if not self.cfg()["enabled"] or s["attempts"] >= MAX_ATTEMPTS or self._waits(s) or self._waiting():
                 return
             if not s["poked"] and self._now() - s["checked_at"] < CHECK_S:
                 return
@@ -146,6 +147,9 @@ class Mapper:
             self.start()
         except MapError:
             pass                                          # recorded in the state
+
+    def _waits(self, s: dict) -> bool:
+        return s["paused_until"] > self._now() and not self._free()
 
     def _notice(self, wid: str):
         if not self._limit or not wid:
