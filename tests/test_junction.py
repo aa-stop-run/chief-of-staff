@@ -206,7 +206,8 @@ def test_a_red_run_keeps_code_numbers_and_log(bench):
 
 def test_a_code_above_128_hints_at_a_signal(bench):
     r = bench.run(py("import sys; sys.exit(137)"))
-    assert (r["state"], r["code"], r["reason"]) == ("failed", 137, "signal") and r["numbers"] is None and bench.clean()
+    reason = None if os.name == "nt" else "signal"                  # Windows has no signals: there it is a code like any other
+    assert (r["state"], r["code"], r.get("reason")) == ("failed", 137, reason) and r["numbers"] is None and bench.clean()
 
 
 def test_a_conflict_never_runs_the_suite(bench, tmp_path):

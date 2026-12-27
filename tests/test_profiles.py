@@ -161,7 +161,10 @@ def test_an_existing_file_is_never_taken_over(env, tmp_path, link):
     path, target = profiles.path_of("new"), tmp_path / "target"
     path.parent.mkdir()
     if link:
-        path.symlink_to(target)
+        try:
+            path.symlink_to(target)
+        except OSError:
+            pytest.skip("this Windows account may not create symbolic links")
     else:
         path.write_text("mine", encoding="utf-8")
     before = (chief.HOME / "projects.json").read_bytes()

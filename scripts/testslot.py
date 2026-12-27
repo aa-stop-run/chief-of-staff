@@ -157,7 +157,8 @@ def run(home: Path, cmd: list, out=sys.stderr, **wait_kw) -> int:
         try:
             proc = subprocess.Popen(cmd, preexec_fn=_die_with_parent if sys.platform.startswith("linux") else None)
         except OSError as e:
-            print(f"[testslot] could not start the command: {e}", file=out)
+            named = "" if cmd[0] in str(e) else f"{cmd[0]}: "        # Windows does not say which program it did not find
+            print(f"[testslot] could not start the command: {named}{e}", file=out)
             return 127
 
         def forward(signum, _frame):

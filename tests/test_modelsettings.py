@@ -220,7 +220,7 @@ def test_the_warning_follows_the_whole_chain(env):
 @pytest.mark.parametrize("fallback", ["nobody", "qwen"])
 def test_a_chain_to_nowhere_or_in_a_circle_ends(env, fallback):
     put, _ = env
-    put(phase_models={"build": "qwen"}, model_profiles={"qwen": {"settings": "/x", "health": QWEN, "fallback": fallback}})
+    put(phase_models={"build": "qwen"}, model_profiles={"qwen": {"settings": str(Path("/x").absolute()), "health": QWEN, "fallback": fallback}})
     health(qwen=False)
     assert row("build")["warn"]["state"] == "down" and row("build")["warn"]["down"] == ["qwen"]
 
@@ -286,7 +286,7 @@ def test_the_warning_says_what_the_pipeline_does(env, tmp_path, phase, fallback)
 
 def test_a_chain_that_ends_on_a_menu_model_names_it(env):
     put, _ = env
-    put(phase_models={"build": "qwen"}, model_profiles={"qwen": {"settings": "/x", "health": QWEN, "fallback": "sonnet"}})
+    put(phase_models={"build": "qwen"}, model_profiles={"qwen": {"settings": str(Path("/x").absolute()), "health": QWEN, "fallback": "sonnet"}})
     health(qwen=False)
     assert (row("build")["warn"]["effect"], row("build")["warn"]["to"]) == ("runs", "sonnet")
 
