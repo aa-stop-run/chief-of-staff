@@ -151,12 +151,10 @@ def run(home, args: list, cwd, tmp, timeout: float, stop, on_start) -> dict:
     why = problem(home)
     if why:
         raise ArchifyError(why)
-    own = {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)} \
-        if os.name == "nt" else {"start_new_session": True}
     with open(Path(tmp) / "output.log", "w+b") as log:            # a file, not a pipe: a child left behind would keep a pipe open
         try:
-            proc = subprocess.Popen([shutil.which("node"), str(folder(home) / ENTRY), *args], cwd=str(cwd), stdin=subprocess.DEVNULL,
-                                    stdout=log, stderr=subprocess.STDOUT, env=environ(tmp), **own)
+            proc = procs.start_group([shutil.which("node"), str(folder(home) / ENTRY), *args], cwd=str(cwd), stdin=subprocess.DEVNULL,
+                                     stdout=log, stderr=subprocess.STDOUT, env=environ(tmp))
         except OSError as e:
             raise ArchifyError(str(e)[:300]) from e
         try:

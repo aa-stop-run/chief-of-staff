@@ -8,6 +8,9 @@ import subprocess
 import sys
 import time
 
+if os.name == "nt":
+    import winjob
+
 LINUX = sys.platform.startswith("linux")
 # what a service manager sets for the server itself: a suite that sees them may behave as if it were the service
 SERVICE_VARS = ("INVOCATION_ID", "JOURNAL_STREAM", "SYSTEMD_EXEC_PID", "MANAGERPID", "NOTIFY_SOCKET", "MEMORY_PRESSURE_WATCH", "MEMORY_PRESSURE_WRITE")
@@ -51,9 +54,41 @@ def signal_group(pid: int, sig) -> None:
         pass
 
 
+_JOBS = {}              # Windows: pid -> its job; None once that job was ended
+WINDOWS_WAIT_S = 5      # Windows has no polite way: this is only how long to wait until it is gone
+
+
+def start_group(argv: list, **kw) -> subprocess.Popen:
+    """Start a process in a group of its own, which `kill_group(pid)` ends whole, also what outlived its parent. On Windows the group is
+    a job: always call `kill_group` at the end, or it stays open."""
+    if os.name != "nt":
+        return subprocess.Popen(argv, start_new_session=True, **kw)
+    job = winjob.create()
+    try:                                                     # suspended: nothing can be started before it is in the job
+        proc = subprocess.Popen(argv, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW | winjob.CREATE_SUSPENDED, **kw)
+    except BaseException:
+        if job:
+            winjob.close(job)
+        raise
+    _JOBS.pop(proc.pid, None)
+    if job and winjob.add(job, int(proc._handle)):
+        _JOBS[proc.pid] = job
+    elif job:                                                # then `kill_group` ends what it finds by following the parents
+        winjob.close(job)
+    if not winjob.resume(int(proc._handle)):
+        kill_group(proc.pid, 0)
+        raise OSError("the process could not be started")
+    return proc
+
+
 def kill_group(pid: int, after_s: float) -> None:
     """End a process started in its own session and everything it started there: politely, then for good."""
     if os.name == "nt":
+        if pid in _JOBS:
+            job, _JOBS[pid] = _JOBS[pid], None
+            if job:
+                winjob.end(job, max(after_s, WINDOWS_WAIT_S))
+            return
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return
     if not group_alive(pid):

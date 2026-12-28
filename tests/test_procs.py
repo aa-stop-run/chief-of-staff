@@ -63,6 +63,56 @@ def test_kill_group_ends_the_children_too(family):
     assert time.monotonic() - started < 3               # it ended politely: nobody waited for the limit
 
 
+def alive(pid: int) -> bool:
+    if os.name != "nt":
+        return procs.process_start(pid) is not None if procs.LINUX else procs.group_alive(pid)
+    out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"], capture_output=True, text=True, errors="replace").stdout
+    return f'"{pid}"' in out
+
+
+ORPHANS = """
+    import subprocess, sys
+    middle = "import subprocess, sys; print(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], stdout=subprocess.DEVNULL).pid, flush=True)"
+    subprocess.run([sys.executable, "-c", middle])
+"""
+
+
+def test_what_an_ended_process_left_running_is_ended():
+    p = procs.start_group([sys.executable, "-c", textwrap.dedent(ORPHANS)], stdout=subprocess.PIPE, text=True)
+    left = int(p.stdout.readline())
+    p.stdout.close()
+    assert p.wait(20) == 0 and alive(left)                  # its parent and grandparent are gone: only the group still finds it
+    procs.kill_group(p.pid, 3)
+    assert not alive(left)
+    procs.kill_group(p.pid, 3)                              # a second time does nothing
+
+
+def test_a_group_that_is_still_working_is_ended_whole():
+    p = procs.start_group([sys.executable, "-c", textwrap.dedent(PARENT)], stdout=subprocess.PIPE, text=True)
+    child = int(p.stdout.readline())
+    p.stdout.close()
+    assert alive(child)
+    procs.kill_group(p.pid, 3)
+    p.wait(5)
+    assert not alive(child) and not alive(p.pid)
+
+
+def test_a_program_that_is_not_there_is_said():
+    with pytest.raises(OSError):
+        procs.start_group(["no-such-program-anywhere"])
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows job objects")
+def test_a_group_that_windows_does_not_accept_still_runs_and_ends(monkeypatch):
+    monkeypatch.setattr(procs.winjob, "create", lambda: None)
+    p = procs.start_group([sys.executable, "-c", textwrap.dedent(PARENT)], stdout=subprocess.PIPE, text=True)
+    child = int(p.stdout.readline())
+    p.stdout.close()
+    procs.kill_group(p.pid, 3)
+    p.wait(5)
+    assert not alive(child)
+
+
 def test_nothing_else_defines_killpg():
     files = [ROOT / "app" / "server.py", *(ROOT / "scripts").glob("*.py")]
     using = {f.name for f in files if re.search(r"os\.killpg\(|\"taskkill\"", f.read_text(encoding="utf-8"))}
