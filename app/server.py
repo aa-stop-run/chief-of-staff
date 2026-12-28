@@ -98,7 +98,7 @@ MAX_BODY = 16_384
 GRACE_S = 15
 PORT = chief.CFG.get("dashboard_port", 8780)
 
-_live = {"map": None}  # id -> state; None = claude could not be queried (assumed active)
+_live = {"map": None, "background": frozenset()}  # map: id -> state; None = claude could not be queried (assumed active)
 _live_lock = threading.Lock()
 
 
@@ -111,6 +111,25 @@ def _is_busy(worker_id: str) -> bool:
     """Working right now (not just a session left open waiting for input)."""
     m = _live["map"]
     return True if m is None else m.get(worker_id) in chief.BUSY
+
+
+def _asking(worker_id: str) -> bool:
+    """Does this worker wait for the user's answer or permission?"""
+    return any(a["worker"] == worker_id for a in workerask.pending(chief.STATE / "asks", _live["map"]))
+
+
+def _in_background(worker_id: str) -> bool:
+    """Is it idle only because it waits for a background sub-agent of its own? Then it has not stopped."""
+    return worker_id in _live.get("background", ())
+
+
+def _look(sessions) -> None:
+    """Remember what `claude agents` said (None: it could not be asked)."""
+    _live.update(map=_states(sessions), background=frozenset(s["id"] for s in sessions or [] if chief.has_background_work(s)))
+
+
+def _states(sessions) -> "dict | None":
+    return None if sessions is None else {s["id"]: chief.session_state(s) for s in sessions}
 
 
 SESSIONS = chief.work_sessions()                  # work sessions: what "Done" and the history are scoped to
@@ -135,7 +154,8 @@ FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_
                     slots=chief.profile_slots, polish=chief.review_polish, resolve=chief.resolve_profile,
                     installable=lambda path: _installable(path),
                     junctions=JUNCTIONS, tests_entry=lambda name: junction.read_entry(chief.HOME, name),
-                    accounts=SimpleNamespace(other=chief.other_account, lost_login=chief.login_lost, end=chief.end_worker))
+                    accounts=SimpleNamespace(other=chief.other_account, lost_login=chief.login_lost, end=chief.end_worker),
+                    api_error=chief.worker_api_error, asking=_asking, background=_in_background)
 TICK_S = 10
 PENDING = Pending(chief.STATE)
 def _trust_target(path) -> str:
@@ -697,7 +717,7 @@ def _end_session() -> dict:
 
 def _build_state_uncached() -> dict:
     sess = chief.sessions_checked()
-    _live["map"] = None if sess is None else {s["id"]: chief.session_state(s) for s in sess}
+    _look(sess)
     state = chief.full_state(sess or [], with_git=False)
     request_costs = usage.request_costs(LEDGER.load())      # a request's cost is all its workers', across phases and work sessions
     every = FEATURES.list()
@@ -734,7 +754,7 @@ def _build_state_uncached() -> dict:
     state["plan"] = _plan_block(LEDGER.load())
     state["limits"] = _limited_workers(sess or [])
     state["attach"] = {} if DEMO else chief.attach_commands({w["id"] for w in state["workers"]} | {f["worker_id"] for f in in_scope})
-    states = None if sess is None else {s["id"]: chief.session_state(s) for s in sess}
+    states = _states(sess)
     state["alerts"], fresh = _alerts_now(sess, askers, in_scope, workerask.pending(chief.STATE / "asks", states))
     if chief.vault_enabled() and not DEMO and not trust.is_trusted(chief.VAULT):
         # `claude --bg --add-dir <vault>` is refused until the user trusts it: say so now, not after the first worker has failed
@@ -1291,6 +1311,17 @@ def _refresh_usage() -> None:
     _USAGE["thread"].start()
 
 
+def _retry_api_errors() -> None:
+    """Start again what an API error stopped, once its wait is over. The sessions are read again first (without the requests' lock): a
+    background task may have woken the worker up since the last look."""
+    if not FEATURES.api_retry_due():
+        return
+    with _live_lock:
+        _look(chief.sessions_checked())
+    FEATURES.retry_api_errors()
+    invalidate_cache()
+
+
 def _ticker() -> None:
     """Advance the features (automatic review, fixes, commit) even with the dashboard closed."""
     while True:
@@ -1301,6 +1332,7 @@ def _ticker() -> None:
             if chief.CFG.get("resume_after_limit", True):
                 FEATURES.switch_accounts()              # another Claude account is free: no need to wait for the reset
                 FEATURES.auto_resume()
+            _retry_api_errors()
             chief.refresh_health()                      # model profiles' servers: probed here, outside any lock
             FEATURES.start_queued()                     # phases waiting for a model profile's free slot (e.g. one local Qwen)
             FEATURES.release_held()                     # dependent parts whose earlier parts are ready start now

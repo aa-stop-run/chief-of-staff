@@ -41,6 +41,7 @@ import accountlink
 import accounts
 import accountstate
 import archify
+import apierror
 import atomicio
 import control
 import finish
@@ -923,13 +924,18 @@ def sessions():
     return sessions_checked() or []
 
 
+def has_background_work(s: dict) -> bool:
+    """Has this session's main thread stopped while a background sub-agent it started still runs? (`session_state` calls it `idle`.)"""
+    return s.get("state") in BUSY and s.get("status") == "idle"
+
+
 def session_state(s: dict) -> str:
     """The state of a background session as the Chief understands it. Claude Code can report `state: working` for a session whose main
     thread has stopped (`status: idle`) because a background sub-agent it started is still running: the worker's result is already
     written, and waiting for the sub-agent would hold the request for as long as it lives. That is `idle` here, which is what a
     session left open after its work is. A session without a `state` falls back to its `status`."""
     st = s.get("state")
-    if st in BUSY and s.get("status") == "idle":
+    if has_background_work(s):
         return "idle"
     return st if st is not None else {"busy": "working", "idle": "idle"}.get(s.get("status"), "finished")
 
@@ -1119,6 +1125,15 @@ def worker_limit(worker_id: str):
     """The usage-limit notice currently stopping a worker (read from the end of its Claude Code log), or None."""
     w = next((x for x in load_workers() if x.get("id") == worker_id), None)
     return _NOTICES.notice(usage.find_transcript(worker_id, w.get("cwd", ""))) if w else None
+
+
+_API_ERRORS = planusage.NoticeCache(apierror.tail_error)
+
+
+def worker_api_error(worker_id: str):
+    """The API error a worker's session stopped at (`apierror.tail_error`, read from the end of its Claude Code log), or None."""
+    w = next((x for x in load_workers() if x.get("id") == worker_id), None)
+    return _API_ERRORS.notice(usage.find_transcript(worker_id, w.get("cwd", ""))) if w else None
 
 
 _LAST_WORDS = workerlog.LastMessages()

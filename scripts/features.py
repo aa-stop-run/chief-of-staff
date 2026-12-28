@@ -34,6 +34,7 @@ import prompts_pt
 import pipelines_store
 import prompts_qa
 import splitplan
+from api_retry import ApiRetryFlow
 from junction_flow import JunctionFlow
 from feature_checks import (AWAITING, CANCELLED, CHECK_EVENTS, CONCEPT_REVIEW, DONE, FAILED, GATE_REASONS, PLAN_REVIEW, SUBCHECK_OF, SUBCHECKS, WORKING,  # noqa: F401,E501
                            CheckFlow, COMMIT_TYPES, FeatureError, _now, _slug, commit_message)  # noqa: F401
@@ -155,12 +156,12 @@ def _queue_key(q: dict) -> tuple:
     return (q.get("since") or "", q.get("seq") or 0)
 
 
-class Features(CheckFlow, JunctionFlow):
+class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
     def __init__(self, root, launcher, is_active, grace_s: int = 0, is_busy=None, on_release=None,
                  auto_review: bool = False, committer=None, publisher=None, note_lang: str = "English", has_vault: bool = True,
                  session=None, on_launch=None, limit=None, route=None, tools=None, route_step=None, tools_for_step=None,
                  live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, resolve=None, installable=None,
-                 junctions=None, tests_entry=None, accounts=None):
+                 junctions=None, tests_entry=None, accounts=None, api_error=None, asking=None, background=None):
         """is_active: the worker session exists; is_busy: it is really working (defaults to is_active).
 
         A worker may finish the phase and keep the session open waiting for input: active, but not busy."""
@@ -194,6 +195,9 @@ class Features(CheckFlow, JunctionFlow):
         self._junctions = junctions      # junction.Junctions: tests the junction before «Integrate»; None = integrate without it (the demo)
         self._tests_entry = tests_entry or (lambda project: ({}, ""))    # tests_entry(project name) -> (its test command, why it is invalid)
         self._accounts = accounts        # .other(worker_id) -> a free account's name or None, .lost_login(worker_id), .end(worker_id) -> ended?
+        self._api_error = api_error      # api_error(worker_id) -> the API error its session stopped at (apierror.tail_error), or None
+        self._asking = asking or (lambda wid: False)   # asking(worker_id) -> does it wait for the user's answer or permission?
+        self._background = background or (lambda wid: False)   # background(worker_id) -> idle, but does a sub-agent it started still run?
         self._lock = threading.RLock()
 
     # ---- persistence ----
@@ -240,15 +244,19 @@ class Features(CheckFlow, JunctionFlow):
             return fs
 
     def _refresh(self, fs: list) -> bool:
-        changed = False
+        changed = self._note_api_errors(fs)       # first: a phase that waits to start again has not failed
         for f in fs:
             if self._settle_qa(f):
                 changed = True
+            if f.get("api_wait"):
+                continue
             if f["status"] not in (WORKING, FAILED) or (f["status"] == WORKING and (self._recent(f) or f.get("queued"))):
                 continue
             if f["status"] == FAILED and not self._live_known():
                 continue            # the sessions cannot be listed right now: «active» would be a guess, and the request would flip
             new = self._settle(f)
+            if new == WORKING and f["status"] == FAILED and (f.get("api_error") or {}).get("worker") == f["worker_id"]:
+                continue            # it failed at an API error: a session still open does not make it «working» again
             if new != f["status"]:
                 f["status"] = new
                 self._log(f, {AWAITING: "finished", FAILED: "failed", WORKING: "worker still active"}[new], f["stage"])
@@ -256,6 +264,7 @@ class Features(CheckFlow, JunctionFlow):
                 if new == AWAITING:
                     f.pop("limit_resumes", None)                    # the phase is done: a later limit is a new episode
                     f.pop("login_restarts", None)
+                    self._forget_api_error(f)
                 if new == AWAITING and self._auto_review:
                     self._advance(fs, f)
         return changed
@@ -317,6 +326,8 @@ class Features(CheckFlow, JunctionFlow):
 
     def _start_again(self, fs: list, f: dict) -> bool:
         """The phase (or the check) that was running, from the start and with the same instructions."""
+        f.pop("api_wait", None)
+        f.pop("api_error", None)
         try:
             if self._checking(f):
                 self._start_subcheck(fs, f, self._checking(f))
@@ -351,7 +362,7 @@ class Features(CheckFlow, JunctionFlow):
         if not wid or f["status"] not in (WORKING, FAILED) or f.get("queued") or f.get("switched_from") == wid:
             return ""
         why = "limit" if f.get("paused") and self._limit and self._limit(wid) else \
-            "login" if f["status"] == WORKING and self._accounts.lost_login(wid) else ""
+            "login" if (f["status"] == WORKING or (f.get("api_error") or {}).get("worker") == wid) and self._accounts.lost_login(wid) else ""
         if not why or (why == "login" and f.get("login_restarts", 0) >= MAX_LIMIT_RESUMES):
             return ""
         risky = (self._stage_step(f) or {}).get("mode") in pipelines.RISKY_MODES and not self._checking(f)
@@ -726,11 +737,14 @@ class Features(CheckFlow, JunctionFlow):
     def _settle(self, f: dict) -> str:
         """The phase's real state: artifact written and worker stopped = waiting for a decision."""
         wid = f["worker_id"]
-        name = SUBCHECKS[self._checking(f)]["artifact"] if self._checking(f) else ARTIFACT[f["stage"]]
-        has = (self._dir(f["id"]) / name).is_file()
-        if has and not self._is_busy(wid):
+        if self._has_result(f) and not self._is_busy(wid):
             return AWAITING
         return WORKING if self._is_active(wid) else FAILED
+
+    def _has_result(self, f: dict) -> bool:
+        """Has the file of the phase (or of the check that is running) been written?"""
+        name = SUBCHECKS[self._checking(f)]["artifact"] if self._checking(f) else ARTIFACT[f["stage"]]
+        return (self._dir(f["id"]) / name).is_file()
 
     def _recent(self, f: dict) -> bool:
         if not self._grace or not f["history"]:
@@ -774,21 +788,23 @@ class Features(CheckFlow, JunctionFlow):
         return out
 
     def _settle_qa(self, f: dict) -> bool:
-        """Moves a question whose worker has stopped to answered (the answer file exists) or failed (it does not)."""
+        """Moves a question whose worker has stopped to answered (the answer file exists) or failed (it does not); one that stopped at
+        a temporary API error waits to be asked again (`retry_api_errors`)."""
         changed = False
         for e in f.get("qa", []):
-            if e["status"] != "working":
+            if e["status"] != "working" or not self._live_known():
                 continue
-            wid = e["worker_id"]
-            if self._answer_file(f["id"], e["n"]).is_file() and not self._is_busy(wid):
+            wid, waited = e["worker_id"], e.get("api_wait")
+            if self._is_busy(wid):
+                e.pop("api_wait", None)
+            elif self._answer_file(f["id"], e["n"]).is_file():
                 e["status"] = "answered"
+                e.pop("api_wait", None)
                 self._release(wid)
-            elif not self._is_busy(wid) and not self._grace_left(e["at"]):
+            elif not self._grace_left(e.get("launched") or e["at"]) and not self._note_question_error(e):
                 e["status"] = "failed"          # stopped, idle or waiting for input, and no answer: it will not come
                 self._release(wid)
-            else:
-                continue
-            changed = True
+            changed = changed or e["status"] != "working" or e.get("api_wait") != waited
         return changed
 
     def _grace_left(self, at: str) -> bool:
@@ -827,18 +843,22 @@ class Features(CheckFlow, JunctionFlow):
             if any(e["status"] == "working" for e in f.get("qa", [])):
                 raise FeatureError("the previous question is still being answered")
             n = max((e["n"] for e in f.get("qa", [])), default=0) + 1
-            d = self._dir(fid)
-            (d / QA_DIR).mkdir(parents=True, exist_ok=True)
             try:
-                w = self._spawn(f, "qa", self._qa_task(f, n, question), [str(d)], f"{_slug(f['title'])[:24].strip('-')}-q{n}")
+                w = self._launch_question(f, n, question)
             except Exception as e:
                 raise FeatureError(f"could not launch the worker: {e}") from e
-            self._tag(w, f, "qa")
             entry = {"n": n, "q": question, "at": _now(), "worker_id": w["id"], "worker_name": w.get("name", ""),
                      "status": "working"}
             f.setdefault("qa", []).append(entry)
             self._save(fs)
             return entry
+
+    def _launch_question(self, f: dict, n: int, question: str) -> dict:
+        d = self._dir(f["id"])
+        (d / QA_DIR).mkdir(parents=True, exist_ok=True)
+        w = self._spawn(f, "qa", self._qa_task(f, n, question), [str(d)], f"{_slug(f['title'])[:24].strip('-')}-q{n}")
+        self._tag(w, f, "qa")
+        return w
 
     # ---- actions ----
     def create(self, project: str, title: str, desc: str, model, lang: str = "en", kind: str = "feature",
@@ -1073,6 +1093,8 @@ class Features(CheckFlow, JunctionFlow):
             fs = self._load()
             f = self._get(fs, fid)
             self._need(f, FAILED)
+            self._close_unsafe(f)
+            self._forget_api_error(f)
             f.pop("limit_resumes", None)                            # the user's own restart: automatic restarts may run again
             f.pop("login_restarts", None)
             f.pop("limit_gave_up", None)
@@ -1114,11 +1136,13 @@ class Features(CheckFlow, JunctionFlow):
             f["status"] = CANCELLED
             f.pop("held", None)
             f.pop("queued", None)
+            f.pop("api_wait", None)
             f["closed"] = self._closed()
             self._log(f, "cancelled", f["stage"])
             for e in f.get("qa", []):             # a question still being answered stops with its request
                 if e["status"] == "working":
                     e["status"] = "failed"
+                    e.pop("api_wait", None)
                     self._release(e["worker_id"])
             self._save(fs)
             self._release(f["worker_id"])
@@ -1182,6 +1206,7 @@ class Features(CheckFlow, JunctionFlow):
                 if before["phase_models"] is None:
                     f.pop("phase_models", None)
                 raise
+            self._forget_api_error(f)
             self._save(fs)
             return f
 
@@ -1405,7 +1430,7 @@ class Features(CheckFlow, JunctionFlow):
                and _queue_key(g["queued"]) < mine for g in fs):
             return True                                                    # first come, first served
         busy = sum(1 for g in fs if g is not f and g["status"] == WORKING and not g.get("queued") and not g.get("paused")
-                   and g.get("profile") == model)          # a request sitting at a usage limit uses nothing
+                   and not g.get("api_wait") and g.get("profile") == model)   # one stopped by a limit or an API error uses nothing
         return busy >= cap
 
     def _resolve_model(self, f: dict, model, cfg=None, up=None) -> tuple:
