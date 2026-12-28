@@ -220,19 +220,24 @@ def answer(folder, rid, body: dict, wait_s: float = 6.0) -> None:
     raise ValueError("the worker did not take the answer: answer it in its terminal, or stop it")
 
 
-def plugin(state) -> Path:
-    """The folder of the plugin every worker is launched with, written when missing or out of date."""
-    folder = Path(state) / "worker-plugin"
-    command = f'"{Path(sys.executable).as_posix()}" "{Path(__file__).resolve().as_posix()}" "{(Path(state) / "asks").as_posix()}"'
-    files = {folder / ".claude-plugin" / "plugin.json": {"name": "chief-worker", "version": "1.0.0", "description": "Asks the user on the Chief's dashboard"},
-             folder / "hooks" / "hooks.json": {"hooks": {"PermissionRequest": [{"matcher": "*", "hooks": [
-                 {"type": "command", "command": command, "timeout": HOOK_TIMEOUT_S}]}]}}}
+def write_plugin(folder, name: str, description: str, hooks: dict) -> Path:
+    """A Claude Code plugin that only carries `hooks` ({event: [...]}), written when missing or out of date; its folder."""
+    folder = Path(folder)
+    files = {folder / ".claude-plugin" / "plugin.json": {"name": name, "version": "1.0.0", "description": description},
+             folder / "hooks" / "hooks.json": {"hooks": hooks}}
     for path, data in files.items():
         text = json.dumps(data, indent=1)
         if not path.is_file() or path.read_text(encoding="utf-8") != text:
             path.parent.mkdir(parents=True, exist_ok=True)
             atomicio.write_text(path, text)
     return folder
+
+
+def plugin(state) -> Path:
+    """The folder of the plugin every worker is launched with, written when missing or out of date."""
+    command = f'"{Path(sys.executable).as_posix()}" "{Path(__file__).resolve().as_posix()}" "{(Path(state) / "asks").as_posix()}"'
+    return write_plugin(Path(state) / "worker-plugin", "chief-worker", "Asks the user on the Chief's dashboard",
+                        {"PermissionRequest": [{"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": HOOK_TIMEOUT_S}]}]})
 
 
 def _calls(path, tool: str, inp: dict) -> tuple:

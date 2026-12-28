@@ -12,6 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import chief  # noqa: E402
+import profiles as generated  # noqa: E402  (`profiles` is the fixture)
 import usage  # noqa: E402
 from features import WORKING, Features  # noqa: E402
 from test_auto_review import REVIEW_OK, Fake, finish_stage  # noqa: E402
@@ -88,18 +89,34 @@ def test_a_profile_launches_with_its_settings_file_and_no_model_flag(profiles):
     assert cmd.index("--settings") < cmd.index("--")                      # never after the prompt separator
 
 
-def test_a_profile_worker_gets_no_second_settings_flag(profiles):
+def values(cmd, flag):
+    opts = cmd[:cmd.index("--")]
+    return [opts[i + 1] for i, c in enumerate(opts) if c == flag]
+
+
+def both_plugins():
+    return [str(chief.STATE / "worker-plugin"), str(chief.STATE / "testslot-plugin")]
+
+
+@pytest.mark.parametrize("kind", ["hand", "generated"])
+def test_a_profile_worker_is_guarded_and_keeps_one_settings_flag(profiles, kind):
     """A second `--settings` makes Claude Code drop the profile's endpoint and run on the Anthropic login (seen on the server,
-    2026-12-11: every «qwen» worker ran on Opus). So a profile worker gets only its own file, without the test-slot guard."""
-    _, settings = profiles
+    2026-12-11: every «qwen» worker ran on Opus). So the test-slot guard travels in a plugin and the profile's file stays the only one."""
+    set_, settings = profiles
+    if kind == "generated":
+        settings = generated.path_of("qwen")
+        set_({"qwen": {"settings": str(settings), "api": {"base_url": "http://pc:4000", "model": "m", "small_model": "", "context": 131072, "key_command": ""}}})
+        assert generated.rules.is_generated("qwen", chief.CFG["model_profiles"]["qwen"], chief.HOME)
     _, cmd, _ = chief.build_command(P, "task", "auto", "qwen", (), "x")
-    assert [cmd[i + 1] for i, c in enumerate(cmd) if c == "--settings"] == [str(settings)]
+    assert values(cmd, "--settings") == [str(settings)] and values(cmd, "--plugin-dir") == both_plugins()
+    assert "--model" not in cmd
 
 
-def test_any_other_model_is_unchanged(profiles):
-    _, cmd, _ = chief.build_command(P, "task", "auto", "opus", (), "x")
-    settings = [cmd[i + 1] for i, c in enumerate(cmd) if c == "--settings"]
-    assert cmd[cmd.index("--model") + 1] == "opus" and settings == [chief.testslot_hook()]    # only the test-slot guard
+@pytest.mark.parametrize("model", ["opus", None])
+def test_a_worker_without_a_profile_is_guarded_and_gets_no_settings_flag(profiles, model):
+    _, cmd, _ = chief.build_command(P, "task", "auto", model, (), "x")
+    assert values(cmd, "--settings") == [] and values(cmd, "--plugin-dir") == both_plugins()
+    assert values(cmd, "--model") == ([model] if model else [])
 
 
 def test_launch_refuses_a_profile_whose_settings_file_is_missing(profiles, monkeypatch, tmp_path):
