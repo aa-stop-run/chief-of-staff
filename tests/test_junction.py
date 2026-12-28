@@ -26,6 +26,9 @@ def py(code: str) -> list:
 
 
 def alive(pid: int) -> bool:
+    if os.name == "nt":
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"], capture_output=True, text=True, errors="replace").stdout
+        return f'"{pid}"' in out
     return procs.process_start(pid) is not None if sys.platform.startswith("linux") else False
 
 
