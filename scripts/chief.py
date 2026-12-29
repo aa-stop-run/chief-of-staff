@@ -1054,6 +1054,8 @@ def doctor_checks() -> list:
         add("warn", "Vault", f"{CFG['vault']} (folder not found)", "Fix the path in Settings, or leave it empty to work without a vault.")
     out += accounts_checks()
     _doctor_installs(add)
+    if worker_settings_problems():
+        add("warn", "Worker settings", "not used: " + ", ".join(worker_settings_problems()), "In projects.json, `worker_settings` takes: " + ", ".join(WORKER_SETTINGS))
     return out
 
 
@@ -1430,6 +1432,24 @@ def testslot_hook() -> str:
     return json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": testslot_wrapper() + " guard"}]}]}})
 
 
+# What `worker_settings` in projects.json may hold: only what a worker LOADS when it starts. Never permissions, hooks or the environment.
+WORKER_SETTINGS = {"claudeMdExcludes": list, "enabledPlugins": dict, "syncClaudeAiSkills": bool, "disableBundledSkills": bool}
+
+
+def worker_settings() -> dict:
+    """Claude Code settings for the project workers alone (the user's own sessions and the vault jobs keep theirs). Anything else is left out."""
+    got = CFG.get("worker_settings")
+    return {k: v for k, v in got.items() if isinstance(v, WORKER_SETTINGS.get(k, ()))} if isinstance(got, dict) else {}
+
+
+def worker_settings_problems() -> list:
+    """The names in `worker_settings` that are not used, for `doctor`."""
+    got = CFG.get("worker_settings")
+    if got is None:
+        return []
+    return sorted(set(got) - set(worker_settings())) if isinstance(got, dict) else ["worker_settings"]
+
+
 def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, effort=None, allow=(), deny=()):
     base = slug(label)[:40].strip("-") if label else ""
     prefix = base or f"cos-{p['slug']}"
@@ -1451,9 +1471,11 @@ def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, e
         cmd += ["--settings", profile["settings"]]
     elif model:
         cmd += ["--model", model]
-    if not profile and not _tool_list(list(allow)):   # a phase given its own commands (publish, promote) runs them without the guard;
-        # a profile worker neither: a second --settings makes Claude Code drop the profile's endpoint (and run on the Anthropic login)
-        cmd += ["--settings", testslot_hook()]
+    if not profile:    # a second --settings makes Claude Code drop the profile's endpoint (and run on the Anthropic login), so it is always ONE
+        # a phase given its own commands (publish, promote) runs them without the guard
+        settings = {**worker_settings(), **({} if _tool_list(list(allow)) else json.loads(testslot_hook()))}
+        if settings:
+            cmd += ["--settings", json.dumps(settings)]
     if effort in EFFORTS:
         cmd += ["--effort", effort]
     allow = _tool_list(list(allow))
