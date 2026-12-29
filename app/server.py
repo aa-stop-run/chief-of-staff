@@ -132,7 +132,7 @@ FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_
                     route=chief.route, tools=chief.tools_for, live_known=lambda: _live["map"] is not None,
                     route_step=chief.route_step, tools_for_step=chief.tools_for_step,
                     cleaner=lambda *a: chief.cleanup_request(*a), integrator=lambda *a: _integrate(*a), pipeline_home=lambda: chief.HOME,
-                    slots=chief.profile_slots, polish=chief.review_polish, resolve=chief.resolve_profile,
+                    slots=chief.profile_slots, polish=chief.review_polish, polish_checks=chief.validation_polish, resume=None if DEMO else chief.resume_worker, resolve=chief.resolve_profile,
                     installable=lambda path: _installable(path),
                     junctions=JUNCTIONS, tests_entry=lambda name: junction.read_entry(chief.HOME, name),
                     accounts=SimpleNamespace(other=chief.other_account, lost_login=chief.login_lost, end=chief.end_worker))

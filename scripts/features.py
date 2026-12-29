@@ -159,7 +159,7 @@ class Features(CheckFlow, JunctionFlow):
     def __init__(self, root, launcher, is_active, grace_s: int = 0, is_busy=None, on_release=None,
                  auto_review: bool = False, committer=None, publisher=None, note_lang: str = "English", has_vault: bool = True,
                  session=None, on_launch=None, limit=None, route=None, tools=None, route_step=None, tools_for_step=None,
-                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, resolve=None, installable=None,
+                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, polish_checks=None, resume=None, resolve=None, installable=None,
                  junctions=None, tests_entry=None, accounts=None):
         """is_active: the worker session exists; is_busy: it is really working (defaults to is_active).
 
@@ -179,6 +179,8 @@ class Features(CheckFlow, JunctionFlow):
         self._tools = tools              # tools(kind, stage) -> (allow, deny): narrow permission rules for the phases that run git commands
         self._route = route              # route(phase, request_model) -> (model, effort): which model and effort a phase runs with
         self._route_step = route_step    # route_step(step, request_model, kind) -> (model, effort); wins over `route` when given
+        self._polish_checks = polish_checks or polish   # the same for the validations of the concept and the plan
+        self._resume = resume            # resume(worker_id, project, prompt, model, dirs, ...) -> worker or None: go on in the same session
         self._polish = polish            # polish() -> (severity, rounds) or None: review findings that still go back before you decide
         self._slots = slots              # slots(model) -> how many workers of that model may run at once (a model profile), or None
         self._resolve = resolve          # resolve(model) -> (model to launch, profiles skipped as down); "" = Anthropic
@@ -273,6 +275,8 @@ class Features(CheckFlow, JunctionFlow):
                 continue
             if f.get("limit_gave_up") and f["limit_gave_up"] == f.get("worker_id"):
                 continue                                   # its log still shows the notice: the request already gave up on it
+            if self._just_continued(f):
+                continue                                   # its log may still end at the notice it has just gone on from
             n = self._limit(f.get("worker_id", ""))
             if n and n.get("resume_at"):
                 new = {"until": n["resume_at"], "kind": n.get("kind", "session"), "auto": bool(n.get("auto"))}
@@ -315,9 +319,39 @@ class Features(CheckFlow, JunctionFlow):
                 self._save(fs)
         return restarted
 
-    def _start_again(self, fs: list, f: dict) -> bool:
-        """The phase (or the check) that was running, from the start and with the same instructions."""
+    def _just_continued(self, f: dict) -> bool:
+        return f.get("continued") == f.get("worker_id") and self._recent(f)
+
+    def _continue(self, f: dict) -> bool:
+        """Go on in the session a limit cut, keeping what it had read and done. False: it cannot (no work in it yet, another model or
+        effort now, a session that may still be alive): the phase starts again."""
+        if not self._resume or f.get("queued") or not f.get("worker_id"):
+            return False
+        phase = self._checking(f) or f["stage"]
+        routed, effort = self._route_for(f, phase)
+        model, skipped = self._resolve_model(f, routed)
+        if model is False or skipped:
+            return False
         try:
+            w = self._resume(f["worker_id"], f["project"], self._prompts(f).RESUMED, model or None, [str(self._dir(f["id"]))],
+                             **self._launch_rules(f, phase, effort))
+        except Exception as e:  # noqa: BLE001 - going on is a saving: without it the phase starts again as it always did
+            _warn(f"could not continue worker {f['worker_id']}: {e}")
+            return False
+        if not w:
+            return False
+        f.pop("switched_from", None)                     # the same session on another account: its next limit may move it again
+        f.update(status=WORKING, worker_id=w["id"], worker_name=w.get("name", ""), continued=w["id"])
+        self._tag(w, f, phase)
+        self._log(f, "worker continued", f["stage"], w.get("name", ""))
+        return True
+
+    def _start_again(self, fs: list, f: dict) -> bool:
+        """The phase (or the check) that was running: in the same session when it can go on, else from the start with the same
+        instructions."""
+        try:
+            if self._continue(f):
+                return True
             if self._checking(f):
                 self._start_subcheck(fs, f, self._checking(f))
             else:
@@ -348,7 +382,7 @@ class Features(CheckFlow, JunctionFlow):
     def _stopped_by_account(self, f: dict) -> str:
         """"limit" or "login" when the request's worker stopped for that and its phase may go on in another account, else ""."""
         wid = f.get("worker_id", "")
-        if not wid or f["status"] not in (WORKING, FAILED) or f.get("queued") or f.get("switched_from") == wid:
+        if not wid or f["status"] not in (WORKING, FAILED) or f.get("queued") or f.get("switched_from") == wid or self._just_continued(f):
             return ""
         why = "limit" if f.get("paused") and self._limit and self._limit(wid) else \
             "login" if f["status"] == WORKING and self._accounts.lost_login(wid) else ""
@@ -1567,15 +1601,9 @@ class Features(CheckFlow, JunctionFlow):
                 self._save(fs)
         return started
 
-    def _spawn(self, f: dict, phase: str, task: str, extra_dirs: list, label: str, model=_ROUTE) -> dict:
-        """Launch the worker for one phase of a request with the model and effort the routing gives that phase. `model`: the one
-        the caller already resolved; by default the phase is routed and resolved here («Ask the worker»)."""
+    def _launch_rules(self, f: dict, phase: str, effort) -> dict:
+        """The effort and the permission rules one phase of a request is launched with."""
         step = None if phase == "qa" else self._step_by_phase(f, phase)
-        routed, effort = self._route_for(f, phase)
-        if model is _ROUTE:
-            model, skipped = self._resolve_model(f, routed)
-            if model is False:
-                raise RuntimeError(f"{', '.join(skipped)} unavailable and Anthropic is not a fallback: try again later")
         extra = {"effort": effort} if effort else {}
         kind = f.get("kind", "feature")
         if self._tools_for_step and step:
@@ -1586,8 +1614,18 @@ class Features(CheckFlow, JunctionFlow):
             extra["allow"] = list(allow)
         if deny:
             extra["deny"] = list(deny)
+        return extra
+
+    def _spawn(self, f: dict, phase: str, task: str, extra_dirs: list, label: str, model=_ROUTE) -> dict:
+        """Launch the worker for one phase of a request with the model and effort the routing gives that phase. `model`: the one
+        the caller already resolved; by default the phase is routed and resolved here («Ask the worker»)."""
+        routed, effort = self._route_for(f, phase)
+        if model is _ROUTE:
+            model, skipped = self._resolve_model(f, routed)
+            if model is False:
+                raise RuntimeError(f"{', '.join(skipped)} unavailable and Anthropic is not a fallback: try again later")
         try:
-            w = self._launch(f["project"], task, model or None, extra_dirs, label=label, **extra)
+            w = self._launch(f["project"], task, model or None, extra_dirs, label=label, **self._launch_rules(f, phase, effort))
         except SystemExit as e:           # a launcher must never end the server's thread: it is a failed launch like any other
             raise RuntimeError(str(e) or "the launcher exited") from e
         if phase != "qa":                     # the request's own worker (any start path) holds the profile's slot, or none
