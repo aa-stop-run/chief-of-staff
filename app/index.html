@@ -1359,6 +1359,7 @@ const PT = {
   "Answer to your doubts":"Resposta às tuas dúvidas",
   "History":"Histórico",
   "worker launched":"worker lançado",
+  "worker continued":"worker retomado na mesma sessão",
   "finished":"terminou",
   "failed":"falhou",
   "worker still active":"worker ainda ativo",
@@ -1656,6 +1657,7 @@ const PT = {
   "also the report of an analysis, the local commit of «Publish» and the regression of a release":"também o relatório de uma análise, o commit local do «Publicar» e a regressão da passagem a produção",
   "also the check of an analysis, the publication and the promotion":"também a verificação de uma análise, a publicação e a promoção",
   "«Ask the worker»; the model chosen on the card for the current phase wins":"«Perguntar ao worker»; o modelo escolhido no cartão para a fase atual ganha",
+  "the drafts of the inbox promoted to the notes":"os rascunhos da inbox promovidos para as notas",
   "the vault check and the names of the links in the vault map":"a verificação do vault e os nomes das ligações no mapa do vault",
   "{n} waiting phase(s) may change model; {m}: not checked yet":"{n} fase(s) em espera podem mudar de modelo; {m}: a verificar",
   "and may start on Anthropic":"e podem arrancar na Anthropic",
@@ -1687,6 +1689,7 @@ const PT = {
   "Save ({n})":"Guardar ({n})",
   "Discard changes":"Descartar alterações",
   "Vault check":"Verificação do vault",
+  "Vault curation":"Curadoria do vault",
   "Diagrams and analysis":"Diagramas e análise","Code analysis":"Análise de código","made by the Chief, kept outside the repo":"feito pelo Chief, guardado fora do repo",
   "Cited files unchanged · {n} commit(s) since":"Ficheiros citados sem alterações · {n} commit(s) desde então",
   "{n} cited file(s) changed · {m} commit(s) since":"{n} ficheiro(s) citado(s) mudaram · {m} commit(s) desde então",
@@ -2115,8 +2118,9 @@ function mdWarn(w,tt){
     :w.effect==="refuse"?tt("questions are refused until a server answers"):tt("these phases wait until a server answers");
   return off+": "+then;
 }
+const MD_VAULT=["sanitize","curation"];   // the jobs of the vault: no request, never a model profile
 function mdDefault(phase,what,tt){
-  if(phase==="sanitize"||what==="effort"&&phase==="qa")return tt("Claude Code's");
+  if(MD_VAULT.includes(phase)||what==="effort"&&phase==="qa")return tt("Claude Code's");
   if(what==="effort")return tt("the pipeline's, else Claude Code's");
   return phase==="qa"?tt("the request's model, else sonnet"):tt("the request's model, else Claude Code's");
 }
@@ -2126,7 +2130,7 @@ function mdCovers(phase,tt){
     build:tt("also the report of an analysis, the local commit of «Publish» and the regression of a release"),
     review:tt("also the check of an analysis, the publication and the promotion"),
     qa:tt("«Ask the worker»; the model chosen on the card for the current phase wins"),
-    sanitize:tt("the vault check and the names of the links in the vault map")}[phase]||"";
+    sanitize:tt("the vault check and the names of the links in the vault map"),curation:tt("the drafts of the inbox promoted to the notes")}[phase]||"";
 }
 function mdConfirm(c,tt){
   return c.to.map(x=>{
@@ -2162,7 +2166,7 @@ function mdNotes(x,now,tt){
     +(now.model&&x.warn?`<p class="mdnote mdwarn">${esc(mdWarn(x.warn,tt))}</p>`:"");
 }
 function mdRowHtml(view,d,r,tt,nm){
-  const line=nm.phase(r.phase),all=r.phase==="sanitize"?view.models:[...view.models,...view.profiles],def=w=>tt("Default")+" · "+mdDefault(r.phase,w,tt);
+  const line=nm.phase(r.phase),all=MD_VAULT.includes(r.phase)?view.models:[...view.models,...view.profiles],def=w=>tt("Default")+" · "+mdDefault(r.phase,w,tt);
   return `<div class="mdrow${r.changed?" chg":""}"><div class="mdn"><b>${esc(line)}</b><span class="m">${esc(mdCovers(r.phase,tt))}</span></div>`
     +mdMenu("pm",r.phase,r.now,{title:tt("Model"),line,names:all,def:def("model"),follow:r.phase==="qa"?tt("The model of the request"):""})
     +mdMenu("pe",r.phase,r.nowEffort,{title:tt("Effort"),line,names:view.efforts,def:def("effort")})
@@ -4304,7 +4308,7 @@ function planSet(pl){
     <p class="m">${tt("A worker stopped by a limit is restarted after the limit resets (at most 3 times per request), unless Claude Code continues by itself.")}</p>`;
 }
 // ---- Settings → «Models» (pure parts in the `// <models>` region)
-const MD_NAMES={kind:k=>KIND_LABEL[k]||k,phase:(p,k)=>k?PHASE_NAME(k,p):p==="sanitize"?tt("Vault check"):tt(PHASE_LABEL[p]||p)};
+const MD_NAMES={kind:k=>KIND_LABEL[k]||k,phase:(p,k)=>k?PHASE_NAME(k,p):p==="sanitize"?tt("Vault check"):p==="curation"?tt("Vault curation"):tt(PHASE_LABEL[p]||p)};
 function renderModels(){
   const box=$("setModels");if(!box||!SET||!SET.models)return;
   const a=box.contains(document.activeElement)?document.activeElement:null,same=e=>JSON.stringify({...e.dataset}),was=a&&same(a);

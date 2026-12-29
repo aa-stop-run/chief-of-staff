@@ -85,9 +85,17 @@ class AccountState:
         except OSError:
             return None
 
-    def _expired(self, account: dict, logs: list) -> bool:
+    def _expired(self, account: dict, logs: list, left: list = ()) -> bool:
         changed = self._login_changed(account)
-        return changed is not None and any(at and at > changed for at in map(self._lost.notice, logs))
+        seen = [*map(self._lost.notice, logs), *(datetime.fromisoformat(x["login_at"]) for x in left if x.get("login_at"))]
+        return changed is not None and any(at and at > changed for at in seen)
+
+    def stopped_by(self, w: dict) -> dict:
+        """What stopped a worker, as its log shows it now: {"notice": the limit} or {"login_at": when}, {} for neither. A session that
+        goes on in another account keeps this on its record (`left`), because its log moves on and the account it left is still stopped."""
+        path = self._transcript(w)
+        notice, lost = self._notices.notice(path), self._lost.notice(path)
+        return {"notice": notice} if notice else {"login_at": lost.isoformat()} if lost else {}
 
     def lost_login(self, worker_id: str) -> bool:
         """Did this worker stop because its account's login had expired?"""
@@ -103,14 +111,17 @@ class AccountState:
             names = [a["name"] for a in accs]
             if not fresh and self._state and time.monotonic() - self._state[0] < STATE_TTL_S and [s["name"] for s in self._state[1]] == names:
                 return self._state[1]
-            now, logs = datetime.now(), {n: [] for n in names}
+            now, logs, left = datetime.now(), {n: [] for n in names}, {n: [] for n in names}
             for w in self._recent(now):
                 path = self._transcript(w)
                 if path:
                     logs[self.named(w.get("account"))["name"]].append(path)
+                for x in w.get("left") or []:
+                    left.get(x.get("account"), []).append(x)
             out = [{"name": a["name"],
-                    "blocked_until": accounts.blocked_until(self._view(a["name"]), [self._notices.notice(p) for p in logs[a["name"]]], now),
-                    "logged_out": self._asked_logged_out(a) or self._expired(a, logs[a["name"]])} for a in accs]
+                    "blocked_until": accounts.blocked_until(self._view(a["name"]), [*(self._notices.notice(p) for p in logs[a["name"]]),
+                                                                                    *(x["notice"] for x in left[a["name"]] if x.get("notice"))], now),
+                    "logged_out": self._asked_logged_out(a) or self._expired(a, logs[a["name"]], left[a["name"]])} for a in accs]
             self._state = (time.monotonic(), out)
             return out
 

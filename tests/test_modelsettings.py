@@ -143,7 +143,7 @@ def test_the_pairs_are_the_phases_each_kind_really_has(env):
     got = ms.pairs()
     assert ("feature", "build") in got and ("fix", "spec") in got and ("release", "plan") in got and ("ship", "review") in got
     assert ("fix", "concept") not in got and ("analysis", "plan") not in got and len(got) == len(set(got))
-    assert not [p for p in got if p[1] in ("qa", "sanitize")]
+    assert not [p for p in got if p[1] in ("qa", *ms.VAULT_JOBS)]
 
 
 @pytest.mark.with_concept
@@ -152,7 +152,7 @@ def test_the_pairs_include_the_concept(env):
 
 
 def test_the_rows_come_in_order_and_the_vault_check_only_with_a_vault(env, monkeypatch, tmp_path):
-    assert [r["phase"] for r in ms.view()["rows"]] == list(ms.PHASES[:-1])
+    assert [r["phase"] for r in ms.view()["rows"]] == [p for p in ms.PHASES if p not in ms.VAULT_JOBS]
     monkeypatch.setattr(chief, "VAULT", tmp_path)
     assert [r["phase"] for r in ms.view()["rows"]] == list(ms.PHASES)
     v = ms.view()
@@ -170,7 +170,7 @@ def test_handwritten_values_are_shown_and_kept(env, monkeypatch, tmp_path):
     assert {r["phase"]: (r["model"], r["model_state"]) for r in v["rows"]} == {
         "concept": ("sonnet", "menu"), "concept-validation": ("", "default"), "spec": ("7", "invalid"), "plan": ("bad name; rm", "invalid"),
         "plan-validation": ("", "default"), "build": ("claude-opus-5-5", "offmenu"), "review": ("", "default"), "qa": ("", "follow"),
-        "sanitize": ("qwen", "noprofile")}
+        "sanitize": ("qwen", "noprofile"), "curation": ("", "default")}
     assert [(r["effort"], r["effort_state"]) for r in v["rows"] if r["phase"] in ("build", "plan", "qa")] == [("high", "ok"), ("turbo", "invalid"), ("", "default")]
     assert [(e["key"], e["kind"], e["phase"], e["model"], e["model_state"]) for e in v["exceptions"]] == [
         ("feature:build", "feature", "build", "", "follow"), ("fix:build", "fix", "build", "gone", "offmenu")]
