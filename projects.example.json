@@ -12,6 +12,7 @@
   "phase_models": {},
   "phase_efforts": {},
   "phase_tools": {},
+  "worker_settings": {},
   "prices": {},
   "resume_after_limit": true
 }
