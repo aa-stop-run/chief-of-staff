@@ -30,7 +30,7 @@ import projcommand
 import testnumbers
 import testslot
 from integrate import _git
-from procs import LINUX, clean_env, end_left, kill_group, owner_alive, process_start
+from procs import LINUX, clean_env, end_left, kill_group, owner_alive, process_start, start_group
 from projectview import redact
 
 TEST_TIMEOUT, MAX_TEST_TIMEOUT = 3600, 7200
@@ -304,11 +304,9 @@ class Junctions:
     def _suite(self, run: _Run, dest: Path) -> "dict | None":
         job, log = run.job, Path(run.job["dir"]) / "junction.log"
         argv = [sys.executable, str(Path(testslot.__file__).resolve()), "--home", str(self.home), "run", "--", *job["command"]]
-        own = {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)} \
-            if os.name == "nt" else {"start_new_session": True}
         with open(log, "wb") as out:
             try:
-                proc = subprocess.Popen(argv, cwd=str(dest), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=clean_env(), **own)
+                proc = start_group(argv, cwd=str(dest), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=clean_env())
             except OSError as e:
                 return {"state": "not-run", "reason": "start", "detail": str(e)[:300]}
         run.pid = proc.pid

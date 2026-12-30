@@ -217,6 +217,12 @@ MEDIUM = ambiguidade ou risco; LOW = estilo.
 Se não houver achados escreve «Nenhum.»
 Termina com [DONE]."""
 
+RESUMED = ("Foste interrompido a meio desta tarefa por um limite de utilização (ou por um login expirado) e já podes continuar. Continua a MESMA "
+           "tarefa a partir de onde estavas: mantêm-se as instruções, os ficheiros, as regras e a mensagem final pedidos no início. Não recomeces nem "
+           "voltes a ler o que já leste. Vê primeiro o que já está escrito ou alterado: a última ação pode ter acontecido sem teres visto o "
+           "resultado, por isso confirma antes de a repetir.")
+PLAN_RESERVATIONS = ("\n\nA validação independente do plano deixou estes achados em aberto, e o utilizador aprovou o plano sem os mandar "
+                     "corrigir. Trata cada um durante a implementação, sem sair do âmbito da spec, ou diz no relatório porque não:\n{findings}")
 CONCEPT_RESERVATIONS = ("\n\nA validação independente do conceito deixou estes achados em aberto, e o utilizador aprovou o conceito sem "
                         "os mandar corrigir. Trata cada um no teu documento (ou regista-o como risco ou como pergunta em aberto):\n{findings}")
 FEEDBACK_CONCEPT = ("A validação independente do conceito (ficheiro {path}) bloqueou-o. Lê-a e corrige o conceito: primeiro os CRITICAL e "

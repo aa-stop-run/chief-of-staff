@@ -140,6 +140,21 @@ def grant(path, cfg_path=None) -> dict:
     raise TrustError("Claude Code's config kept changing: try again")
 
 
+def mirror(paths, src_cfg, dst_cfg) -> list:
+    """Another Claude account has its own list of trusted folders. Give it, of `paths`, exactly what the user already accepted in the first
+    one (`src_cfg`), and nothing else. Returns what was added; a folder never accepted there is left for the user's click."""
+    added = []
+    for path in paths:
+        if is_trusted(path, dst_cfg) or not is_trusted(path, src_cfg):
+            continue
+        key = target(path)
+        low = (lambda t: t.lower()) if os.name == "nt" else (lambda t: t)
+        above = [k for k in _accepted(src_cfg) if low(key).startswith(low(k) + "/")] if repo_root(path) is None else []
+        folder = key if any(_same(key, k) for k in _accepted(src_cfg)) or not above else max(above, key=len)
+        added.append(grant(folder, dst_cfg)["path"])
+    return added
+
+
 def confirm(alerts: "TrustAlerts", path, cfg_path=None) -> dict:
     """The user clicked «Trust this folder»: only a folder a launch was really refused for (and that the Chief manages) is added."""
     key = target(path)

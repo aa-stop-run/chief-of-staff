@@ -149,7 +149,7 @@ def check_command(command, sensitive_dirs, which=None) -> None:
         words = shlex.split(command, posix=not WINDOWS)
     except ValueError:
         words = []
-    program = words[0].strip('"') if words else ""
+    program = words[0].strip("\"'") if words else ""
     if not program:
         raise ValueError(COMMAND_BAD)
     if re.split(r"[\\/]", program)[-1].lower().removesuffix(".exe") in ("echo", "printf"):

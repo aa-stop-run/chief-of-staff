@@ -5,6 +5,7 @@
   python scripts/chief.py costs [--project P] [--json]   # estimated AI cost
   python scripts/chief.py session [end]           # the open work session
   python scripts/chief.py plan                    # plan usage (5-hour, 7-day) and how to connect it
+  python scripts/chief.py accounts [link <name>]  # the Claude accounts, their limits, and sharing one configuration
   python scripts/chief.py home                    # where the application and your data live
   python scripts/chief.py projects
   python scripts/chief.py status [project]
@@ -22,6 +23,7 @@ import http.client
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -35,6 +37,9 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import accountlink
+import accounts
+import accountstate
 import archify
 import atomicio
 import control
@@ -443,21 +448,32 @@ def model_profiles() -> dict:
 REVIEW_SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
 
 
+def _until_clean(key: str, severity: str, rounds: int) -> "tuple | None":
+    """(severity, rounds) of one of the two «until clean» settings of projects.json; None when it is off."""
+    cfg = CFG.get(key)
+    cfg = cfg if isinstance(cfg, dict) else {}
+    sev = str(cfg.get("severity", severity)).strip().upper()
+    if sev in ("OFF", "NONE", ""):
+        return None
+    if sev not in REVIEW_SEVERITIES:
+        sev = severity
+    n = cfg.get("max_rounds", rounds)
+    n = n if isinstance(n, int) and not isinstance(n, bool) else rounds
+    n = min(n, 10)
+    return (sev, n) if n > 0 else None
+
+
+def validation_polish() -> "tuple | None":
+    """`validation_until_clean` in projects.json: which findings of the independent validation of a CONCEPT or a PLAN send it back by
+    themselves, and how many times (default HIGH, 1). The others are shown to the user, who decides, and are told to the next phase."""
+    return _until_clean("validation_until_clean", "HIGH", 1)
+
+
 def review_polish() -> "tuple | None":
     """`review_until_clean` in projects.json: a review that passes but still lists findings at or above `severity` sends them
     back to the implementer by itself, up to `max_rounds` times, before the user is asked (default MEDIUM, 3; at most 10).
     `"severity": "off"` or 0 rounds turns it off."""
-    cfg = CFG.get("review_until_clean")
-    cfg = cfg if isinstance(cfg, dict) else {}
-    sev = str(cfg.get("severity", "MEDIUM")).strip().upper()
-    if sev in ("OFF", "NONE", ""):
-        return None
-    if sev not in REVIEW_SEVERITIES:
-        sev = "MEDIUM"
-    n = cfg.get("max_rounds", 3)
-    n = n if isinstance(n, int) and not isinstance(n, bool) else 3
-    n = min(n, 10)
-    return (sev, n) if n > 0 else None
+    return _until_clean("review_until_clean", "MEDIUM", 3)
 
 
 def profile_slots(model) -> "int | None":
@@ -822,14 +838,100 @@ def inbox_notes():
     return [f for f in d.glob("*.md") if f.name != SCHEMA["readme"]] if d.is_dir() else []
 
 
-def sessions_checked():
-    """Background sessions, or None if claude could not be queried."""
+# ---- the user's Claude accounts (`accounts` in projects.json): every `claude` command runs in the folder of one of them ----
+def _claude(cmd: list, account: "dict | None", utc: bool = False, **kw):
+    """Run a `claude` command on an account. Without accounts nothing is passed: the command inherits the environment, as always.
+    `utc`: the times it prints are in UTC."""
+    own = accounts.env(account, os.environ)
+    if utc:
+        own = {**(own or os.environ), "TZ": "UTC"}
+    return subprocess.run(cmd, creationflags=NO_WINDOW, **({} if own is None else {"env": own}), **kw)
+
+
+def _accounts() -> list:
+    return accounts.load(CFG)
+
+
+ACCOUNTS = accountstate.AccountState(_accounts, lambda: load_workers(), lambda name: account_view(name), _claude)
+
+
+def accounts_status(fresh: bool = False) -> list:
+    """[{"name", "blocked_until", "logged_out"}] of every configured account, in order of preference."""
+    return ACCOUNTS.status(fresh)
+
+
+def pick_account() -> "dict | None":
+    return ACCOUNTS.pick()
+
+
+def account_free() -> bool:
+    """Is there an account that can work now? False without accounts: then only the reset of a limit is waited for."""
+    return ACCOUNTS.free() is not None
+
+
+def other_account(worker_id: str) -> "str | None":
+    return ACCOUNTS.other(worker_id)
+
+
+def login_lost(worker_id: str) -> bool:
+    return ACCOUNTS.lost_login(worker_id)
+
+
+def account_of(worker_id: str) -> "dict | None":
+    """The account a worker was launched on. One recorded without it (from before, or on a model profile): the normal account."""
+    w = next((x for x in load_workers() if x.get("id") == worker_id), None) or {}
+    return ACCOUNTS.named(w.get("account"))
+
+
+def _ready_account(cmd: list, cwd, account: "dict | None") -> None:
+    """Before a launch on an account with a folder of its own: the folders of this launch the user already trusts are trusted there too."""
+    if not account or not account["config_dir"]:
+        return
+    folders = [cwd, *(cmd[i + 1] for i, x in enumerate(cmd[:-1]) if x == "--add-dir")]
     try:
-        r = subprocess.run(["claude", "agents", "--json", "--all"], capture_output=True, text=True, timeout=30,
-                           encoding="utf-8", creationflags=NO_WINDOW)
+        trust.mirror(folders, trust.config_path(), account["config_dir"] / ".claude.json")
+    except trust.TrustError as e:                    # the launch itself then says what is missing
+        print(f"[accounts] {account['name']}: {e}", file=sys.stderr)
+
+
+def _agents_of(account: "dict | None"):
+    """One account's background sessions, or None if claude could not be queried."""
+    try:
+        r = _claude(["claude", "agents", "--json", "--all"], account, capture_output=True, text=True, timeout=30, encoding="utf-8")
         return [s for s in json.loads(r.stdout) if s.get("kind") == "background"]
     except Exception:
         return None
+
+
+_LAST_AGENTS = {}          # account name -> (when, its last list)
+
+
+def _agents_or_last(account: dict):
+    """An account's sessions; while it does not answer, its last list plus what was launched on it since (taken as working), so that its
+    trouble does not stop the requests of the other account. None when it has never answered."""
+    listed, last = _agents_of(account), _LAST_AGENTS.get(account["name"])
+    if listed is not None:
+        _LAST_AGENTS[account["name"]] = (datetime.now().isoformat(timespec="seconds"), listed)
+        return listed
+    if last is None:
+        return None
+    known = {s.get("id") for s in last[1]}
+    return last[1] + [{"id": w["id"], "kind": "background", "state": "working"} for w in load_workers()
+                      if w.get("id") not in known and str(w.get("resumed_at") or w.get("started") or "") >= last[0] and ACCOUNTS.named(w.get("account"))["name"] == account["name"]]
+
+
+def sessions_checked():
+    """Background sessions of every account, or None if claude could not be queried."""
+    accs = _accounts()
+    if len(accs) < 2:
+        return _agents_of(accs[0] if accs else None)
+    with ThreadPoolExecutor(max_workers=len(accs)) as pool:
+        lists = list(pool.map(_agents_or_last, accs))
+    if any(x is None for x in lists):
+        return None
+    # A session that went on in another account is still listed, stopped, in the one it left: only the account on its record counts.
+    home = {w.get("id"): ACCOUNTS.named(w.get("account"))["name"] for w in load_workers()}
+    return [s for a, x in zip(accs, lists) for s in x if home.get(s.get("id"), a["name"]) == a["name"]]
 
 
 def sessions():
@@ -950,7 +1052,32 @@ def doctor_checks() -> list:
                 "The curation cannot start until it is: use «Trust this folder» in the dashboard, or run `claude` once in that folder and accept the prompt.")
     else:
         add("warn", "Vault", f"{CFG['vault']} (folder not found)", "Fix the path in Settings, or leave it empty to work without a vault.")
+    out += accounts_checks()
     _doctor_installs(add)
+    if worker_settings_problems():
+        add("warn", "Worker settings", "not used: " + ", ".join(worker_settings_problems()), "In projects.json, `worker_settings` takes: " + ", ".join(WORKER_SETTINGS))
+    return out
+
+
+def accounts_checks() -> list:
+    """What `doctor` says of the Claude accounts (nothing without `accounts`)."""
+    out = []
+
+    def add(level, detail, hint=""):
+        out.append({"level": level, "name": "Claude account", "detail": detail, "hint": hint})
+    if accounts.problem(CFG):
+        add("warn", f"`accounts` in projects.json is not used: {accounts.problem(CFG)}", "Fix it: until then every worker runs on the normal account.")
+    states = accounts_status()
+    for a, s in zip(_accounts(), states):
+        folder = a["config_dir"]
+        enter = f"CLAUDE_CONFIG_DIR={folder} claude" if folder else "claude"
+        add("warn" if s["logged_out"] else "ok", f"{a['name']}: {'logged out' if s['logged_out'] else 'logged in'}",
+            f"Run `{enter}` and log in (/login)." if s["logged_out"] else "")
+        lacks = accountlink.missing(usage.claude_dir(), folder) if folder else []
+        if lacks:
+            add("warn", f"{a['name']} does not share: {', '.join(lacks)}"
+                + (" (the limits and costs of its workers are not seen)" if "projects" in lacks else ""),
+                f"Run `python scripts/chief.py accounts link \"{a['name']}\"`.")
     return out
 
 
@@ -1072,8 +1199,59 @@ def reconcile_workers(projects: list) -> int:
     return changed
 
 
+def account_view(name: str) -> dict:
+    """One account's percentages (the file from before there were accounts is not read: nobody knows whose numbers it has)."""
+    return planusage.view(STATE / accounts.usage_file(name))
+
+
+USAGE_TIMEOUT_S = 60
+
+
+def refresh_usage() -> None:
+    """Ask Claude Code itself for each account's percentages (`/usage`: no model is called, no token used). Background workers have no
+    status line, so an account that only works for the Chief would never have numbers. No answer keeps the last ones."""
+    for account in _accounts():
+        try:
+            r = _claude(["claude", "-p", "/usage", "--output-format", "json", "--no-session-persistence", "--settings", '{"disableAllHooks":true}'], account, utc=True, cwd=str(STATE),
+                        stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", timeout=USAGE_TIMEOUT_S)
+            payload = planusage.parse_usage(json.loads(r.stdout).get("result"))
+        except (OSError, ValueError, AttributeError, TypeError, subprocess.SubprocessError):
+            continue
+        if payload:
+            planusage.record_statusline(payload, STATE / accounts.usage_file(account["name"]))
+
+
+def attach_commands(worker_ids) -> dict:
+    """{worker id: command} to open the session of a worker that runs on an account with its own folder: a plain `claude attach` only
+    finds the sessions of the normal account."""
+    out = {}
+    for w in load_workers():
+        account = ACCOUNTS.named(w.get("account")) if w.get("id") in worker_ids else None
+        if account and account["config_dir"]:
+            folder = f"$env:CLAUDE_CONFIG_DIR='{account['config_dir']}';" if os.name == "nt" else f"CLAUDE_CONFIG_DIR={shlex.quote(str(account['config_dir']))}"
+            out[w["id"]] = f"{folder} claude attach {w['id']}"
+    return out
+
+
+def _statusline_file(name: "str | None") -> "Path | None":
+    """Where this status line's numbers go: with accounts, the file of the account named, else of the one whose folder is in use."""
+    accs = _accounts()
+    if not accs:
+        return None if name else STATE / planusage.STATUS_FILE
+    account = next((a for a in accs if a["name"] == name), None) if name else accounts.by_folder(accs, os.environ.get("CLAUDE_CONFIG_DIR"))
+    return STATE / accounts.usage_file(account["name"]) if account else None
+
+
 def plan_view() -> dict:
-    return planusage.view(STATE / planusage.STATUS_FILE)
+    """The allowance of the account in use; with accounts configured, also every account's state (`accounts`)."""
+    states = accounts_status()
+    if not states:
+        return planusage.view(STATE / planusage.STATUS_FILE)
+    now, active = datetime.now(), pick_account()["name"]
+    rows = [{"name": s["name"], "active": s["name"] == active, "logged_out": s["logged_out"],
+             "blocked_in_s": max(0, int((s["blocked_until"] - now).total_seconds())) if s["blocked_until"] else None, **account_view(s["name"])}
+            for s in states]
+    return {**account_view(active), "accounts": rows}
 
 
 def plan_setup() -> dict:
@@ -1112,10 +1290,12 @@ def cmd_costs(a):
 
 def cmd_statusline(a):
     """The command Claude Code runs as its status line: save the plan percentages it is given and print them. Never fails."""
-    raw = ""
+    raw, target = "", None
     try:
+        target = _statusline_file(a.account)
         raw = sys.stdin.read()
-        planusage.record_statusline(json.loads(raw), STATE / planusage.STATUS_FILE)
+        if target:
+            planusage.record_statusline(json.loads(raw), target)
     except Exception:  # noqa: BLE001 - a status line must never break the user's session
         pass
     shown = ""
@@ -1127,10 +1307,44 @@ def cmd_statusline(a):
         except (OSError, subprocess.SubprocessError):
             shown = ""
     try:
-        text = planusage.statusline_text(plan_view())
+        text = planusage.statusline_text(planusage.view(target)) if target else ""
     except Exception:  # noqa: BLE001
         text = ""
     print(" ".join(x for x in (shown, text) if x))
+
+
+def _account_line(a: dict) -> str:
+    state = "logged out" if a["logged_out"] else f"at the limit, resets in {report.duration(a['blocked_in_s'])}" if a["blocked_in_s"] is not None else "can work"
+    return f"{a['name']}: {state}" + (" (in use)" if a["active"] else "") + ("" if a["connected"] else ", no numbers yet")
+
+
+ACCOUNTS_HELP = """One Claude account: the one Claude Code is logged in to. To use a second one when the first reaches its limit, add to projects.json:
+
+  "accounts": [{"name": "Account 1"}, {"name": "Account 2", "config_dir": "~/.claude-2"}]
+
+then run `python scripts/chief.py accounts link "Account 2"`, log in there once (CLAUDE_CONFIG_DIR=~/.claude-2 claude) and restart the dashboard."""
+
+
+def cmd_accounts(a):
+    """List the accounts and their state, or link one to the first one's configuration."""
+    if accounts.problem(CFG):
+        sys.exit(f"`accounts` in projects.json is not used: {accounts.problem(CFG)}")
+    if a.action == "link":
+        account = next((x for x in _accounts() if x["name"] == a.name), None)
+        if not account or not account["config_dir"]:
+            sys.exit("give the name of an account with a `config_dir` in projects.json")
+        out = accountlink.link(usage.claude_dir(), account["config_dir"])
+        for key, text in (("linked", "linked"), ("already", "already linked"), ("kept", "left as it is, something else is there"),
+                          ("failed", "this machine does not allow the link (on Windows: turn on Developer Mode)")):
+            if out[key]:
+                print(f"{text}: {', '.join(out[key])}")
+        print(f"Log in to it yourself, once: CLAUDE_CONFIG_DIR={account['config_dir']} claude")
+        return
+    if not _accounts():
+        print(ACCOUNTS_HELP)
+        return
+    for one in plan_view()["accounts"]:
+        print(_account_line(one))
 
 
 def cmd_plan(_):
@@ -1140,12 +1354,15 @@ def cmd_plan(_):
         print("Plan usage is not connected. Add this to ~/.claude/settings.json (the Chief never edits it):\n")
         print(json.dumps(plan_setup()["snippet"], indent=2))
         print("\nThen it shows up once an interactive Claude Code session has answered, and the dashboard shows the two meters.")
-    for key, label in (("five_hour", "5-hour"), ("seven_day", "7-day")):
-        w = v["windows"].get(key)
-        if w:
-            print(f"{label:7} {w['percent']:5.1f}% used" + ("  (window has reset)" if w["expired"] else f"  resets in {report.duration(w['resets_in_s'])}"))
-    if v["connected"]:
-        print(f"as of {report.duration(v['age_s'])} ago")
+    for one in v.get("accounts") or [v]:
+        if one.get("name"):
+            print(_account_line(one))
+        for key, label in (("five_hour", "5-hour"), ("seven_day", "7-day")):
+            w = one["windows"].get(key)
+            if w:
+                print(f"{label:7} {w['percent']:5.1f}% used" + ("  (window has reset)" if w["expired"] else f"  resets in {report.duration(w['resets_in_s'])}"))
+        if one["connected"]:
+            print(f"as of {report.duration(one['age_s'])} ago")
     print(f"Chief workers, estimated: last 5 hours {report.money(usage.spend_in_window(data, now - timedelta(hours=5), now))}"
           f" · last 7 days {report.money(usage.spend_in_window(data, now - timedelta(days=7), now))}")
 
@@ -1215,6 +1432,24 @@ def testslot_hook() -> str:
     return json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": testslot_wrapper() + " guard"}]}]}})
 
 
+# What `worker_settings` in projects.json may hold: only what a worker LOADS when it starts. Never permissions, hooks or the environment.
+WORKER_SETTINGS = {"claudeMdExcludes": list, "enabledPlugins": dict, "syncClaudeAiSkills": bool, "disableBundledSkills": bool}
+
+
+def worker_settings() -> dict:
+    """Claude Code settings for the project workers alone (the user's own sessions and the vault jobs keep theirs). Anything else is left out."""
+    got = CFG.get("worker_settings")
+    return {k: v for k, v in got.items() if isinstance(v, WORKER_SETTINGS.get(k, ()))} if isinstance(got, dict) else {}
+
+
+def worker_settings_problems() -> list:
+    """The names in `worker_settings` that are not used, for `doctor`."""
+    got = CFG.get("worker_settings")
+    if got is None:
+        return []
+    return sorted(set(got) - set(worker_settings())) if isinstance(got, dict) else ["worker_settings"]
+
+
 def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, effort=None, allow=(), deny=()):
     base = slug(label)[:40].strip("-") if label else ""
     prefix = base or f"cos-{p['slug']}"
@@ -1236,9 +1471,11 @@ def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, e
         cmd += ["--settings", profile["settings"]]
     elif model:
         cmd += ["--model", model]
-    if not profile and not _tool_list(list(allow)):   # a phase given its own commands (publish, promote) runs them without the guard;
-        # a profile worker neither: a second --settings makes Claude Code drop the profile's endpoint (and run on the Anthropic login)
-        cmd += ["--settings", testslot_hook()]
+    if not profile:    # a second --settings makes Claude Code drop the profile's endpoint (and run on the Anthropic login), so it is always ONE
+        # a phase given its own commands (publish, promote) runs them without the guard
+        settings = {**worker_settings(), **({} if _tool_list(list(allow)) else json.loads(testslot_hook()))}
+        if settings:
+            cmd += ["--settings", json.dumps(settings)]
     if effort in EFFORTS:
         cmd += ["--effort", effort]
     allow = _tool_list(list(allow))
@@ -1291,8 +1528,9 @@ def _launch_worker_locked(project, task, model, extra_dirs, mode, label=None, ef
     if profile and not Path(profile["settings"]).is_file():
         raise RuntimeError(f"model profile «{model}»: its settings file does not exist on this machine ({profile['settings']})")
     name, cmd, _ = build_command(p, task, mode, model, extra_dirs, label, effort, allow, deny)
-    r = subprocess.run(cmd, cwd=p["path"], capture_output=True, text=True, encoding="utf-8", timeout=120,
-                       creationflags=NO_WINDOW)
+    account = ACCOUNTS.normal() if profile else pick_account()     # a model profile has its own endpoint: no account's allowance is used
+    _ready_account(cmd, p["path"], account)
+    r = _claude(cmd, account, cwd=p["path"], capture_output=True, text=True, encoding="utf-8", timeout=120)
     m = re.search(r"backgrounded\s*·\s*([0-9a-f]{6,})", r.stdout + r.stderr)
     if not m:
         _refused(r.stdout + r.stderr, p["path"], p["name"], "project")
@@ -1305,12 +1543,62 @@ def _launch_worker_locked(project, task, model, extra_dirs, mode, label=None, ef
         w["effort"] = effort
     if profile:
         w["profile"] = model                                 # its cost is filed under the profile, not the gateway's model name
+    elif account:
+        w["account"] = account["name"]
     if _tool_list(list(allow)):
         w["allowed_tools"] = _tool_list(list(allow))       # what this worker was explicitly allowed to run, for the record
     if label and label.startswith("extraction-"):
         w["phase"] = "extraction"
     record_worker(w)
     return w
+
+
+def _has_work(log) -> bool:
+    """Whether a session's log has at least one reply of a real model: something worth going on from."""
+    return bool(log) and bool(usage.read_messages(log))
+
+
+def resume_worker(worker_id, project, prompt, model=None, extra_dirs=(), effort=None, allow=(), deny=()) -> "dict | None":
+    """Go on in the session of a worker that a usage limit or an expired login stopped, under the same id, on the account that can work
+    now. None when it cannot: unknown, on a model profile, nothing done yet, another model or effort now, or not confirmed ended.
+
+    Claude Code keeps the options of a session it knows and starts a COPY if any is given; an account that never had the session
+    knows none, so there they are all given again (without them it would run with the default permissions)."""
+    w = next((x for x in load_workers() if x.get("id") == worker_id), None)
+    if not w or w.get("profile") or model in model_profiles() or w.get("model") != (model or "default") or w.get("effort") != (effort if effort in EFFORTS else None):
+        return None
+    log = usage.find_transcript(worker_id, w.get("cwd", ""))
+    if not _has_work(log):
+        return None
+    why = ACCOUNTS.stopped_by(w)                                # read before the session goes on: its log will not show it any more
+    if not end_worker(worker_id):
+        return None
+    p, account, home = lookup(project, load_projects()), pick_account(), account_of(worker_id)
+    same = (account or {}).get("name") == (home or {}).get("name")
+    known = same and any(s.get("id") == worker_id for s in _agents_of(account) or [])
+    resume = ["--resume", Path(log).stem]
+    if known:
+        cmd = ["claude", "--bg", *resume, "--", prompt]
+    else:
+        full = build_command(p, prompt, "auto", model, extra_dirs, None, effort, allow, deny)[1]
+        cmd = [*full[:2], *resume, "-n", w["name"], *full[4:-1], prompt]
+        _ready_account(cmd, w["cwd"], account)
+    with _LAUNCH_LOCK:
+        r = _claude(cmd, account, cwd=w["cwd"], capture_output=True, text=True, encoding="utf-8", timeout=120)
+    m = re.search(r"backgrounded\s*·\s*([0-9a-f]{6,})", r.stdout + r.stderr)
+    if not m:
+        return None
+    back = {**w, "resumed": w.get("resumed", 0) + 1, "resumed_at": datetime.now().isoformat(timespec="seconds"),
+            **({"account": account["name"]} if account else {})}
+    if not same and why:
+        back["left"] = [*(w.get("left") or []), {"account": home["name"], **why}]      # the account it left is still at its limit
+    if m[1] != worker_id:                                    # Claude Code went on in a copy: a worker of its own
+        back["id"] = m[1]
+        record_worker(back)
+    else:
+        with atomicio.locked(STATE / "workers.json"):
+            _save_workers([back if x.get("id") == worker_id else x for x in load_workers()])
+    return back
 
 
 def _save_workers(workers: list) -> None:
@@ -1395,10 +1683,18 @@ CURATION_PROJECT = "Vault curation"      # the "project" the curator's workers (
 BG_NO_ISOLATION = '{"worktree": {"bgIsolation": "none"}}'
 
 
+def _vault_job_options(job: str) -> list:
+    """`--model` and `--effort` of a job of the vault (`curation`, `sanitize`) from `phase_models` and `phase_efforts`."""
+    model, effort = config_map("phase_models").get(job), config_map("phase_efforts").get(job)
+    model = model if isinstance(model, str) and _MODEL_OK.match(model) else None
+    _refuse_removed(model)
+    return [*(("--model", model) if model else ()), *(("--effort", effort) if effort in EFFORTS else ())]
+
+
 def curator_command(vault, prompt):
     """The curator's launch: (command, folder). It starts INSIDE the vault (which Claude Code must trust), so its edits are plain edits of
     its own working folder: started elsewhere with `--add-dir`, a session may refuse to write the vault and work in a copy instead."""
-    return ["claude", "--bg", "-n", "cos-curation", "--permission-mode", "auto", "--plugin-dir", str(workerask.plugin(STATE)), "--settings", BG_NO_ISOLATION,
+    return ["claude", *_vault_job_options("curation"), "--bg", "-n", "cos-curation", "--permission-mode", "auto", "--plugin-dir", str(workerask.plugin(STATE)), "--settings", BG_NO_ISOLATION,
             "--disallowedTools=" + ",".join(fixed_deny()), "--", prompt], str(vault)
 
 
@@ -1407,8 +1703,10 @@ def launch_curator(prompt):
     if not vault_enabled():
         raise RuntimeError("no vault configured")
     cmd, cwd = curator_command(VAULT, prompt)
+    account = pick_account()
+    _ready_account(cmd, cwd, account)
     with _LAUNCH_LOCK:
-        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=120, creationflags=NO_WINDOW)
+        r = _claude(cmd, account, cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=120)
     m = re.search(r"backgrounded\s*·\s*([0-9a-f]{6,})", r.stdout + r.stderr)
     if not m:
         _refused(r.stdout + r.stderr, str(VAULT), "Vault", "vault")
@@ -1416,7 +1714,7 @@ def launch_curator(prompt):
     with _LAUNCH_LOCK:                                   # recorded so that its cost is counted too
         record_worker({"name": "cos-curation", "id": m[1], "project": CURATION_PROJECT, "cwd": str(VAULT), "task": "Vault curation",
                        "started": datetime.now().isoformat(timespec="seconds"), "model": "default", "phase": "curation",
-                       "session": work_sessions().current_id()})
+                       "session": work_sessions().current_id(), **({"account": account["name"]} if account else {})})
     return {"id": m[1], "name": "cos-curation"}
 
 
@@ -1424,12 +1722,13 @@ def launch_sanitizer(prompt, stage):
     """Launch the vault audit: a read-only `claude --bg` started in the folder that holds the throw-away `stage` folders of copies (never
     the vault). The same folder every time, so Claude Code's trust has to be given once."""
     cmd = ["claude", "--bg", "-n", "cos-sanitize", "--permission-mode", "auto", "--plugin-dir", str(workerask.plugin(STATE)), "--settings", BG_NO_ISOLATION, "--disallowedTools=" + ",".join(fixed_deny()), "--", prompt]
-    model, effort = config_map("phase_models").get("sanitize"), config_map("phase_efforts").get("sanitize")
-    model = model if isinstance(model, str) and _MODEL_OK.match(model) else None
-    _refuse_removed(model)
-    cmd[1:1] = [*(("--model", model) if model else ()), *(("--effort", effort) if effort in EFFORTS else ())]
+    options = _vault_job_options("sanitize")
+    model = options[1] if "--model" in options else None
+    cmd[1:1] = options
+    account, cwd = pick_account(), str(Path(stage).parent)
+    _ready_account(cmd, cwd, account)
     with _LAUNCH_LOCK:
-        r = subprocess.run(cmd, cwd=str(Path(stage).parent), capture_output=True, text=True, encoding="utf-8", timeout=120, creationflags=NO_WINDOW)
+        r = _claude(cmd, account, cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=120)
     m = re.search(r"backgrounded\s*·\s*([0-9a-f]{6,})", r.stdout + r.stderr)
     if not m:
         _refused(r.stdout + r.stderr, str(Path(stage).parent), "Vault audit", "sanitize")
@@ -1437,7 +1736,7 @@ def launch_sanitizer(prompt, stage):
     with _LAUNCH_LOCK:
         record_worker({"name": "cos-sanitize", "id": m[1], "project": CURATION_PROJECT, "cwd": str(Path(stage).parent), "task": "Vault audit",
                        "started": datetime.now().isoformat(timespec="seconds"), "model": model or "default", "phase": "sanitize",
-                       "session": work_sessions().current_id()})
+                       "session": work_sessions().current_id(), **({"account": account["name"]} if account else {})})
     return {"id": m[1], "name": "cos-sanitize"}
 
 
@@ -1567,11 +1866,29 @@ def stop_worker(worker_id):
     if not SESSION_RE.match(worker_id or ""):
         return False
     try:
-        r = subprocess.run(["claude", "stop", worker_id], capture_output=True, text=True, timeout=30,
-                           creationflags=NO_WINDOW)
+        r = _claude(["claude", "stop", worker_id], account_of(worker_id), capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return False
     return getattr(r, "returncode", 0) == 0
+
+
+END_CHECKS, END_WAIT_S = 4, 0.5
+
+
+def end_worker(worker_id: str) -> bool:
+    """Stop a worker and make sure its session has ended (False when that cannot be confirmed): before its phase starts again on another
+    account, so that the old one cannot wake up when its limit resets and write to the same files."""
+    recorded = next((w.get("account") for w in load_workers() if w.get("id") == worker_id), None)
+    if recorded and recorded not in {a["name"] for a in _accounts()}:         # renamed or removed: its session cannot be looked at
+        return False
+    stopped, account = stop_worker(worker_id), account_of(worker_id)
+    for _ in range(END_CHECKS):
+        listed = _agents_of(account)
+        mine = [s for s in listed or [] if s.get("id") == worker_id]
+        if listed is not None and (all(session_state(s) not in ACTIVE for s in mine) if mine else stopped):
+            return True
+        time.sleep(END_WAIT_S)
+    return False
 
 
 _CURSOR_RIGHT, _CURSOR_MOVE = re.compile(r"\x1b\[\d*C"), re.compile(r"\x1b\[\d*(?:;\d*)?[HfBE]")
@@ -1585,8 +1902,7 @@ def worker_terminal(worker_id) -> "str | None":
     if not any(w.get("id") == worker_id for w in load_workers()):
         return None
     try:
-        r = subprocess.run(["claude", "logs", worker_id], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
-                           creationflags=NO_WINDOW)
+        r = _claude(["claude", "logs", worker_id], account_of(worker_id), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
     if r.returncode != 0:
@@ -1671,7 +1987,12 @@ def main():
     c.set_defaults(f=cmd_costs)
     st = sp.add_parser("statusline", help="the Claude Code status line command that feeds the plan percentages to the Chief")
     st.add_argument("--then", help="another status line command to run first (its output is shown before ours)")
+    st.add_argument("--account", help="whose numbers these are (a name in `accounts`), when they come from another machine; by default the account in use")
     st.set_defaults(f=cmd_statusline)
+    ac = sp.add_parser("accounts", help="the Claude accounts and their state; `link <name>` shares the first one's configuration with another")
+    ac.add_argument("action", nargs="?", choices=("show", "link"), default="show")
+    ac.add_argument("name", nargs="?")
+    ac.set_defaults(f=cmd_accounts)
     sp.add_parser("plan", help="plan usage (5-hour and 7-day) and how to connect it").set_defaults(f=cmd_plan)
     se = sp.add_parser("session", help="show the open work session, or end it")
     se.add_argument("action", nargs="?", choices=("show", "end"), default="show")

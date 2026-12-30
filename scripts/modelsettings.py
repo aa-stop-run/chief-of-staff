@@ -11,7 +11,8 @@ import chief
 import pipelines
 import prompts_kinds
 
-PHASES = ("concept", "concept-validation", "spec", "plan", "plan-validation", "build", "review", "qa", "sanitize")
+PHASES = ("concept", "concept-validation", "spec", "plan", "plan-validation", "build", "review", "qa", "sanitize", "curation")
+VAULT_JOBS = ("sanitize", "curation")       # they belong to no request and never run on a model profile
 MAPS = ("phase_models", "phase_efforts")
 KEYS = (*MAPS, "anthropic_fallback")
 MAX_SHOWN = 80                       # characters shown of a value written by hand
@@ -20,7 +21,7 @@ NOT_OBJECTS = "phase_models and phase_efforts in projects.json must be objects: 
 
 def pairs() -> list:
     """(kind, phase) of every phase a worker runs in the built-in pipelines: the exceptions that `chief.route` can ever read. Never `qa`
-    (questions are routed without the type) nor `sanitize` (it belongs to no request)."""
+    (questions are routed without the type) nor the vault's jobs (they belong to no request)."""
     out = []
     for kind in prompts_kinds.KINDS:
         for step in pipelines.load(pipelines.builtin_dir() / f"{kind}.json", builtin=True).steps:
@@ -42,8 +43,8 @@ def _check_model(key: str, value, keyed: bool) -> None:
         return
     if not (isinstance(value, str) and value in chief.models() and chief._MODEL_OK.match(value)):
         raise ValueError("unknown model: choose one from the list")
-    if key == "sanitize" and value in chief.model_profiles():
-        raise ValueError("the vault check cannot run on a model profile: choose a model of the menu")
+    if key in VAULT_JOBS and value in chief.model_profiles():
+        raise ValueError("the jobs of the vault cannot run on a model profile: choose a model of the menu")
 
 
 def _merge(name: str, changes, stored: dict) -> dict:
@@ -121,7 +122,7 @@ def _model_state(key: str, stored: dict, keyed: bool = False) -> tuple:
         return "", "follow" if keyed or key == "qa" else "default"
     if not (isinstance(value, str) and chief._MODEL_OK.match(value)):
         return _shown(value), "invalid"
-    if key == "sanitize" and value in chief.model_profiles():
+    if key in VAULT_JOBS and value in chief.model_profiles():
         return value, "noprofile"
     return value, "menu" if value in chief.models() else "offmenu"
 
@@ -161,7 +162,7 @@ def view() -> dict:
     profiles, keyed = list(chief.model_profiles()), _pair_keys()
     dead = [{"map": name, "key": key, "value": _shown(value)} for name, stored, known in
             (("phase_models", models, (*PHASES, *keyed)), ("phase_efforts", efforts, PHASES)) for key, value in stored.items() if key not in known]
-    return {"rows": [_row(p, models, efforts) for p in PHASES if p != "sanitize" or chief.vault_enabled()],
+    return {"rows": [_row(p, models, efforts) for p in PHASES if p not in VAULT_JOBS or chief.vault_enabled()],
             "exceptions": [_exception(k, models) for k in keyed if k in models], "dead": dead,
             "models": [m for m in chief.models() if m not in profiles], "profiles": profiles, "efforts": list(chief.EFFORTS),
             "pairs": [list(p) for p in pairs()], "anthropic_fallback": chief.anthropic_fallback()}

@@ -259,6 +259,8 @@ dialog.wide{width:min(1040px,calc(100vw - 28px));max-height:calc(100vh - 40px);o
 .meter i{display:block;width:46px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}.meter i b{display:block;height:100%;background:var(--ok,var(--acc));border-radius:3px}
 .meter strong{font:600 13px/1 var(--font-ui);font-variant-numeric:tabular-nums;color:var(--ink)}
 .meter.warn i b{background:var(--warn)}.meter.high i b,.meter.limit i b{background:var(--bad,#c0392b)}.meter.high strong,.meter.limit strong{color:var(--bad,#c0392b)}
+.meter-btn.acct{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:3px 4px 3px 11px;border:1px solid var(--line);border-radius:99px;background:none;color:var(--mute);font:inherit;font-size:12px;cursor:pointer}
+.meter-btn.acct.on{border-color:var(--acc)}.meter-btn.acct>strong{color:var(--ink)}.acctw{padding-right:8px}.acctw.bad{color:var(--bad,#c0392b)}
 .plan-row{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:6px 0}.plan-row .meter{cursor:default}
 .pfilt{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin:0 0 12px}.pfilt:empty{display:none}
 .pproj{font-size:12.5px;color:var(--mute);display:inline-flex;gap:8px;align-items:center}
@@ -1118,6 +1120,14 @@ const PT = {
   "{n} worker(s) paused by a usage limit.":"{n} worker(s) parado(s) por um limite de utilização.",
   "Continues by itself in {t}.":"Continua sozinho dentro de {t}.",
   "The Chief restarts the phase in {t}.":"O Chief reinicia a fase dentro de {t}.",
+  "logged out: log in to use it":"sem sessão: faz login para a usar",
+  "at the limit, resets in {t}":"no limite, recomeça daqui a {t}",
+  "no numbers yet":"ainda sem números",
+  "in use":"em uso",
+  "New workers start on this account":"Os workers novos arrancam nesta conta",
+  "New workers start on the first account that can work; one that reaches its limit goes on in the other.":"Os workers novos arrancam na primeira conta que possa trabalhar; o que chegar ao limite continua na outra.",
+  "switched account":"mudou de conta",
+  "Account":"Conta",
   "Paused by a usage limit":"Parado por um limite de utilização",
   "Claude Code continues by itself.":"O Claude Code continua sozinho.",
   "restarts once the limit has reset.":"reinicia quando o limite recomeçar.",
@@ -1349,6 +1359,7 @@ const PT = {
   "Answer to your doubts":"Resposta às tuas dúvidas",
   "History":"Histórico",
   "worker launched":"worker lançado",
+  "worker continued":"worker retomado na mesma sessão",
   "finished":"terminou",
   "failed":"falhou",
   "worker still active":"worker ainda ativo",
@@ -1645,6 +1656,7 @@ const PT = {
   "also the report of an analysis, the local commit of «Publish» and the regression of a release":"também o relatório de uma análise, o commit local do «Publicar» e a regressão da passagem a produção",
   "also the check of an analysis, the publication and the promotion":"também a verificação de uma análise, a publicação e a promoção",
   "«Ask the worker»; the model chosen on the card for the current phase wins":"«Perguntar ao worker»; o modelo escolhido no cartão para a fase atual ganha",
+  "the drafts of the inbox promoted to the notes":"os rascunhos da inbox promovidos para as notas",
   "the vault check and the names of the links in the vault map":"a verificação do vault e os nomes das ligações no mapa do vault",
   "{n} waiting phase(s) may change model; {m}: not checked yet":"{n} fase(s) em espera podem mudar de modelo; {m}: a verificar",
   "and may start on Anthropic":"e podem arrancar na Anthropic",
@@ -1675,6 +1687,7 @@ const PT = {
   "Save ({n})":"Guardar ({n})",
   "Discard changes":"Descartar alterações",
   "Vault check":"Verificação do vault",
+  "Vault curation":"Curadoria do vault",
   "Diagrams and analysis":"Diagramas e análise","Code analysis":"Análise de código","made by the Chief, kept outside the repo":"feito pelo Chief, guardado fora do repo",
   "Cited files unchanged · {n} commit(s) since":"Ficheiros citados sem alterações · {n} commit(s) desde então",
   "{n} cited file(s) changed · {m} commit(s) since":"{n} ficheiro(s) citado(s) mudaram · {m} commit(s) desde então",
@@ -2102,8 +2115,9 @@ function mdWarn(w,tt){
     :w.effect==="refuse"?tt("questions are refused until a server answers"):tt("these phases wait until a server answers");
   return off+": "+then;
 }
+const MD_VAULT=["sanitize","curation"];   // the jobs of the vault: no request, never a model profile
 function mdDefault(phase,what,tt){
-  if(phase==="sanitize"||what==="effort"&&phase==="qa")return tt("Claude Code's");
+  if(MD_VAULT.includes(phase)||what==="effort"&&phase==="qa")return tt("Claude Code's");
   if(what==="effort")return tt("the pipeline's, else Claude Code's");
   return phase==="qa"?tt("the request's model, else sonnet"):tt("the request's model, else Claude Code's");
 }
@@ -2113,7 +2127,7 @@ function mdCovers(phase,tt){
     build:tt("also the report of an analysis, the local commit of «Publish» and the regression of a release"),
     review:tt("also the check of an analysis, the publication and the promotion"),
     qa:tt("«Ask the worker»; the model chosen on the card for the current phase wins"),
-    sanitize:tt("the vault check and the names of the links in the vault map")}[phase]||"";
+    sanitize:tt("the vault check and the names of the links in the vault map"),curation:tt("the drafts of the inbox promoted to the notes")}[phase]||"";
 }
 function mdConfirm(c,tt){
   return c.to.map(x=>{
@@ -2149,7 +2163,7 @@ function mdNotes(x,now,tt){
     +(now.model&&x.warn?`<p class="mdnote mdwarn">${esc(mdWarn(x.warn,tt))}</p>`:"");
 }
 function mdRowHtml(view,d,r,tt,nm){
-  const line=nm.phase(r.phase),all=r.phase==="sanitize"?view.models:[...view.models,...view.profiles],def=w=>tt("Default")+" · "+mdDefault(r.phase,w,tt);
+  const line=nm.phase(r.phase),all=MD_VAULT.includes(r.phase)?view.models:[...view.models,...view.profiles],def=w=>tt("Default")+" · "+mdDefault(r.phase,w,tt);
   return `<div class="mdrow${r.changed?" chg":""}"><div class="mdn"><b>${esc(line)}</b><span class="m">${esc(mdCovers(r.phase,tt))}</span></div>`
     +mdMenu("pm",r.phase,r.now,{title:tt("Model"),line,names:all,def:def("model"),follow:r.phase==="qa"?tt("The model of the request"):""})
     +mdMenu("pe",r.phase,r.nowEffort,{title:tt("Effort"),line,names:view.efforts,def:def("effort")})
@@ -2383,7 +2397,13 @@ const junctionView=(f,now,t)=>{
 // "6 file(s), +214 −37"
 const diffText=(d,t)=>t("{f} file(s), +{a} −{r}",{f:d.files,a:d.insertions,r:d.deletions});
 // is the 5-hour allowance nearly used (and still running)? then a new phase would probably be paused midway
-const planNearlyUsed=p=>{const w=p&&p.connected&&p.windows&&p.windows.five_hour;return !!(w&&!w.expired&&w.percent>=90);};
+// (not when another account is free: the phase would go on there)
+const accountFree=a=>!a.logged_out&&a.blocked_in_s==null;
+// what is said of a Claude account besides its percentages ("" when they say it all)
+const accountWords=(a,t,dur)=>a.logged_out?t("logged out: log in to use it"):a.blocked_in_s!=null?t("at the limit, resets in {t}",{t:dur(a.blocked_in_s)}):a.connected?"":t("no numbers yet");
+// the command that opens a worker's session: on an account with its own folder a plain «claude attach» does not find it
+const attachCmd=(id,by)=>(by&&by[id])||"claude attach "+id;
+const planNearlyUsed=p=>{if(p&&(p.accounts||[]).some(a=>!a.active&&accountFree(a)))return false;const w=p&&p.connected&&p.windows&&p.windows.five_hour;return !!(w&&!w.expired&&w.percent>=90);};
 // what «Create follow-up request» puts in the new-request dialog: an analysis leads to a feature, a feature or a fix to its own kind
 const followUp=(f,t)=>({project:f.project,kind:["fix","maintenance"].includes(f.kind)?f.kind:"feature",title:"",
   desc:t("Follows the request “{title}” ({id}).",{title:f.title,id:f.id})+"\n\n",parent:f.id});
@@ -2423,8 +2443,9 @@ const canNotify=(win,broken)=>!!win&&typeof win.Notification==="function"&&!brok
 // after the tap, with permission granted: can the constructor be used at all? (closed at once, so nothing stays on screen)
 const probeNotify=N=>{try{const n=new N("Chief",{silent:true,tag:"chief-probe"});if(n&&n.close)n.close();return true;}catch(_){return false;}};
 // the «Session and costs» entry of the phone menu: what the header's session pill and plan meters say
+const planPercents=p=>p&&p.connected?[["five_hour","5h"],["seven_day","7d"]].filter(([k])=>p.windows&&p.windows[k]).map(([k,l])=>l+" "+Math.round(p.windows[k].percent)+"%"):[];
 const usageLine=(sess,plan,fmt)=>[sess?fmt.d(sess.active_s):"",sess?fmt.m(sess.cost_usd)+(sess.unpriced?"+":""):"",
-  ...(plan&&plan.connected?[["five_hour","5h"],["seven_day","7d"]].filter(([k])=>plan.windows&&plan.windows[k]).map(([k,l])=>l+" "+Math.round(plan.windows[k].percent)+"%"):[])]
+  ...(plan&&plan.accounts?plan.accounts.map(a=>[a.name,planPercents(a).join(", ")].filter(Boolean).join(": ")):planPercents(plan))]
   .filter(Boolean).join(" · ");
 // where a toast's bottom goes (px from the bottom of the viewport): 8 px above a dialog's action row; null leaves it to the CSS
 const toastBottom=(rowTop,innerH)=>rowTop==null?null:Math.max(0,Math.round(innerH-rowTop+8));
@@ -2534,7 +2555,7 @@ function askHtml(a){
   const stop=`<button class="btn ghost" type="button" data-askdo="stop" data-id="${id}">${tt("Stop the worker")}</button>`;
   const btn=(act,label,cls)=>`<button class="btn ${cls}" type="button" data-askdo="${act}" data-id="${id}">${tt(label)}</button>`;
   const msg=label=>`<label>${tt(label)}<textarea rows="2" maxlength="2000" data-askmsg="${id}">${esc(d.msg)}</textarea></label>`;
-  if(!k)return `<section class="ask">${head}<p>${tt("The Chief does not know what it is asking (it was started before this version, or the prompt is of another kind). Look at its screen, and answer in a terminal on that machine:")} ${cp("claude attach "+a.worker)}</p>
+  if(!k)return `<section class="ask">${head}<p>${tt("The Chief does not know what it is asking (it was started before this version, or the prompt is of another kind). Look at its screen, and answer in a terminal on that machine:")} ${cp(attachCmd(a.worker,attachMap()))}</p>
     ${d.term===null?"":`<pre>${esc(d.term)}</pre>`}<div class="acts">${btn("term",d.term===null?"Show its screen":"Refresh its screen","")}${stop}</div></section>`;
   if(k.kind==="question")return `<section class="ask">${head}${k.questions.map((q,i)=>`<fieldset><legend>${esc(q.question)}</legend>
       ${q.options.map((o,n)=>`<label class="opt"><input type="${q.multi?"checkbox":"radio"}" name="ask-${id}-${i}" data-askopt="${i}" data-id="${id}" value="${n}"${(d.opt[i]||[]).includes(n)?" checked":""}> <span><b>${esc(o.label)}</b> ${esc(o.description)}</span></label>`).join("")}
@@ -2542,7 +2563,7 @@ function askHtml(a){
     <div class="acts">${btn("answer","Send the answer","pri")}${stop}</div></section>`;
   return `<section class="ask">${head}<p>${k.tool==="Bash"||k.tool==="PowerShell"?tt("It wants to run:"):esc(tt("It wants to use {t}:",{t:k.tool}))}</p><pre>${esc(k.what)}</pre>${k.also?`<p>${tt("With these options:")}</p><pre>${esc(k.also)}</pre>`:""}
     ${k.cwd?`<p class="cnote2">${esc(tt("In the folder {d}",{d:k.cwd}))}</p>`:""}
-    ${k.why?`<p>${esc(tt("Its reason: {w}",{w:k.why}))}</p>`:""}${k.hidden?`<p class="cnote2">${tt("Something that looks like a credential is hidden: [removed]. To read all of it:")} ${cp("claude attach "+a.worker)}</p>`:""}${k.cut?`<p class="cnote2 warn">${tt("It is too long to show whole. To read all of it:")} ${cp("claude attach "+a.worker)}</p>`:""}
+    ${k.why?`<p>${esc(tt("Its reason: {w}",{w:k.why}))}</p>`:""}${k.hidden?`<p class="cnote2">${tt("Something that looks like a credential is hidden: [removed]. To read all of it:")} ${cp(attachCmd(a.worker,attachMap()))}</p>`:""}${k.cut?`<p class="cnote2 warn">${tt("It is too long to show whole. To read all of it:")} ${cp(attachCmd(a.worker,attachMap()))}</p>`:""}
     ${msg("If you refuse, what should it do instead? (optional)")}
     <div class="acts">${btn("allow","Allow once","pri")}${btn("deny","Refuse","")}${stop}</div></section>`;
 }
@@ -3242,7 +3263,7 @@ function render(){
   $("searchBox").classList.toggle("has",!!F.q);
 
   {const live=w=>["working","running","blocked","idle","waiting"].includes(w.state);
-    const row=w=>`<tr><td>${esc(w.name)}<br><span class="path">${cp('claude attach '+w.id)}</span></td><td>${projCell(w.project)}</td><td>${esc(W_LABEL[w.state]||cap(w.state))}</td><td>${esc(w.task.slice(0,160))}</td><td class="m">${esc(ago(w.started,Date.now(),tt))}</td></tr>`;
+    const row=w=>`<tr><td>${esc(w.name)}<br><span class="path">${cp(attachCmd(w.id,attachMap()))}</span></td><td>${projCell(w.project)}</td><td>${esc(W_LABEL[w.state]||cap(w.state))}</td><td>${esc(w.task.slice(0,160))}</td><td class="m">${esc(ago(w.started,Date.now(),tt))}</td></tr>`;
     const tbl=l=>`<div class="wrap"><table><thead><tr><th>Worker</th><th>${tt("Project")}</th><th>${tt("Status")}</th><th>${tt("Task")}</th><th>${tt("Started")}</th></tr></thead><tbody>${l.map(row).join("")}</tbody></table></div>`;
     const on=ws.filter(live),old=ws.filter(w=>!live(w));
     $("workers").innerHTML=(on.length?tbl(on):`<div class="empty">${filtering?tt("No open workers for this filter."):tt("No open workers.")}</div>`)+(old.length?`<details><summary class="m">${tt("History of this session ({n} finished or stopped)",{n:old.length})}</summary>${tbl(old)}</details>`:"");}
@@ -3252,7 +3273,11 @@ function render(){
 // what this request has cost in all (every worker, every round, every work session); nothing until a worker has been measured
 const PLAN_LABEL={five_hour:"5h",seven_day:"7d"};
 function meter(k,w,tt){return `<span class="meter ${esc(w.level)}" title="${esc(tt(k==="five_hour"?"Share of your 5-hour allowance used":"Share of your 7-day allowance used"))}${w.expired?" · "+esc(tt("window has reset")):w.resets_in_s?" · "+esc(tt("resets in {t}",{t:fmtDuration(w.resets_in_s)})):""}"><span>${PLAN_LABEL[k]}</span><i><b style="width:${Math.min(100,w.percent)}%"></b></i><strong>${Math.round(w.percent)}%</strong></span>`;}
-function planMeters(p){if(!p||!p.connected)return "";return ["five_hour","seven_day"].map(k=>p.windows[k]?`<button class="meter-btn" type="button" id="plan_${k}" style="all:unset">${meter(k,p.windows[k],tt)}</button>`:"").join("");}
+const accountMeters=a=>["five_hour","seven_day"].map(k=>a.windows[k]?meter(k,a.windows[k],tt):"").join("");
+function accountNote(a){const w=accountWords(a,tt,fmtDuration);return w?`<span class="acctw${accountFree(a)?"":" bad"}">${esc(w)}</span>`:"";}
+function planMeters(p){
+  if(p&&p.accounts)return p.accounts.map(a=>`<button class="meter-btn acct${a.active?" on":""}" type="button" title="${esc([a.active?tt("New workers start on this account"):"",a.connected?tt("as of {t} ago",{t:fmtDuration(a.age_s)}):""].filter(Boolean).join(" · "))}"><strong>${esc(a.name)}</strong>${accountMeters(a)}${accountNote(a)}</button>`).join("");
+  if(!p||!p.connected)return "";return ["five_hour","seven_day"].map(k=>p.windows[k]?`<button class="meter-btn" type="button" id="plan_${k}" style="all:unset">${meter(k,p.windows[k],tt)}</button>`:"").join("");}
 function limitBanner(L){return (L||[]).length?`<p class="banner">${tt("{n} worker(s) paused by a usage limit.",{n:L.length})} ${L.map(x=>x.resumes_in_s==null?"":(x.auto?tt("Continues by itself in {t}.",{t:fmtDuration(x.resumes_in_s)}):tt("The Chief restarts the phase in {t}.",{t:fmtDuration(x.resumes_in_s)}))).filter((v,i,a)=>v&&a.indexOf(v)===i).join(" ")}</p>`:"";}
 const modelsNote=f=>{const pm=f.phase_models||{},k=Object.keys(pm);return k.length?`<p class="fdesc">${esc(tt("Models"))}: ${k.map(ph=>`${esc(PHASE_NAME(f.kind,ph))} → ${esc(pm[ph])}`).join(" · ")}</p>`:"";};
 const queuedNote=f=>{if(!(f.queued&&f.status==="working"))return"";const[k,v]=queuedWords(f.queued);return`<p class="fdesc">⏳ ${tt(k,{m:esc(v.m)})}</p>`;};
@@ -3291,9 +3316,11 @@ function stepper(f){
     const c=done?"done":skipped?"skip":i===cur?`cur ${f.status}`:"";
     return `<li class="${c}" data-n="${i+1}">${l}${skipped?" "+tt("(skipped)"):""}</li>`;}).join("")}</ol>`;
 }
+const attachMap=()=>typeof S!=="undefined"&&S?S.attach:null;
+const accountChip=f=>f.worker_account?` <span class="chip" title="${esc(tt("Account"))}">${esc(f.worker_account)}</span>`:"";
 function statusLine(f){
   const l=stg(f).find(s=>s[0]===f.stage)[1];
-  const w=f.worker_id?` · ${cp("claude attach "+f.worker_id)}${f.worker_state?` <span class="chip ${["working","running"].includes(f.worker_state)?"ok":"warn"}">${esc(f.worker_state)}</span>`:""}`:"";
+  const w=f.worker_id?` · ${cp(attachCmd(f.worker_id,attachMap()))}${f.worker_state?` <span class="chip ${["working","running"].includes(f.worker_state)?"ok":"warn"}">${esc(f.worker_state)}</span>`:""}${accountChip(f)}`:"";
   const what={concept:tt("the concept"),spec:tt("the spec"),plan:tt("the plan"),build:tt("the report"),review:tt("the review")}[f.stage];
   const parado=f.worker_state==="blocked"||f.worker_state==="idle"||f.worker_state==="waiting";
   const checking=(f.stage==="plan"&&f.pv&&f.pv.checking)||(f.stage==="concept"&&f.cv&&f.cv.checking);
@@ -3307,14 +3334,14 @@ function statusLine(f){
       :f.stage==="plan"&&f.pv&&f.pv.fixes>0&&f.history.some(h=>h.event==="plan fixes")?tt("The plan is being fixed after validation (round {n})",{n:f.pv.fixes})
       :tt("A worker is writing")});
   const shipLine=f.kind==="ship"?(f.status==="working"?(f.stage==="build"?tt("{l}: a worker is preparing the commit locally (nothing is pushed){w}",{l,w}):tt("{l}: publishing what you approved (push / pull request){w}",{l,w}))
-    :f.status==="awaiting"?(f.stage==="build"?tt("{l} ready. Read the report (branch, remote, commits, PR text) and approve to publish, or cancel. Nothing has been pushed.",{l})+" "+tt("To talk to the worker: {cmd}",{cmd:cp("claude attach "+f.worker_id)})
+    :f.status==="awaiting"?(f.stage==="build"?tt("{l} ready. Read the report (branch, remote, commits, PR text) and approve to publish, or cancel. Nothing has been pushed.",{l})+" "+tt("To talk to the worker: {cmd}",{cmd:cp(attachCmd(f.worker_id,attachMap()))})
       :tt("{l} finished. Read the result and close the request.",{l})):null)
     :f.kind==="release"?(f.status==="working"?({plan:tt("{l}: a worker is writing the release plan (nothing is executed){w}",{l,w}),build:tt("{l}: an independent worker is running the regression tests on the candidate{w}",{l,w}),
         review:tt("{l}: carrying out the promotion you approved{w}",{l,w})}[f.stage])
     :f.status==="awaiting"?({plan:tt("{l} ready. Read the candidate, the tests, the promotion steps and the rollback, then approve to run the regression, or ask for changes.",{l}),
         build:tt("{l} finished: {v}. Only a POSITIVE verdict lets you approve the promotion.",{l,v:relVerdictLabel(f.artifacts.build)}),
-        review:tt("{l} finished. Read the result and close the request.",{l})}[f.stage]+" "+tt("To talk to the worker: {cmd}",{cmd:cp("claude attach "+f.worker_id)})):null):null;
-  const attach=f.worker_id?tt("To talk to the worker: {cmd}",{cmd:cp("claude attach "+f.worker_id)}):"";
+        review:tt("{l} finished. Read the result and close the request.",{l})}[f.stage]+" "+tt("To talk to the worker: {cmd}",{cmd:cp(attachCmd(f.worker_id,attachMap()))})):null):null;
+  const attach=f.worker_id?tt("To talk to the worker: {cmd}",{cmd:cp(attachCmd(f.worker_id,attachMap()))}):"";
   let awaiting;
   if(f.stage==="build"&&f.history.some(h=>h.event==="automatic review failed"))awaiting=tt("{l} ready, but the automatic review did not start: click “Send to review”.",{l});
   else if(f.stage==="review"&&f.kind==="analysis")awaiting=tt("{l} ready ({v}). Read the findings and accept the analysis, or ask for fixes.",{l,v:VERDICT[parseReview(f.artifacts.review).verdict][0].toLowerCase()});
@@ -4280,7 +4307,7 @@ function planSet(pl){
     <p class="m">${tt("A worker stopped by a limit is restarted after the limit resets (at most 3 times per request), unless Claude Code continues by itself.")}</p>`;
 }
 // ---- Settings → «Models» (pure parts in the `// <models>` region)
-const MD_NAMES={kind:k=>KIND_LABEL[k]||k,phase:(p,k)=>k?PHASE_NAME(k,p):p==="sanitize"?tt("Vault check"):tt(PHASE_LABEL[p]||p)};
+const MD_NAMES={kind:k=>KIND_LABEL[k]||k,phase:(p,k)=>k?PHASE_NAME(k,p):p==="sanitize"?tt("Vault check"):p==="curation"?tt("Vault curation"):tt(PHASE_LABEL[p]||p)};
 function renderModels(){
   const box=$("setModels");if(!box||!SET||!SET.models)return;
   const a=box.contains(document.activeElement)?document.activeElement:null,same=e=>JSON.stringify({...e.dataset}),was=a&&same(a);
@@ -4402,7 +4429,11 @@ function projectTable(by){
 const END_LABEL={user:tt("ended by you"),idle:tt("closed after a long break"),migration:tt("before sessions were recorded")};
 function planSection(p){
   let h=`<section class="csec" id="planSec"><h4>${tt("Plan usage")}</h4>`;
-  if(p&&p.connected){
+  const accs=(p&&p.accounts)||[];
+  h+=accs.map(a=>`<div class="plan-row"><strong>${esc(a.name)}</strong>${a.active?`<span class="chip ok">${tt("in use")}</span>`:""}${accountMeters(a)}${accountNote(a)}${a.connected?`<span class="m">${tt("as of {t} ago",{t:fmtDuration(a.age_s)})}</span>`:""}</div>`).join("");
+  if(accs.some(a=>a.connected)){
+    h+=`<p class="cnote">${tt("New workers start on the first account that can work; one that reaches its limit goes on in the other.")}</p>`;
+  }else if(p&&p.connected){
     h+=`<div class="plan-row">${["five_hour","seven_day"].map(k=>p.windows[k]?meter(k,p.windows[k],tt):"").join("")}<span class="m">${tt("as of {t} ago",{t:fmtDuration(p.age_s)})}</span></div>`;
   }else{
     h+=`<p class="cnote">${tt("Not connected. Claude Code only hands these percentages to a status line command. Add this to ~/.claude/settings.json (the Chief never edits it):")}</p><pre class="cnote">${esc(JSON.stringify(p&&p.setup?p.setup.snippet:{},null,2))}</pre>`;

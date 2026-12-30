@@ -336,3 +336,17 @@ def test_two_projects_missing_from_the_index_are_added_one_after_the_other(env):
         env.s.apply(fid)
     index = (env.vault / "00-Index.md").read_text(encoding="utf-8")
     assert "- [[Alfa]]" in index and "- [[Beta]]" in index
+
+
+def test_limit_pause_ends_when_another_account_is_free(env):
+    env.s._limit = lambda wid: {"resume_at": "2030-01-01T00:00:00"}
+    env.s.start(force=True)
+    env.t += 120
+    env.s.tick()
+    env.s.note_closed([{"id": "f1", "closed": {"at": 1}, "path": str(env.repo)}])
+    env.t += 4000
+    env.s.tick()
+    assert len(env.launched) == 1
+    env.s._free = lambda: True
+    env.s.tick()
+    assert len(env.launched) == 2
