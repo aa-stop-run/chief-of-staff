@@ -62,7 +62,8 @@ class ApiRetryFlow:
         now, changed = now or datetime.now(), False
         for f in fs:
             wid, err = f.get("worker_id", ""), None
-            if f["status"] == WORKING and not f.get("queued") and not self._has_result(f):
+            # a session that has just gone on still ends in the old error: a moment, until it writes
+            if f["status"] == WORKING and not f.get("queued") and not self._just_continued(f) and not self._has_result(f):
                 err = self._api_stop(wid)
             if not err:
                 changed = f.pop("api_wait", None) is not None or changed

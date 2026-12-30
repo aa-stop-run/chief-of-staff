@@ -156,11 +156,16 @@ def _queue_key(q: dict) -> tuple:
     return (q.get("since") or "", q.get("seq") or 0)
 
 
+def _shown_stage(phase: str) -> str:
+    """The stage the history shows for `phase`: a validation happens inside the phase it validates."""
+    return SUBCHECKS[phase]["parent"] if phase in SUBCHECKS else phase
+
+
 class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
     def __init__(self, root, launcher, is_active, grace_s: int = 0, is_busy=None, on_release=None,
                  auto_review: bool = False, committer=None, publisher=None, note_lang: str = "English", has_vault: bool = True,
                  session=None, on_launch=None, limit=None, route=None, tools=None, route_step=None, tools_for_step=None,
-                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, resolve=None, installable=None,
+                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, polish_checks=None, resume=None, resolve=None, installable=None,
                  junctions=None, tests_entry=None, accounts=None, api_error=None, asking=None, background=None):
         """is_active: the worker session exists; is_busy: it is really working (defaults to is_active).
 
@@ -180,6 +185,8 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
         self._tools = tools              # tools(kind, stage) -> (allow, deny): narrow permission rules for the phases that run git commands
         self._route = route              # route(phase, request_model) -> (model, effort): which model and effort a phase runs with
         self._route_step = route_step    # route_step(step, request_model, kind) -> (model, effort); wins over `route` when given
+        self._polish_checks = polish_checks or polish   # the same for the validations of the concept and the plan
+        self._resume = resume            # resume(worker_id, project, prompt, model, dirs, ...) -> worker or None: go on in the same session
         self._polish = polish            # polish() -> (severity, rounds) or None: review findings that still go back before you decide
         self._slots = slots              # slots(model) -> how many workers of that model may run at once (a model profile), or None
         self._resolve = resolve          # resolve(model) -> (model to launch, profiles skipped as down); "" = Anthropic
@@ -282,6 +289,8 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
                 continue
             if f.get("limit_gave_up") and f["limit_gave_up"] == f.get("worker_id"):
                 continue                                   # its log still shows the notice: the request already gave up on it
+            if self._just_continued(f):
+                continue                                   # its log may still end at the notice it has just gone on from
             n = self._limit(f.get("worker_id", ""))
             if n and n.get("resume_at"):
                 new = {"until": n["resume_at"], "kind": n.get("kind", "session"), "auto": bool(n.get("auto"))}
@@ -324,11 +333,41 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
                 self._save(fs)
         return restarted
 
+    def _just_continued(self, f: dict) -> bool:
+        return f.get("continued") == f.get("worker_id") and self._recent(f)
+
+    def _continue(self, f: dict) -> bool:
+        """Go on in the session a limit cut, keeping what it had read and done. False: it cannot (no work in it yet, another model or
+        effort now, a session that may still be alive): the phase starts again."""
+        if not self._resume or f.get("queued") or not f.get("worker_id"):
+            return False
+        phase = self._checking(f) or f["stage"]
+        routed, effort = self._route_for(f, phase)
+        model, skipped = self._resolve_model(f, routed)
+        if model is False or skipped:
+            return False
+        try:
+            w = self._resume(f["worker_id"], f["project"], self._prompts(f).RESUMED, model or None, [str(self._dir(f["id"]))],
+                             **self._launch_rules(f, phase, effort))
+        except Exception as e:  # noqa: BLE001 - going on is a saving: without it the phase starts again as it always did
+            _warn(f"could not continue worker {f['worker_id']}: {e}")
+            return False
+        if not w:
+            return False
+        f.pop("switched_from", None)                     # the same session on another account: its next limit may move it again
+        f.update(status=WORKING, worker_id=w["id"], worker_name=w.get("name", ""), continued=w["id"])
+        self._tag(w, f, phase)
+        self._log(f, "worker continued", f["stage"], w.get("name", ""))
+        return True
+
     def _start_again(self, fs: list, f: dict) -> bool:
-        """The phase (or the check) that was running, from the start and with the same instructions."""
+        """The phase (or the check) that was running: in the same session when it can go on, else from the start with the same
+        instructions."""
         f.pop("api_wait", None)
         f.pop("api_error", None)
         try:
+            if self._continue(f):
+                return True
             if self._checking(f):
                 self._start_subcheck(fs, f, self._checking(f))
             else:
@@ -359,7 +398,7 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
     def _stopped_by_account(self, f: dict) -> str:
         """"limit" or "login" when the request's worker stopped for that and its phase may go on in another account, else ""."""
         wid = f.get("worker_id", "")
-        if not wid or f["status"] not in (WORKING, FAILED) or f.get("queued") or f.get("switched_from") == wid:
+        if not wid or f["status"] not in (WORKING, FAILED) or f.get("queued") or f.get("switched_from") == wid or self._just_continued(f):
             return ""
         why = "limit" if f.get("paused") and self._limit and self._limit(wid) else \
             "login" if (f["status"] == WORKING or (f.get("api_error") or {}).get("worker") == wid) and self._accounts.lost_login(wid) else ""
@@ -1351,17 +1390,8 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
         d = self._dir(f["id"])
         d.mkdir(parents=True, exist_ok=True)
         stage = f["stage"]
-        routed = self._route_for(f, stage)[0] if (self._slots or self._resolve) else None   # only a host with model profiles
-        model, skipped = self._resolve_model(f, routed)
-        if model is False:                       # every profile of its chain is down and Anthropic is not a fallback: it waits
-            if not f.get("queued"):
-                self._log(f, "model unavailable", stage, f"{', '.join(skipped)} unavailable → waiting")
-            self._wait_for(f, stage, routed, feedback, routed, down=skipped)
-            return
-        if skipped:
-            self._log(f, "model unavailable", stage, f"{', '.join(skipped)} unavailable → {model or 'Anthropic'}")
-        if self._slot_taken(fs, f, model):
-            self._wait_for(f, stage, model, feedback, routed)
+        ready, model = self._model_or_wait(fs, f, stage, feedback)
+        if not ready:
             return
         old = d / ARTIFACT[stage]
         moved = None
@@ -1384,7 +1414,7 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
             old_q.replace(moved_q)
         try:
             w = self._spawn(f, stage, self._task(f, feedback), [str(d)], f"{_slug(f['title'])[:30].strip('-')}-{stage}",
-                            model=model if (self._slots or self._resolve) else _ROUTE)
+                            model=model)
         except Exception as e:
             if moved_q:
                 moved_q.replace(old_q)
@@ -1421,6 +1451,26 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
         return (chosen or model), effort
 
     # ---- a model with few slots (a local model profile): its phases wait for a free one ----
+    def _model_or_wait(self, fs: list, f: dict, phase: str, feedback: str) -> tuple:
+        """(True, the model `phase` starts on now), or (False, None) when it was left waiting: every server of its chain is off and
+        Anthropic is not a fallback, or its model has no free slot. `phase`: a main phase, or a validation (SUBCHECKS)."""
+        if not (self._slots or self._resolve):       # a host without model profiles: `_spawn` routes it, nothing ever waits
+            return True, _ROUTE
+        at = _shown_stage(phase)
+        routed = self._route_for(f, phase)[0]
+        model, skipped = self._resolve_model(f, routed)
+        if model is False:                       # every profile of its chain is down and Anthropic is not a fallback: it waits
+            if not f.get("queued"):
+                self._log(f, "model unavailable", at, f"{', '.join(skipped)} unavailable → waiting")
+            self._wait_for(f, phase, routed, feedback, routed, down=skipped)
+            return False, None
+        if skipped:
+            self._log(f, "model unavailable", at, f"{', '.join(skipped)} unavailable → {model or 'Anthropic'}")
+        if self._slot_taken(fs, f, model):
+            self._wait_for(f, phase, model, feedback, routed)
+            return False, None
+        return True, model
+
     def _slot_taken(self, fs: list, f: dict, model) -> bool:
         cap = self._slots(model) if self._slots and model else None
         if not cap:
@@ -1532,13 +1582,16 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
         """The phase waits for a free slot of `model`, or (`down`: the profiles that did not answer) for one of its servers to come
         back; the ticker (start_queued) starts it. Nothing is launched or moved."""
         if not (f.get("queued") or {}).get("model") == model:
-            self._log(f, f"waiting for {model}", stage)
+            self._log(f, f"waiting for {model}", _shown_stage(stage))
         old = f.get("queued") or {}
         f["queued"] = {"stage": stage, "model": model, "routed": routed or model, "feedback": feedback,
                        "since": old.get("since") or _now(), "seq": old.get("seq") or next(_QUEUE_SEQ)}
         if down:
             f["queued"]["down"] = list(down)               # the card says the servers are off, not that no slot is free
-        f["feedback"] = {"stage": stage, "text": feedback}     # «Try again» repeats it even if the wait ends in a failure
+        if stage in SUBCHECKS:
+            self._sv(f, stage)["checking"] = True              # it is the validation that waits: the feedback stays the phase's own
+        else:
+            f["feedback"] = {"stage": stage, "text": feedback}     # «Try again» repeats it even if the wait ends in a failure
         f["status"] = WORKING
         f.pop("profile", None)
         if f.get("worker_id"):                     # the previous phase's session: it has nothing left to do while this waits
@@ -1574,15 +1627,24 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
                     dirty = True
                 if self._slot_taken(fs, f, target):
                     if target != q.get("model"):          # it now waits for another model (its server went off, or came back)
-                        self._log(f, f"waiting for {target}", q.get("stage", f["stage"]))
+                        self._log(f, f"waiting for {target}", f["stage"])
                         q["model"] = target
                         dirty = True
                     continue
                 dirty = True
+                check = q.get("stage") if q.get("stage") in SUBCHECKS else None
                 try:
-                    self._start(fs, f, q.get("feedback") or "")
+                    if check:
+                        self._start_subcheck(fs, f, check)
+                    else:
+                        self._start(fs, f, q.get("feedback") or "")
                 except FeatureError as e:
                     f.pop("queued", None)
+                    if check:                             # the phase is finished: it waits for the user, without validation
+                        self._sv(f, check)["checking"] = False
+                        f["status"] = AWAITING
+                        self._log(f, SUBCHECKS[check]["failed"], f["stage"], str(e))
+                        continue
                     f["status"] = FAILED
                     self._log(f, "could not start after waiting", f["stage"], str(e))
                     continue
@@ -1592,15 +1654,9 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
                 self._save(fs)
         return started
 
-    def _spawn(self, f: dict, phase: str, task: str, extra_dirs: list, label: str, model=_ROUTE) -> dict:
-        """Launch the worker for one phase of a request with the model and effort the routing gives that phase. `model`: the one
-        the caller already resolved; by default the phase is routed and resolved here («Ask the worker»)."""
+    def _launch_rules(self, f: dict, phase: str, effort) -> dict:
+        """The effort and the permission rules one phase of a request is launched with."""
         step = None if phase == "qa" else self._step_by_phase(f, phase)
-        routed, effort = self._route_for(f, phase)
-        if model is _ROUTE:
-            model, skipped = self._resolve_model(f, routed)
-            if model is False:
-                raise RuntimeError(f"{', '.join(skipped)} unavailable and Anthropic is not a fallback: try again later")
         extra = {"effort": effort} if effort else {}
         kind = f.get("kind", "feature")
         if self._tools_for_step and step:
@@ -1611,8 +1667,18 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
             extra["allow"] = list(allow)
         if deny:
             extra["deny"] = list(deny)
+        return extra
+
+    def _spawn(self, f: dict, phase: str, task: str, extra_dirs: list, label: str, model=_ROUTE) -> dict:
+        """Launch the worker for one phase of a request with the model and effort the routing gives that phase. `model`: the one
+        the caller already resolved; by default the phase is routed and resolved here («Ask the worker»)."""
+        routed, effort = self._route_for(f, phase)
+        if model is _ROUTE:
+            model, skipped = self._resolve_model(f, routed)
+            if model is False:
+                raise RuntimeError(f"{', '.join(skipped)} unavailable and Anthropic is not a fallback: try again later")
         try:
-            w = self._launch(f["project"], task, model or None, extra_dirs, label=label, **extra)
+            w = self._launch(f["project"], task, model or None, extra_dirs, label=label, **self._launch_rules(f, phase, effort))
         except SystemExit as e:           # a launcher must never end the server's thread: it is a failed launch like any other
             raise RuntimeError(str(e) or "the launcher exited") from e
         if phase != "qa":                     # the request's own worker (any start path) holds the profile's slot, or none

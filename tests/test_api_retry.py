@@ -624,3 +624,21 @@ def test_without_a_reader_nothing_changes(env):
     assert fs.retry_api_errors(after(60)) == [] and fs.api_retry_due() is False
     env.fake.active.clear()
     assert next(x for x in fs.list() if x["id"] == f["id"])["status"] == "failed"
+
+
+def test_the_old_error_does_not_fail_a_phase_that_just_went_on_in_the_same_session(env):
+    """Another account took the session after an expired login: until it writes something, its log still ends in the old error."""
+    lost = ["w1"]
+    acc = SimpleNamespace(other=lambda wid: "Conta 2", lost_login=lambda wid: wid in lost, end=lambda wid: True)
+
+    def resume(wid, *a, **kw):
+        lost.clear()                                             # the account it left is no longer its account
+        return {"id": wid, "name": "same"}
+
+    fs = Features(env.root, env.launch, env.fake.is_active, **env.kw, accounts=acc, resume=resume, grace_s=60)
+    f = fs.create("Alfa", "Login", "x", None)
+    fail_worker(env, "w1", datetime.now() - timedelta(seconds=30), text="Not logged in", error="authentication_failed")
+    assert fs.switch_accounts() == [f["id"]]
+    c = next(x for x in fs.list() if x["id"] == f["id"])
+    assert "worker continued" in history(c) and (c["status"], c["worker_id"]) == ("working", "w1")
+    assert "stop w1" not in env.events and "api_error" not in c and "api_wait" not in c

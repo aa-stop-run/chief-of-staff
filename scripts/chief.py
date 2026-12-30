@@ -449,21 +449,32 @@ def model_profiles() -> dict:
 REVIEW_SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
 
 
+def _until_clean(key: str, severity: str, rounds: int) -> "tuple | None":
+    """(severity, rounds) of one of the two «until clean» settings of projects.json; None when it is off."""
+    cfg = CFG.get(key)
+    cfg = cfg if isinstance(cfg, dict) else {}
+    sev = str(cfg.get("severity", severity)).strip().upper()
+    if sev in ("OFF", "NONE", ""):
+        return None
+    if sev not in REVIEW_SEVERITIES:
+        sev = severity
+    n = cfg.get("max_rounds", rounds)
+    n = n if isinstance(n, int) and not isinstance(n, bool) else rounds
+    n = min(n, 10)
+    return (sev, n) if n > 0 else None
+
+
+def validation_polish() -> "tuple | None":
+    """`validation_until_clean` in projects.json: which findings of the independent validation of a CONCEPT or a PLAN send it back by
+    themselves, and how many times (default HIGH, 1). The others are shown to the user, who decides, and are told to the next phase."""
+    return _until_clean("validation_until_clean", "HIGH", 1)
+
+
 def review_polish() -> "tuple | None":
     """`review_until_clean` in projects.json: a review that passes but still lists findings at or above `severity` sends them
     back to the implementer by itself, up to `max_rounds` times, before the user is asked (default MEDIUM, 3; at most 10).
     `"severity": "off"` or 0 rounds turns it off."""
-    cfg = CFG.get("review_until_clean")
-    cfg = cfg if isinstance(cfg, dict) else {}
-    sev = str(cfg.get("severity", "MEDIUM")).strip().upper()
-    if sev in ("OFF", "NONE", ""):
-        return None
-    if sev not in REVIEW_SEVERITIES:
-        sev = "MEDIUM"
-    n = cfg.get("max_rounds", 3)
-    n = n if isinstance(n, int) and not isinstance(n, bool) else 3
-    n = min(n, 10)
-    return (sev, n) if n > 0 else None
+    return _until_clean("review_until_clean", "MEDIUM", 3)
 
 
 def profile_slots(model) -> "int | None":
@@ -907,7 +918,7 @@ def _agents_or_last(account: dict):
         return None
     known = {s.get("id") for s in last[1]}
     return last[1] + [{"id": w["id"], "kind": "background", "state": "working"} for w in load_workers()
-                      if w.get("id") not in known and str(w.get("started") or "") >= last[0] and ACCOUNTS.named(w.get("account"))["name"] == account["name"]]
+                      if w.get("id") not in known and str(w.get("resumed_at") or w.get("started") or "") >= last[0] and ACCOUNTS.named(w.get("account"))["name"] == account["name"]]
 
 
 def sessions_checked():
@@ -917,7 +928,11 @@ def sessions_checked():
         return _agents_of(accs[0] if accs else None)
     with ThreadPoolExecutor(max_workers=len(accs)) as pool:
         lists = list(pool.map(_agents_or_last, accs))
-    return None if any(x is None for x in lists) else [s for x in lists for s in x]
+    if any(x is None for x in lists):
+        return None
+    # A session that went on in another account is still listed, stopped, in the one it left: only the account on its record counts.
+    home = {w.get("id"): ACCOUNTS.named(w.get("account"))["name"] for w in load_workers()}
+    return [s for a, x in zip(accs, lists) for s in x if home.get(s.get("id"), a["name"]) == a["name"]]
 
 
 def sessions():
@@ -1045,6 +1060,8 @@ def doctor_checks() -> list:
         add("warn", "Vault", f"{CFG['vault']} (folder not found)", "Fix the path in Settings, or leave it empty to work without a vault.")
     out += accounts_checks()
     _doctor_installs(add)
+    if worker_settings_problems():
+        add("warn", "Worker settings", "not used: " + ", ".join(worker_settings_problems()), "In projects.json, `worker_settings` takes: " + ", ".join(WORKER_SETTINGS))
     return out
 
 
@@ -1430,6 +1447,24 @@ def testslot_hook() -> str:
     return json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": testslot_wrapper() + " guard"}]}]}})
 
 
+# What `worker_settings` in projects.json may hold: only what a worker LOADS when it starts. Never permissions, hooks or the environment.
+WORKER_SETTINGS = {"claudeMdExcludes": list, "enabledPlugins": dict, "syncClaudeAiSkills": bool, "disableBundledSkills": bool}
+
+
+def worker_settings() -> dict:
+    """Claude Code settings for the project workers alone (the user's own sessions and the vault jobs keep theirs). Anything else is left out."""
+    got = CFG.get("worker_settings")
+    return {k: v for k, v in got.items() if isinstance(v, WORKER_SETTINGS.get(k, ()))} if isinstance(got, dict) else {}
+
+
+def worker_settings_problems() -> list:
+    """The names in `worker_settings` that are not used, for `doctor`."""
+    got = CFG.get("worker_settings")
+    if got is None:
+        return []
+    return sorted(set(got) - set(worker_settings())) if isinstance(got, dict) else ["worker_settings"]
+
+
 def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, effort=None, allow=(), deny=()):
     base = slug(label)[:40].strip("-") if label else ""
     prefix = base or f"cos-{p['slug']}"
@@ -1451,9 +1486,11 @@ def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, e
         cmd += ["--settings", profile["settings"]]
     elif model:
         cmd += ["--model", model]
-    if not profile and not _tool_list(list(allow)):   # a phase given its own commands (publish, promote) runs them without the guard;
-        # a profile worker neither: a second --settings makes Claude Code drop the profile's endpoint (and run on the Anthropic login)
-        cmd += ["--settings", testslot_hook()]
+    if not profile:    # a second --settings makes Claude Code drop the profile's endpoint (and run on the Anthropic login), so it is always ONE
+        # a phase given its own commands (publish, promote) runs them without the guard
+        settings = {**worker_settings(), **({} if _tool_list(list(allow)) else json.loads(testslot_hook()))}
+        if settings:
+            cmd += ["--settings", json.dumps(settings)]
     if effort in EFFORTS:
         cmd += ["--effort", effort]
     allow = _tool_list(list(allow))
@@ -1529,6 +1566,54 @@ def _launch_worker_locked(project, task, model, extra_dirs, mode, label=None, ef
         w["phase"] = "extraction"
     record_worker(w)
     return w
+
+
+def _has_work(log) -> bool:
+    """Whether a session's log has at least one reply of a real model: something worth going on from."""
+    return bool(log) and bool(usage.read_messages(log))
+
+
+def resume_worker(worker_id, project, prompt, model=None, extra_dirs=(), effort=None, allow=(), deny=()) -> "dict | None":
+    """Go on in the session of a worker that a usage limit or an expired login stopped, under the same id, on the account that can work
+    now. None when it cannot: unknown, on a model profile, nothing done yet, another model or effort now, or not confirmed ended.
+
+    Claude Code keeps the options of a session it knows and starts a COPY if any is given; an account that never had the session
+    knows none, so there they are all given again (without them it would run with the default permissions)."""
+    w = next((x for x in load_workers() if x.get("id") == worker_id), None)
+    if not w or w.get("profile") or model in model_profiles() or w.get("model") != (model or "default") or w.get("effort") != (effort if effort in EFFORTS else None):
+        return None
+    log = usage.find_transcript(worker_id, w.get("cwd", ""))
+    if not _has_work(log):
+        return None
+    why = ACCOUNTS.stopped_by(w)                                # read before the session goes on: its log will not show it any more
+    if not end_worker(worker_id):
+        return None
+    p, account, home = lookup(project, load_projects()), pick_account(), account_of(worker_id)
+    same = (account or {}).get("name") == (home or {}).get("name")
+    known = same and any(s.get("id") == worker_id for s in _agents_of(account) or [])
+    resume = ["--resume", Path(log).stem]
+    if known:
+        cmd = ["claude", "--bg", *resume, "--", prompt]
+    else:
+        full = build_command(p, prompt, "auto", model, extra_dirs, None, effort, allow, deny)[1]
+        cmd = [*full[:2], *resume, "-n", w["name"], *full[4:-1], prompt]
+        _ready_account(cmd, w["cwd"], account)
+    with _LAUNCH_LOCK:
+        r = _claude(cmd, account, cwd=w["cwd"], capture_output=True, text=True, encoding="utf-8", timeout=120)
+    m = re.search(r"backgrounded\s*·\s*([0-9a-f]{6,})", r.stdout + r.stderr)
+    if not m:
+        return None
+    back = {**w, "resumed": w.get("resumed", 0) + 1, "resumed_at": datetime.now().isoformat(timespec="seconds"),
+            **({"account": account["name"]} if account else {})}
+    if not same and why:
+        back["left"] = [*(w.get("left") or []), {"account": home["name"], **why}]      # the account it left is still at its limit
+    if m[1] != worker_id:                                    # Claude Code went on in a copy: a worker of its own
+        back["id"] = m[1]
+        record_worker(back)
+    else:
+        with atomicio.locked(STATE / "workers.json"):
+            _save_workers([back if x.get("id") == worker_id else x for x in load_workers()])
+    return back
 
 
 def _save_workers(workers: list) -> None:
@@ -1613,10 +1698,18 @@ CURATION_PROJECT = "Vault curation"      # the "project" the curator's workers (
 BG_NO_ISOLATION = '{"worktree": {"bgIsolation": "none"}}'
 
 
+def _vault_job_options(job: str) -> list:
+    """`--model` and `--effort` of a job of the vault (`curation`, `sanitize`) from `phase_models` and `phase_efforts`."""
+    model, effort = config_map("phase_models").get(job), config_map("phase_efforts").get(job)
+    model = model if isinstance(model, str) and _MODEL_OK.match(model) else None
+    _refuse_removed(model)
+    return [*(("--model", model) if model else ()), *(("--effort", effort) if effort in EFFORTS else ())]
+
+
 def curator_command(vault, prompt):
     """The curator's launch: (command, folder). It starts INSIDE the vault (which Claude Code must trust), so its edits are plain edits of
     its own working folder: started elsewhere with `--add-dir`, a session may refuse to write the vault and work in a copy instead."""
-    return ["claude", "--bg", "-n", "cos-curation", "--permission-mode", "auto", "--plugin-dir", str(workerask.plugin(STATE)), "--settings", BG_NO_ISOLATION,
+    return ["claude", *_vault_job_options("curation"), "--bg", "-n", "cos-curation", "--permission-mode", "auto", "--plugin-dir", str(workerask.plugin(STATE)), "--settings", BG_NO_ISOLATION,
             "--disallowedTools=" + ",".join(fixed_deny()), "--", prompt], str(vault)
 
 
@@ -1644,10 +1737,9 @@ def launch_sanitizer(prompt, stage):
     """Launch the vault audit: a read-only `claude --bg` started in the folder that holds the throw-away `stage` folders of copies (never
     the vault). The same folder every time, so Claude Code's trust has to be given once."""
     cmd = ["claude", "--bg", "-n", "cos-sanitize", "--permission-mode", "auto", "--plugin-dir", str(workerask.plugin(STATE)), "--settings", BG_NO_ISOLATION, "--disallowedTools=" + ",".join(fixed_deny()), "--", prompt]
-    model, effort = config_map("phase_models").get("sanitize"), config_map("phase_efforts").get("sanitize")
-    model = model if isinstance(model, str) and _MODEL_OK.match(model) else None
-    _refuse_removed(model)
-    cmd[1:1] = [*(("--model", model) if model else ()), *(("--effort", effort) if effort in EFFORTS else ())]
+    options = _vault_job_options("sanitize")
+    model = options[1] if "--model" in options else None
+    cmd[1:1] = options
     account, cwd = pick_account(), str(Path(stage).parent)
     _ready_account(cmd, cwd, account)
     with _LAUNCH_LOCK:

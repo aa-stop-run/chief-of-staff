@@ -1373,6 +1373,7 @@ const PT = {
   "Answer to your doubts":"Resposta às tuas dúvidas",
   "History":"Histórico",
   "worker launched":"worker lançado",
+  "worker continued":"worker retomado na mesma sessão",
   "finished":"terminou",
   "failed":"falhou",
   "worker still active":"worker ainda ativo",
@@ -1656,7 +1657,6 @@ const PT = {
   "{x}: not checked yet":"{x}: a verificar",
   "it runs on {m}":"corre em {m}",
   "it runs on the request's model, else Claude Code's":"corre no modelo do pedido, senão no do Claude Code",
-  "the validation does not run; the card waits for you without it":"a validação não corre; o cartão espera por ti sem ela",
   "questions are refused until a server answers":"as perguntas são recusadas até um servidor responder",
   "these phases wait until a server answers":"estas fases ficam à espera até um servidor responder",
   "Claude Code's":"Claude Code",
@@ -1670,6 +1670,7 @@ const PT = {
   "also the report of an analysis, the local commit of «Publish» and the regression of a release":"também o relatório de uma análise, o commit local do «Publicar» e a regressão da passagem a produção",
   "also the check of an analysis, the publication and the promotion":"também a verificação de uma análise, a publicação e a promoção",
   "«Ask the worker»; the model chosen on the card for the current phase wins":"«Perguntar ao worker»; o modelo escolhido no cartão para a fase atual ganha",
+  "the drafts of the inbox promoted to the notes":"os rascunhos da inbox promovidos para as notas",
   "the vault check and the names of the links in the vault map":"a verificação do vault e os nomes das ligações no mapa do vault",
   "{n} waiting phase(s) may change model; {m}: not checked yet":"{n} fase(s) em espera podem mudar de modelo; {m}: a verificar",
   "and may start on Anthropic":"e podem arrancar na Anthropic",
@@ -1682,7 +1683,6 @@ const PT = {
   "A change applies the next time each phase starts, waiting phases included. Workers already running keep their model.":"Uma alteração vale no próximo arranque de cada fase, incluindo as que estão em espera. Os workers já a correr mantêm o modelo.",
   "Saving also puts in effect what was edited by hand in projects.json for these settings.":"Guardar ativa também o que foi editado à mão no projects.json para estas definições.",
   "the phases routed to it wait in the queue until a server answers":"as fases encaminhadas para ele ficam em espera na fila até um servidor responder",
-  "the validation of the concept or of the plan does not run, and the card waits for you without it":"a validação do conceito ou do plano não corre, e o cartão espera por ti sem ela",
   "questions to the worker are refused":"as perguntas ao worker são recusadas",
   "not in the menu: it still applies":"fora do menu: continua a valer",
   "invalid: ignored":"inválido: ignorado",
@@ -1701,6 +1701,7 @@ const PT = {
   "Save ({n})":"Guardar ({n})",
   "Discard changes":"Descartar alterações",
   "Vault check":"Verificação do vault",
+  "Vault curation":"Curadoria do vault",
   "Diagrams and analysis":"Diagramas e análise","Code analysis":"Análise de código","made by the Chief, kept outside the repo":"feito pelo Chief, guardado fora do repo",
   "Cited files unchanged · {n} commit(s) since":"Ficheiros citados sem alterações · {n} commit(s) desde então",
   "{n} cited file(s) changed · {m} commit(s) since":"{n} ficheiro(s) citado(s) mudaram · {m} commit(s) desde então",
@@ -2125,12 +2126,12 @@ function mdWarn(w,tt){
   if(w.state==="unknown")return (off?off+"; ":"")+tt("{x}: not checked yet",{x:w.unknown});
   const then=w.state==="moved"||w.effect==="runs"&&w.to?tt("it runs on {m}",{m:w.to})
     :w.effect==="runs"?tt("it runs on the request's model, else Claude Code's")
-    :w.effect==="skip"?tt("the validation does not run; the card waits for you without it")
     :w.effect==="refuse"?tt("questions are refused until a server answers"):tt("these phases wait until a server answers");
   return off+": "+then;
 }
+const MD_VAULT=["sanitize","curation"];   // the jobs of the vault: no request, never a model profile
 function mdDefault(phase,what,tt){
-  if(phase==="sanitize"||what==="effort"&&phase==="qa")return tt("Claude Code's");
+  if(MD_VAULT.includes(phase)||what==="effort"&&phase==="qa")return tt("Claude Code's");
   if(what==="effort")return tt("the pipeline's, else Claude Code's");
   return phase==="qa"?tt("the request's model, else sonnet"):tt("the request's model, else Claude Code's");
 }
@@ -2140,7 +2141,7 @@ function mdCovers(phase,tt){
     build:tt("also the report of an analysis, the local commit of «Publish» and the regression of a release"),
     review:tt("also the check of an analysis, the publication and the promotion"),
     qa:tt("«Ask the worker»; the model chosen on the card for the current phase wins"),
-    sanitize:tt("the vault check and the names of the links in the vault map")}[phase]||"";
+    sanitize:tt("the vault check and the names of the links in the vault map"),curation:tt("the drafts of the inbox promoted to the notes")}[phase]||"";
 }
 function mdConfirm(c,tt){
   return c.to.map(x=>{
@@ -2155,7 +2156,7 @@ function mdFixed(tt){
     effort:tt("Effort: these settings win over the pipeline."),
     when:tt("A change applies the next time each phase starts, waiting phases included. Workers already running keep their model."),
     hand:tt("Saving also puts in effect what was edited by hand in projects.json for these settings."),
-    off:[tt("the phases routed to it wait in the queue until a server answers"),tt("the validation of the concept or of the plan does not run, and the card waits for you without it"),
+    off:[tt("the phases routed to it wait in the queue until a server answers"),
       tt("questions to the worker are refused")]};
 }
 // the menu of one line; a value is "d" (the default) or "=" and the model or effort. What is saved but not offered stays as an option
@@ -2176,7 +2177,7 @@ function mdNotes(x,now,tt){
     +(now.model&&x.warn?`<p class="mdnote mdwarn">${esc(mdWarn(x.warn,tt))}</p>`:"");
 }
 function mdRowHtml(view,d,r,tt,nm){
-  const line=nm.phase(r.phase),all=r.phase==="sanitize"?view.models:[...view.models,...view.profiles],def=w=>tt("Default")+" · "+mdDefault(r.phase,w,tt);
+  const line=nm.phase(r.phase),all=MD_VAULT.includes(r.phase)?view.models:[...view.models,...view.profiles],def=w=>tt("Default")+" · "+mdDefault(r.phase,w,tt);
   return `<div class="mdrow${r.changed?" chg":""}"><div class="mdn"><b>${esc(line)}</b><span class="m">${esc(mdCovers(r.phase,tt))}</span></div>`
     +mdMenu("pm",r.phase,r.now,{title:tt("Model"),line,names:all,def:def("model"),follow:r.phase==="qa"?tt("The model of the request"):""})
     +mdMenu("pe",r.phase,r.nowEffort,{title:tt("Effort"),line,names:view.efforts,def:def("effort")})
@@ -2497,6 +2498,8 @@ const newAsks=(list,seen)=>asksOf(list).filter(a=>!seen.has(a.key));
 // What a phase waiting in the queue says: the servers that are off, or that no slot of its model is free yet.
 const queuedWords=q=>q.down&&q.down.length?["Waiting: {m} off; it starts when one of them answers again.",{m:q.down.join(", ")}]
   :["Waiting for {m}: no slot is free yet; it starts in order of arrival.",{m:q.model||""}];
+// The name of what waits: the validation, when it is the validation of the phase and not the phase itself.
+const queuedLabel=(f,l,name)=>{const s=(f.queued||{}).stage;return s&&s!==f.stage?name(f.kind,s):l;};
 // </review>
 let ROUTE={view:"today",q:""};
 function readHash(){
@@ -3346,7 +3349,7 @@ function statusLine(f){
   const parado=f.worker_state==="blocked"||f.worker_state==="idle"||f.worker_state==="waiting";
   const checking=(f.stage==="plan"&&f.pv&&f.pv.checking)||(f.stage==="concept"&&f.cv&&f.cv.checking);
   const logs=`<span class="path">claude logs ${esc(f.worker_id)}</span>`;
-  const working=f.queued?tt("{l}: waiting in the queue",{l})
+  const working=f.queued?tt("{l}: waiting in the queue",{l:queuedLabel(f,l,PHASE_NAME)})
     :f.stage==="build"&&f.auto&&f.auto.fixes>0&&!parado?tt("{l}: fixing the review findings (round {n} of 3){w}",{l,n:f.auto.fixes,w})
     :f.worker_id&&typeof S!=="undefined"&&S&&asksOf(S.alerts).some(a=>a.worker===f.worker_id)?`${tt("{l}: the worker asks you something.",{l})} <button class="btn" type="button" data-goask="${esc(f.worker_id)}">${tt("Answer it")}</button>${w}`
     :parado?tt("{l}: the worker is idle waiting for you (permission or question){w}",{l,w})
@@ -3363,7 +3366,7 @@ function statusLine(f){
     :f.status==="awaiting"?({plan:tt("{l} ready. Read the candidate, the tests, the promotion steps and the rollback, then approve to run the regression, or ask for changes.",{l}),
         build:tt("{l} finished: {v}. Only a POSITIVE verdict lets you approve the promotion.",{l,v:relVerdictLabel(f.artifacts.build)}),
         review:tt("{l} finished. Read the result and close the request.",{l})}[f.stage]+" "+tt("To talk to the worker: {cmd}",{cmd:cp(attachCmd(f.worker_id,attachMap()))})):null):null;
-  const attach=tt("To talk to the worker: {cmd}",{cmd:cp(attachCmd(f.worker_id,attachMap()))});
+  const attach=f.worker_id?tt("To talk to the worker: {cmd}",{cmd:cp(attachCmd(f.worker_id,attachMap()))}):"";
   let awaiting;
   if(f.stage==="build"&&f.history.some(h=>h.event==="automatic review failed"))awaiting=tt("{l} ready, but the automatic review did not start: click “Send to review”.",{l});
   else if(f.stage==="review"&&f.kind==="analysis")awaiting=tt("{l} ready ({v}). Read the findings and accept the analysis, or ask for fixes.",{l,v:VERDICT[parseReview(f.artifacts.review).verdict][0].toLowerCase()});
@@ -4330,7 +4333,7 @@ function planSet(pl){
     <p class="m">${tt("A worker stopped by a limit is restarted after the limit resets (at most 3 times per request), unless Claude Code continues by itself.")}</p>`;
 }
 // ---- Settings → «Models» (pure parts in the `// <models>` region)
-const MD_NAMES={kind:k=>KIND_LABEL[k]||k,phase:(p,k)=>k?PHASE_NAME(k,p):p==="sanitize"?tt("Vault check"):tt(PHASE_LABEL[p]||p)};
+const MD_NAMES={kind:k=>KIND_LABEL[k]||k,phase:(p,k)=>k?PHASE_NAME(k,p):p==="sanitize"?tt("Vault check"):p==="curation"?tt("Vault curation"):tt(PHASE_LABEL[p]||p)};
 function renderModels(){
   const box=$("setModels");if(!box||!SET||!SET.models)return;
   const a=box.contains(document.activeElement)?document.activeElement:null,same=e=>JSON.stringify({...e.dataset}),was=a&&same(a);
