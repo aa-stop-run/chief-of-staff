@@ -10,7 +10,6 @@ import json
 import chief
 import pipelines
 import prompts_kinds
-from feature_checks import SUBCHECKS
 
 PHASES = ("concept", "concept-validation", "spec", "plan", "plan-validation", "build", "review", "qa", "sanitize", "curation")
 VAULT_JOBS = ("sanitize", "curation")       # they belong to no request and never run on a model profile
@@ -139,7 +138,7 @@ def _warning(phase: str, model: str, state: str) -> "dict | None":
     if target in chief.model_profiles():
         return {**out, "state": "moved", "to": target} if down else None
     if target is False:
-        return {**out, "effect": "refuse" if phase == "qa" else "skip" if phase in SUBCHECKS else "wait"}
+        return {**out, "effect": "refuse" if phase == "qa" else "wait"}
     return {**out, "effect": "runs", "to": target}
 
 

@@ -155,6 +155,11 @@ def _queue_key(q: dict) -> tuple:
     return (q.get("since") or "", q.get("seq") or 0)
 
 
+def _shown_stage(phase: str) -> str:
+    """The stage the history shows for `phase`: a validation happens inside the phase it validates."""
+    return SUBCHECKS[phase]["parent"] if phase in SUBCHECKS else phase
+
+
 class Features(CheckFlow, JunctionFlow):
     def __init__(self, root, launcher, is_active, grace_s: int = 0, is_busy=None, on_release=None,
                  auto_review: bool = False, committer=None, publisher=None, note_lang: str = "English", has_vault: bool = True,
@@ -1360,17 +1365,8 @@ class Features(CheckFlow, JunctionFlow):
         d = self._dir(f["id"])
         d.mkdir(parents=True, exist_ok=True)
         stage = f["stage"]
-        routed = self._route_for(f, stage)[0] if (self._slots or self._resolve) else None   # only a host with model profiles
-        model, skipped = self._resolve_model(f, routed)
-        if model is False:                       # every profile of its chain is down and Anthropic is not a fallback: it waits
-            if not f.get("queued"):
-                self._log(f, "model unavailable", stage, f"{', '.join(skipped)} unavailable → waiting")
-            self._wait_for(f, stage, routed, feedback, routed, down=skipped)
-            return
-        if skipped:
-            self._log(f, "model unavailable", stage, f"{', '.join(skipped)} unavailable → {model or 'Anthropic'}")
-        if self._slot_taken(fs, f, model):
-            self._wait_for(f, stage, model, feedback, routed)
+        ready, model = self._model_or_wait(fs, f, stage, feedback)
+        if not ready:
             return
         old = d / ARTIFACT[stage]
         moved = None
@@ -1393,7 +1389,7 @@ class Features(CheckFlow, JunctionFlow):
             old_q.replace(moved_q)
         try:
             w = self._spawn(f, stage, self._task(f, feedback), [str(d)], f"{_slug(f['title'])[:30].strip('-')}-{stage}",
-                            model=model if (self._slots or self._resolve) else _ROUTE)
+                            model=model)
         except Exception as e:
             if moved_q:
                 moved_q.replace(old_q)
@@ -1430,6 +1426,26 @@ class Features(CheckFlow, JunctionFlow):
         return (chosen or model), effort
 
     # ---- a model with few slots (a local model profile): its phases wait for a free one ----
+    def _model_or_wait(self, fs: list, f: dict, phase: str, feedback: str) -> tuple:
+        """(True, the model `phase` starts on now), or (False, None) when it was left waiting: every server of its chain is off and
+        Anthropic is not a fallback, or its model has no free slot. `phase`: a main phase, or a validation (SUBCHECKS)."""
+        if not (self._slots or self._resolve):       # a host without model profiles: `_spawn` routes it, nothing ever waits
+            return True, _ROUTE
+        at = _shown_stage(phase)
+        routed = self._route_for(f, phase)[0]
+        model, skipped = self._resolve_model(f, routed)
+        if model is False:                       # every profile of its chain is down and Anthropic is not a fallback: it waits
+            if not f.get("queued"):
+                self._log(f, "model unavailable", at, f"{', '.join(skipped)} unavailable → waiting")
+            self._wait_for(f, phase, routed, feedback, routed, down=skipped)
+            return False, None
+        if skipped:
+            self._log(f, "model unavailable", at, f"{', '.join(skipped)} unavailable → {model or 'Anthropic'}")
+        if self._slot_taken(fs, f, model):
+            self._wait_for(f, phase, model, feedback, routed)
+            return False, None
+        return True, model
+
     def _slot_taken(self, fs: list, f: dict, model) -> bool:
         cap = self._slots(model) if self._slots and model else None
         if not cap:
@@ -1541,13 +1557,16 @@ class Features(CheckFlow, JunctionFlow):
         """The phase waits for a free slot of `model`, or (`down`: the profiles that did not answer) for one of its servers to come
         back; the ticker (start_queued) starts it. Nothing is launched or moved."""
         if not (f.get("queued") or {}).get("model") == model:
-            self._log(f, f"waiting for {model}", stage)
+            self._log(f, f"waiting for {model}", _shown_stage(stage))
         old = f.get("queued") or {}
         f["queued"] = {"stage": stage, "model": model, "routed": routed or model, "feedback": feedback,
                        "since": old.get("since") or _now(), "seq": old.get("seq") or next(_QUEUE_SEQ)}
         if down:
             f["queued"]["down"] = list(down)               # the card says the servers are off, not that no slot is free
-        f["feedback"] = {"stage": stage, "text": feedback}     # «Try again» repeats it even if the wait ends in a failure
+        if stage in SUBCHECKS:
+            self._sv(f, stage)["checking"] = True              # it is the validation that waits: the feedback stays the phase's own
+        else:
+            f["feedback"] = {"stage": stage, "text": feedback}     # «Try again» repeats it even if the wait ends in a failure
         f["status"] = WORKING
         f.pop("profile", None)
         if f.get("worker_id"):                     # the previous phase's session: it has nothing left to do while this waits
@@ -1583,15 +1602,24 @@ class Features(CheckFlow, JunctionFlow):
                     dirty = True
                 if self._slot_taken(fs, f, target):
                     if target != q.get("model"):          # it now waits for another model (its server went off, or came back)
-                        self._log(f, f"waiting for {target}", q.get("stage", f["stage"]))
+                        self._log(f, f"waiting for {target}", f["stage"])
                         q["model"] = target
                         dirty = True
                     continue
                 dirty = True
+                check = q.get("stage") if q.get("stage") in SUBCHECKS else None
                 try:
-                    self._start(fs, f, q.get("feedback") or "")
+                    if check:
+                        self._start_subcheck(fs, f, check)
+                    else:
+                        self._start(fs, f, q.get("feedback") or "")
                 except FeatureError as e:
                     f.pop("queued", None)
+                    if check:                             # the phase is finished: it waits for the user, without validation
+                        self._sv(f, check)["checking"] = False
+                        f["status"] = AWAITING
+                        self._log(f, SUBCHECKS[check]["failed"], f["stage"], str(e))
+                        continue
                     f["status"] = FAILED
                     self._log(f, "could not start after waiting", f["stage"], str(e))
                     continue

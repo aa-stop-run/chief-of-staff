@@ -1643,7 +1643,6 @@ const PT = {
   "{x}: not checked yet":"{x}: a verificar",
   "it runs on {m}":"corre em {m}",
   "it runs on the request's model, else Claude Code's":"corre no modelo do pedido, senão no do Claude Code",
-  "the validation does not run; the card waits for you without it":"a validação não corre; o cartão espera por ti sem ela",
   "questions are refused until a server answers":"as perguntas são recusadas até um servidor responder",
   "these phases wait until a server answers":"estas fases ficam à espera até um servidor responder",
   "Claude Code's":"Claude Code",
@@ -1670,7 +1669,6 @@ const PT = {
   "A change applies the next time each phase starts, waiting phases included. Workers already running keep their model.":"Uma alteração vale no próximo arranque de cada fase, incluindo as que estão em espera. Os workers já a correr mantêm o modelo.",
   "Saving also puts in effect what was edited by hand in projects.json for these settings.":"Guardar ativa também o que foi editado à mão no projects.json para estas definições.",
   "the phases routed to it wait in the queue until a server answers":"as fases encaminhadas para ele ficam em espera na fila até um servidor responder",
-  "the validation of the concept or of the plan does not run, and the card waits for you without it":"a validação do conceito ou do plano não corre, e o cartão espera por ti sem ela",
   "questions to the worker are refused":"as perguntas ao worker são recusadas",
   "not in the menu: it still applies":"fora do menu: continua a valer",
   "invalid: ignored":"inválido: ignorado",
@@ -2114,7 +2112,6 @@ function mdWarn(w,tt){
   if(w.state==="unknown")return (off?off+"; ":"")+tt("{x}: not checked yet",{x:w.unknown});
   const then=w.state==="moved"||w.effect==="runs"&&w.to?tt("it runs on {m}",{m:w.to})
     :w.effect==="runs"?tt("it runs on the request's model, else Claude Code's")
-    :w.effect==="skip"?tt("the validation does not run; the card waits for you without it")
     :w.effect==="refuse"?tt("questions are refused until a server answers"):tt("these phases wait until a server answers");
   return off+": "+then;
 }
@@ -2145,7 +2142,7 @@ function mdFixed(tt){
     effort:tt("Effort: these settings win over the pipeline."),
     when:tt("A change applies the next time each phase starts, waiting phases included. Workers already running keep their model."),
     hand:tt("Saving also puts in effect what was edited by hand in projects.json for these settings."),
-    off:[tt("the phases routed to it wait in the queue until a server answers"),tt("the validation of the concept or of the plan does not run, and the card waits for you without it"),
+    off:[tt("the phases routed to it wait in the queue until a server answers"),
       tt("questions to the worker are refused")]};
 }
 // the menu of one line; a value is "d" (the default) or "=" and the model or effort. What is saved but not offered stays as an option
@@ -2487,6 +2484,8 @@ const newAsks=(list,seen)=>asksOf(list).filter(a=>!seen.has(a.key));
 // What a phase waiting in the queue says: the servers that are off, or that no slot of its model is free yet.
 const queuedWords=q=>q.down&&q.down.length?["Waiting: {m} off; it starts when one of them answers again.",{m:q.down.join(", ")}]
   :["Waiting for {m}: no slot is free yet; it starts in order of arrival.",{m:q.model||""}];
+// The name of what waits: the validation, when it is the validation of the phase and not the phase itself.
+const queuedLabel=(f,l,name)=>{const s=(f.queued||{}).stage;return s&&s!==f.stage?name(f.kind,s):l;};
 // </review>
 let ROUTE={view:"today",q:""};
 function readHash(){
@@ -3325,7 +3324,7 @@ function statusLine(f){
   const what={concept:tt("the concept"),spec:tt("the spec"),plan:tt("the plan"),build:tt("the report"),review:tt("the review")}[f.stage];
   const parado=f.worker_state==="blocked"||f.worker_state==="idle"||f.worker_state==="waiting";
   const checking=(f.stage==="plan"&&f.pv&&f.pv.checking)||(f.stage==="concept"&&f.cv&&f.cv.checking);
-  const working=f.queued?tt("{l}: waiting in the queue",{l})
+  const working=f.queued?tt("{l}: waiting in the queue",{l:queuedLabel(f,l,PHASE_NAME)})
     :f.stage==="build"&&f.auto&&f.auto.fixes>0&&!parado?tt("{l}: fixing the review findings (round {n} of 3){w}",{l,n:f.auto.fixes,w})
     :f.worker_id&&typeof S!=="undefined"&&S&&asksOf(S.alerts).some(a=>a.worker===f.worker_id)?`${tt("{l}: the worker asks you something.",{l})} <button class="btn" type="button" data-goask="${esc(f.worker_id)}">${tt("Answer it")}</button>${w}`
     :parado?tt("{l}: the worker is idle waiting for you (permission or question){w}",{l,w})
@@ -3342,7 +3341,7 @@ function statusLine(f){
     :f.status==="awaiting"?({plan:tt("{l} ready. Read the candidate, the tests, the promotion steps and the rollback, then approve to run the regression, or ask for changes.",{l}),
         build:tt("{l} finished: {v}. Only a POSITIVE verdict lets you approve the promotion.",{l,v:relVerdictLabel(f.artifacts.build)}),
         review:tt("{l} finished. Read the result and close the request.",{l})}[f.stage]+" "+tt("To talk to the worker: {cmd}",{cmd:cp(attachCmd(f.worker_id,attachMap()))})):null):null;
-  const attach=tt("To talk to the worker: {cmd}",{cmd:cp(attachCmd(f.worker_id,attachMap()))});
+  const attach=f.worker_id?tt("To talk to the worker: {cmd}",{cmd:cp(attachCmd(f.worker_id,attachMap()))}):"";
   let awaiting;
   if(f.stage==="build"&&f.history.some(h=>h.event==="automatic review failed"))awaiting=tt("{l} ready, but the automatic review did not start: click “Send to review”.",{l});
   else if(f.stage==="review"&&f.kind==="analysis")awaiting=tt("{l} ready ({v}). Read the findings and accept the analysis, or ask for fixes.",{l,v:VERDICT[parseReview(f.artifacts.review).verdict][0].toLowerCase()});

@@ -95,8 +95,6 @@ def warn(state, down=(), unknown="", to="", effect=""):
      "qwen desligado: corre no modelo do pedido, senão no do Claude Code"),
     (warn("down", OFF, effect="wait"), "qwen is off: these phases wait until a server answers",
      "qwen desligado: estas fases ficam à espera até um servidor responder"),
-    (warn("down", OFF, effect="skip"), "qwen is off: the validation does not run; the card waits for you without it",
-     "qwen desligado: a validação não corre; o cartão espera por ti sem ela"),
     (warn("down", OFF, effect="refuse"), "qwen is off: questions are refused until a server answers",
      "qwen desligado: as perguntas são recusadas até um servidor responder"),
 ])
@@ -130,8 +128,8 @@ def test_the_fixed_texts_are_there():
     en, pt = call("mdFixed(tt)"), call("mdFixed(tt)", "pt")
     assert "card" in en["model"] and "pipeline" in en["model"] and "win" in en["model"] and "these settings win" in en["effort"]
     assert "cartão" in pt["model"] and "ganha" in pt["model"] and "estas definições ganham" in pt["effort"]
-    assert len(en["off"]) == len(pt["off"]) == 3
-    for words, texts in ((("wait", "validation", "refused"), en["off"]), (("espera", "validaç", "recusad"), pt["off"])):
+    assert len(en["off"]) == len(pt["off"]) == 2
+    for words, texts in ((("wait", "refused"), en["off"]), (("espera", "recusad"), pt["off"])):
         assert all(w in t for w, t in zip(words, texts))
     for t, f in ((en, "en"), (pt, "pt")):
         html = call(HTML.replace("d,", "mdNew(),", 1), f, v=VIEW)

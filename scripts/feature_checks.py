@@ -103,6 +103,9 @@ class CheckFlow:
 
     def _start_subcheck(self, fs: list, f: dict, phase: str) -> None:
         cfg = SUBCHECKS[phase]
+        ready, model = self._model_or_wait(fs, f, phase, "")
+        if not ready:                    # queued: `Features.start_queued` calls this again when its model can take it
+            return
         d = self._dir(f["id"])
         sv = self._sv(f, phase)
         old, moved = d / cfg["artifact"], None
@@ -115,12 +118,13 @@ class CheckFlow:
             "title": f["title"], "fid": f["id"], "project": f["project"], "desc": f["desc"], "dir": d,
             "note_lang": self._note_lang, "part": bool(f.get("part"))})
         try:
-            w = self._spawn(f, phase, task, [str(d)], f"{_slug(f['title'])[:30].strip('-')}-{cfg['slug']}")
+            w = self._spawn(f, phase, task, [str(d)], f"{_slug(f['title'])[:30].strip('-')}-{cfg['slug']}", model=model)
         except Exception as e:
             if moved:
                 moved.replace(old)
             raise FeatureError(f"could not launch the validator: {e}") from e
         self._tag(w, f, phase)
+        f.pop("queued", None)
         previous = f["worker_id"]
         sv["checking"] = True
         f.update(status=WORKING, worker_id=w["id"], worker_name=w.get("name", ""), step=step["id"])
