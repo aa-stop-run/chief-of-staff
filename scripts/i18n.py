@@ -82,6 +82,7 @@ PAIRS = [
      "não consegui lançar o validador: o perfil «{0}» foi removido: escolhe outro modelo neste pedido ou volta a escrevê-lo em model_profiles"),
     ("could not launch the worker: {0}", "não consegui lançar o worker: {0}"),
     ("question required (max. {0} characters)", "pergunta obrigatória (máx. {0} caracteres)"),
+    ("the previous session is working again: wait for it, or cancel the request", "a sessão anterior voltou a trabalhar: espera por ela, ou cancela o pedido"),
     ("the previous question is still being answered", "a pergunta anterior ainda está a ser respondida"),
     ("suggestion not found", "sugestão não encontrada"),
     ("the promotion plan lacks a required section (Candidate, Regression tests, Promotion steps, Post-checks, Rollback): ask for changes", "o plano da passagem não tem uma secção obrigatória (Candidate, Regression tests, Promotion steps, Post-checks, Rollback): pede alterações"),

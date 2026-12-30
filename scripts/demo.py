@@ -527,7 +527,7 @@ def seed(base: Path, now: datetime | None = None) -> Path:
 
 
 # ---------------------------------------------------------------- the simulated machine
-PATCHED_CHIEF = ("worker_limit", "request_branches", "sessions_checked", "launch_worker", "stop_worker", "commit_worktree", "open_session", "launch_curator", "clone_project",
+PATCHED_CHIEF = ("worker_limit", "worker_api_error", "request_branches", "sessions_checked", "launch_worker", "stop_worker", "commit_worktree", "open_session", "launch_curator", "clone_project",
                  "worker_last_message", "request_finish", "request_diff", "cleanup_request", "integrate_request", "_probe")
 PATCHED_SETTINGS = ("github_status", "plan_connection", "connect_plan", "disconnect_plan")
 
@@ -550,6 +550,10 @@ class Runtime:
 
     def worker_limit(self, worker_id):
         return self.limited.get(worker_id)
+
+    @staticmethod
+    def worker_api_error(worker_id):
+        return None
 
     def set_limit(self, worker_id, on, auto=False, minutes=90):
         if on:

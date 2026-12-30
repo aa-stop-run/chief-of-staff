@@ -14,6 +14,8 @@ class Alerts:
         """The candidate alerts of this moment: (key, kind, project, title, detail, extra). `asks`: what workers ask the user
         (`workerask.pending`): each is an alert of its own, shown at once, with the request in it (`ask`) so it can be answered."""
         out, titles = [], {f.get("id"): f.get("title", "") for f in features}
+        # stopped at an API error: it restarts by itself or its request has failed, nobody waits for an answer
+        stopped = {(x.get(key) or {}).get("worker") for f in features for x in (f, *f.get("qa", [])) for key in ("api_wait", "api_error")}
         for w in workers:
             if w.get("state") == "blocked":
                 title = titles.get(w.get("request")) or w.get("name") or w.get("label") or str(w.get("id"))
@@ -21,7 +23,7 @@ class Alerts:
                 mine = [a for a in asks if a["worker"] == w.get("id")]
                 out += [(f"ask:{a['id']}", "blocked", w.get("project", ""), title, detail, {"worker": w["id"], "name": w.get("name", ""), "ask": a})
                         for a in mine]
-                if not mine:
+                if not mine and w.get("id") not in stopped:
                     out.append((f"blocked:{w.get('id')}", "blocked", w.get("project", ""), title, detail,
                                 {"worker": w.get("id"), "name": w.get("name", "")}))
         for f in features:

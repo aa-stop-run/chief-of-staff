@@ -1143,6 +1143,20 @@ const PT = {
   "the request's model":"o modelo do pedido",
   "Claude Code":"Claude Code",
   "resumed after usage limit":"retomado após limite de utilização",
+  "Stopped by an API error: {e}. It restarts by itself (try {n} of {t}, {m} min after the error).":"Parou num erro da API: {e}. Recomeça sozinho (tentativa {n} de {t}, {m} min depois do erro).",
+  "{l}: waiting to restart after an API error{w}":"{l}: à espera para recomeçar depois de um erro da API{w}",
+  "{l}: stopped by an API error: {e}{w}":"{l}: parou num erro da API: {e}{w}",
+  "{l}: the phase could not be restarted: {e}":"{l}: não foi possível recomeçar a fase: {e}",
+  "It was not repeated: part of it may already have run. Check what was done before “Try again”, which closes that session, also when it has work in the background.":"Não foi repetido: uma parte pode já ter corrido. Confere o que foi feito antes de «Tentar de novo», que fecha essa sessão, mesmo com trabalho em segundo plano.",
+  "Check {logs} or try again.":"Vê {logs} ou tenta de novo.",
+  "The worker stopped by an API error: {e}":"O worker parou num erro da API: {e}",
+  "Ask again.":"Pergunta de novo.",
+  "waiting after an API error":"à espera depois de um erro da API",
+  "restarted after an API error":"recomeçado depois de um erro da API",
+  "API restart failed":"falhou o recomeço depois de um erro da API",
+  "API error: a retry does not help":"erro da API: repetir não resolve",
+  "API error: not restarted again":"erro da API: não volta a recomeçar",
+  "API error: not repeated, check what already ran":"erro da API: não foi repetido, confere o que já correu",
   "resume failed":"falhou a retoma",
   "Plan usage":"Uso do plano",
   "as of {t} ago":"há {t}",
@@ -3282,6 +3296,7 @@ function limitBanner(L){return (L||[]).length?`<p class="banner">${tt("{n} worke
 const modelsNote=f=>{const pm=f.phase_models||{},k=Object.keys(pm);return k.length?`<p class="fdesc">${esc(tt("Models"))}: ${k.map(ph=>`${esc(PHASE_NAME(f.kind,ph))} → ${esc(pm[ph])}`).join(" · ")}</p>`:"";};
 const queuedNote=f=>{if(!(f.queued&&f.status==="working"))return"";const[k,v]=queuedWords(f.queued);return`<p class="fdesc">⏳ ${tt(k,{m:esc(v.m)})}</p>`;};
 const pausedNote=f=>f.paused?`<p class="fdesc">⏸ ${tt("Paused by a usage limit")}${f.paused.until?"":""} — ${f.paused.auto?tt("Claude Code continues by itself."):tt("restarts once the limit has reset.")}${f.limit_resumes?" "+tt("Restarted {n} time(s).",{n:f.limit_resumes}):""}</p>`:"";
+const apiWaitNote=x=>x.api_wait?`<p class="fdesc">⏳ ${tt("Stopped by an API error: {e}. It restarts by itself (try {n} of {t}, {m} min after the error).",{e:esc(String(x.api_wait.text).replace(/\.+$/,"")),n:x.api_wait.n,t:x.api_wait.of,m:Math.round(x.api_wait.wait_s/60)})}</p>`:"";
 const costChip=f=>f.cost&&f.cost.workers&&(f.cost.cost_usd>0||f.cost.unpriced)?`<span class="fcost" title="${esc(costTip(f.cost,tt))}">≈ ${esc(fmtMoney(f.cost.cost_usd))}${f.cost.unpriced?"+":""}</span>`:"";
 const STG=[["concept",tt("Concept")],["spec",tt("Spec")],["plan",tt("Plan")],["build",tt("Implementation")],["review",tt("Review")]];
 const KIND_LABEL={feature:tt("Feature"),fix:tt("Bug fix"),analysis:tt("Analysis"),maintenance:tt("Maintenance"),ship:tt("Publish"),release:tt("Release")};
@@ -3318,12 +3333,22 @@ function stepper(f){
 }
 const attachMap=()=>typeof S!=="undefined"&&S?S.attach:null;
 const accountChip=f=>f.worker_account?` <span class="chip" title="${esc(tt("Account"))}">${esc(f.worker_account)}</span>`:"";
+function apiErrorLine(f,l,w,logs){
+  // the reason a card failed when its worker stopped at an API error, or null
+  const a=f.api_error;if(!a||a.worker!==f.worker_id)return null;
+  const e=esc(a.text);
+  if(a.kind==="launch")return tt("{l}: the phase could not be restarted: {e}",{l,e});
+  return tt("{l}: stopped by an API error: {e}{w}",{l,e,w})+" "+(a.kind==="unsafe"
+    ?tt("It was not repeated: part of it may already have run. Check what was done before “Try again”, which closes that session, also when it has work in the background.")
+    :tt("Check {logs} or try again.",{logs}));
+}
 function statusLine(f){
   const l=stg(f).find(s=>s[0]===f.stage)[1];
   const w=f.worker_id?` · ${cp(attachCmd(f.worker_id,attachMap()))}${f.worker_state?` <span class="chip ${["working","running"].includes(f.worker_state)?"ok":"warn"}">${esc(f.worker_state)}</span>`:""}${accountChip(f)}`:"";
   const what={concept:tt("the concept"),spec:tt("the spec"),plan:tt("the plan"),build:tt("the report"),review:tt("the review")}[f.stage];
   const parado=f.worker_state==="blocked"||f.worker_state==="idle"||f.worker_state==="waiting";
   const checking=(f.stage==="plan"&&f.pv&&f.pv.checking)||(f.stage==="concept"&&f.cv&&f.cv.checking);
+  const logs=`<span class="path">claude logs ${esc(f.worker_id)}</span>`;
   const working=f.queued?tt("{l}: waiting in the queue",{l:queuedLabel(f,l,PHASE_NAME)})
     :f.stage==="build"&&f.auto&&f.auto.fixes>0&&!parado?tt("{l}: fixing the review findings (round {n} of 3){w}",{l,n:f.auto.fixes,w})
     :f.worker_id&&typeof S!=="undefined"&&S&&asksOf(S.alerts).some(a=>a.worker===f.worker_id)?`${tt("{l}: the worker asks you something.",{l})} <button class="btn" type="button" data-goask="${esc(f.worker_id)}">${tt("Answer it")}</button>${w}`
@@ -3352,9 +3377,9 @@ function statusLine(f){
       none:tt("{l} {ready} and no open questions. Read {what} and approve, or ask for changes.",{l,ready,what}),
       unparsed:tt("{l} {ready}. It has text under “Open questions” that I could not turn into a form: read {what} and answer in the decision field, or approve.",{l,ready,what})}[st];
   }
-  const m={working:shipLine&&f.status==="working"?shipLine:working,
+  const m={working:f.api_wait?tt("{l}: waiting to restart after an API error{w}",{l,w}):shipLine&&f.status==="working"?shipLine:working,
     awaiting:shipLine&&f.status==="awaiting"?shipLine:`${awaiting} ${attach}`,
-    failed:tt("{l}: the worker finished without writing the result{w}. Check {logs} or try again.",{l,w,logs:`<span class="path">claude logs ${esc(f.worker_id)}</span>`})+lastWords(f),
+    failed:apiErrorLine(f,l,w,logs)||tt("{l}: the worker finished without writing the result{w}. Check {logs} or try again.",{l,w,logs})+lastWords(f),
     done:f.kind==="release"?tt("Done. See the regression report and the promotion result above."):f.kind==="ship"?tt("Done. See the report and the publication result above."):f.kind==="analysis"?(S.vault?tt("Analysis done. The report was archived in the project and in the vault."):tt("Analysis done. The report was archived in the project.")):(()=>{const ex=parseExecution(f.artifacts.build);
       return ex==="done"?f.landing?tt("Accepted. What is left to do is below."):tt("Done. The branch {br} is in the repo; the merge and the push are yours.",{br:`<b class="path">feat/${esc(f.id)}</b>`})
         :tt("Done in the pipeline, but <b>the report does not confirm verified execution</b> ({ex}): check the report before calling it finished.",{ex:EXEC[ex][0].toLowerCase()});})(),
@@ -3842,8 +3867,9 @@ function qaHtml(f){
   const thread=qa.map(e=>{
     const you=`<div class="msg you"><div class="who">${tt("You")} · ${hm(e.at)}</div><div class="md sm">${md(e.q)}</div></div>`;
     const bot=e.status==="answered"?`<div class="msg bot"><div class="who">Worker</div><div class="md sm">${md(e.answer||"")}</div></div>`
+      :e.status==="working"&&e.api_wait?`<div class="msg bot"><div class="who">Worker</div>${apiWaitNote(e)}</div>`
       :e.status==="working"?`<div class="msg bot"><div class="who">Worker</div><p>${tt("Reading the work and preparing the answer…")}</p></div>`
-      :`<div class="msg bot bad"><div class="who">Worker</div><p>${tt("The worker stopped without answering. Ask again.")}</p></div>`;
+      :`<div class="msg bot bad"><div class="who">Worker</div><p>${e.api_error?tt("The worker stopped by an API error: {e}",{e:esc(e.api_error.text)})+" "+tt("Ask again."):tt("The worker stopped without answering. Ask again.")}</p></div>`;
     return you+bot;}).join("");
   return `<details class="qa" data-qa="${id}" data-busy="${busy?1:0}"${u.askOpen?" open":""}><summary>${tt("Ask the worker")}${qa.length?` <em>${qa.length}</em>`:""}</summary>
     <p class="qahint">${tt("The worker reads the request and the work (read-only) and answers here. It does not change the request.")}</p>
@@ -3956,7 +3982,7 @@ function featCard(f){
   const shut=!!fui(f.id).collapsed;
   return `<article class="feat s-${esc(f.status)}${shut?" collapsed":""}" data-fid="${esc(f.id)}"${f.landing?` data-land="${esc(f.landing)}"`:""}><div class="ftop"><h3>${esc(f.title)}</h3>${projLink(f.project)}<span class="kind">${esc(KIND_LABEL[f.kind]||KIND_LABEL.feature)}</span>${f.pipeline_name?`<span class="kind" title="${esc(tt("Your pipeline"))}">${esc(f.pipeline_name)}</span>`:""}${costChip(f)}${(()=>{const pr=S.projects.find(q=>q.name===f.project),d=pr?dom(pr):"other";return `<span class="dom d-${esc(d)}">${esc(cap(d))}</span>`;})()}
     ${waitChip(f)}<span class="fst">${esc(f.landing?tt(landWords(f).status):f.held?tt("Waiting"):(ST_LABEL[f.status]||f.status))}</span><button class="cardtg" type="button" data-act="cardtoggle" data-id="${esc(f.id)}" aria-expanded="${shut?"false":"true"}" title="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}" aria-label="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}">${shut?"▸":"▾"}</button></div>
-    <p class="fdesc">${esc(f.desc)}</p>${parentLine(f)}${stepper(f)}${f.held?heldNote(f):statusLine(f)}${queuedNote(f)}${modelsNote(f)}${pmEdit(f)}${pausedNote(f)}${sizeNote(f)}${splitNote(f)}${splitBlock(f)}${diffLine(f)}${diffWarnLine(f)}${threadHtml(f)}${artifacts(f)}${kindSwitch(f)}${finishHtml(f)}${actions(f)}${qaHtml(f)}
+    <p class="fdesc">${esc(f.desc)}</p>${parentLine(f)}${stepper(f)}${f.held?heldNote(f):statusLine(f)}${queuedNote(f)}${modelsNote(f)}${pmEdit(f)}${pausedNote(f)}${apiWaitNote(f)}${sizeNote(f)}${splitNote(f)}${splitBlock(f)}${diffLine(f)}${diffWarnLine(f)}${threadHtml(f)}${artifacts(f)}${kindSwitch(f)}${finishHtml(f)}${actions(f)}${qaHtml(f)}
     <details class="hist"><summary>${tt("History")}</summary><ul>${hist}</ul></details></article>`;
 }
 let featHtml="";
