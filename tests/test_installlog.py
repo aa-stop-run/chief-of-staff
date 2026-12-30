@@ -193,8 +193,8 @@ def test_the_order_with_defaults():
 
 def test_a_file_from_before_the_default(path):
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"folders": {"/p": {"last": LAST, "commits": [{"commit": "a", "state": "verified", "at": 1.0},
-                                                                            {"commit": "b", "state": "installed", "at": 2.0}]}}}),
+    path.write_text(json.dumps({"folders": {str(Path("/p")): {"last": LAST, "commits": [{"commit": "a", "state": "verified", "at": 1.0},
+                                                                                       {"commit": "b", "state": "installed", "at": 2.0}]}}}),
                     encoding="utf-8")
     log = InstallLog(path, clock=Tick())
     assert names(log) == [("a", "verified"), ("b", "installed")] and log.last("/p") == LAST and log.problem() == ""

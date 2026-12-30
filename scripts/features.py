@@ -159,8 +159,8 @@ class Features(CheckFlow, JunctionFlow):
     def __init__(self, root, launcher, is_active, grace_s: int = 0, is_busy=None, on_release=None,
                  auto_review: bool = False, committer=None, publisher=None, note_lang: str = "English", has_vault: bool = True,
                  session=None, on_launch=None, limit=None, route=None, tools=None, route_step=None, tools_for_step=None,
-                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, resolve=None, installable=None,
-                 junctions=None, tests_entry=None):
+                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, polish_checks=None, resume=None, resolve=None, installable=None,
+                 junctions=None, tests_entry=None, accounts=None):
         """is_active: the worker session exists; is_busy: it is really working (defaults to is_active).
 
         A worker may finish the phase and keep the session open waiting for input: active, but not busy."""
@@ -179,6 +179,8 @@ class Features(CheckFlow, JunctionFlow):
         self._tools = tools              # tools(kind, stage) -> (allow, deny): narrow permission rules for the phases that run git commands
         self._route = route              # route(phase, request_model) -> (model, effort): which model and effort a phase runs with
         self._route_step = route_step    # route_step(step, request_model, kind) -> (model, effort); wins over `route` when given
+        self._polish_checks = polish_checks or polish   # the same for the validations of the concept and the plan
+        self._resume = resume            # resume(worker_id, project, prompt, model, dirs, ...) -> worker or None: go on in the same session
         self._polish = polish            # polish() -> (severity, rounds) or None: review findings that still go back before you decide
         self._slots = slots              # slots(model) -> how many workers of that model may run at once (a model profile), or None
         self._resolve = resolve          # resolve(model) -> (model to launch, profiles skipped as down); "" = Anthropic
@@ -193,6 +195,7 @@ class Features(CheckFlow, JunctionFlow):
         self._installable = installable or (lambda path: False)   # installable(project_path) -> can the project be installed on this machine?
         self._junctions = junctions      # junction.Junctions: tests the junction before «Integrate»; None = integrate without it (the demo)
         self._tests_entry = tests_entry or (lambda project: ({}, ""))    # tests_entry(project name) -> (its test command, why it is invalid)
+        self._accounts = accounts        # .other(worker_id) -> a free account's name or None, .lost_login(worker_id), .end(worker_id) -> ended?
         self._lock = threading.RLock()
 
     # ---- persistence ----
@@ -254,6 +257,7 @@ class Features(CheckFlow, JunctionFlow):
                 changed = True
                 if new == AWAITING:
                     f.pop("limit_resumes", None)                    # the phase is done: a later limit is a new episode
+                    f.pop("login_restarts", None)
                 if new == AWAITING and self._auto_review:
                     self._advance(fs, f)
         return changed
@@ -271,6 +275,8 @@ class Features(CheckFlow, JunctionFlow):
                 continue
             if f.get("limit_gave_up") and f["limit_gave_up"] == f.get("worker_id"):
                 continue                                   # its log still shows the notice: the request already gave up on it
+            if self._just_continued(f):
+                continue                                   # its log may still end at the notice it has just gone on from
             n = self._limit(f.get("worker_id", ""))
             if n and n.get("resume_at"):
                 new = {"until": n["resume_at"], "kind": n.get("kind", "session"), "auto": bool(n.get("auto"))}
@@ -307,18 +313,100 @@ class Features(CheckFlow, JunctionFlow):
                 f.pop("paused", None)
                 dirty = True
                 self._log(f, "resumed after usage limit", f["stage"], f"try {f['limit_resumes']} of {MAX_LIMIT_RESUMES}")
-                try:
-                    if self._checking(f):
-                        self._start_subcheck(fs, f, self._checking(f))
-                    else:
-                        self._start(fs, f, self._pending_feedback(f))
+                if self._start_again(fs, f):
                     restarted.append(f["id"])
-                except FeatureError as e:
-                    f["status"] = FAILED
-                    self._log(f, "resume failed", f["stage"], str(e))
             if dirty:
                 self._save(fs)
         return restarted
+
+    def _just_continued(self, f: dict) -> bool:
+        return f.get("continued") == f.get("worker_id") and self._recent(f)
+
+    def _continue(self, f: dict) -> bool:
+        """Go on in the session a limit cut, keeping what it had read and done. False: it cannot (no work in it yet, another model or
+        effort now, a session that may still be alive): the phase starts again."""
+        if not self._resume or f.get("queued") or not f.get("worker_id"):
+            return False
+        phase = self._checking(f) or f["stage"]
+        routed, effort = self._route_for(f, phase)
+        model, skipped = self._resolve_model(f, routed)
+        if model is False or skipped:
+            return False
+        try:
+            w = self._resume(f["worker_id"], f["project"], self._prompts(f).RESUMED, model or None, [str(self._dir(f["id"]))],
+                             **self._launch_rules(f, phase, effort))
+        except Exception as e:  # noqa: BLE001 - going on is a saving: without it the phase starts again as it always did
+            _warn(f"could not continue worker {f['worker_id']}: {e}")
+            return False
+        if not w:
+            return False
+        f.pop("switched_from", None)                     # the same session on another account: its next limit may move it again
+        f.update(status=WORKING, worker_id=w["id"], worker_name=w.get("name", ""), continued=w["id"])
+        self._tag(w, f, phase)
+        self._log(f, "worker continued", f["stage"], w.get("name", ""))
+        return True
+
+    def _start_again(self, fs: list, f: dict) -> bool:
+        """The phase (or the check) that was running: in the same session when it can go on, else from the start with the same
+        instructions."""
+        try:
+            if self._continue(f):
+                return True
+            if self._checking(f):
+                self._start_subcheck(fs, f, self._checking(f))
+            else:
+                self._start(fs, f, self._pending_feedback(f))
+            return True
+        except Exception as e:  # noqa: BLE001 - one request that cannot start must not lose what was done for the others
+            f["status"] = FAILED
+            self._log(f, "resume failed", f["stage"], str(e))
+            return False
+
+    # ---- several Claude accounts: a phase stopped by one account's limit goes on in another ----
+    def switch_accounts(self) -> list:
+        """Restart, on another account, the phases that a usage limit or an expired login stopped. The old session must have ended
+        first: it would wake up at its reset and write to the same files. A publication or promotion is never repeated by itself: it
+        waits. Finding a free account and ending the session take seconds, so they run without the lock; what was seen is checked again
+        with it. Returns the ids restarted."""
+        if not self._accounts:
+            return []
+        with self._lock:
+            stopped = [(f["id"], f["worker_id"]) for f in self._load() if self._stopped_by_account(f)]
+        restarted = []
+        for fid, wid in stopped:
+            name = self._accounts.other(wid)
+            if name and self._accounts.end(wid) and self._go_on_in(fid, wid, name):
+                restarted.append(fid)
+        return restarted
+
+    def _stopped_by_account(self, f: dict) -> str:
+        """"limit" or "login" when the request's worker stopped for that and its phase may go on in another account, else ""."""
+        wid = f.get("worker_id", "")
+        if not wid or f["status"] not in (WORKING, FAILED) or f.get("queued") or f.get("switched_from") == wid or self._just_continued(f):
+            return ""
+        why = "limit" if f.get("paused") and self._limit and self._limit(wid) else \
+            "login" if f["status"] == WORKING and self._accounts.lost_login(wid) else ""
+        if not why or (why == "login" and f.get("login_restarts", 0) >= MAX_LIMIT_RESUMES):
+            return ""
+        risky = (self._stage_step(f) or {}).get("mode") in pipelines.RISKY_MODES and not self._checking(f)
+        return "" if risky else why
+
+    def _go_on_in(self, fid: str, wid: str, name: str) -> bool:
+        with self._lock:
+            fs = self._load()
+            f = next((x for x in fs if x["id"] == fid), None)
+            why = self._stopped_by_account(f) if f and f.get("worker_id") == wid else ""
+            if not why:                                            # approved, cancelled or restarted meanwhile
+                return False
+            f.pop("paused", None)
+            f["switched_from"] = wid                               # one attempt per worker: a launch that fails is not repeated every tick
+            if why == "login":
+                f["login_restarts"] = f.get("login_restarts", 0) + 1
+            self._log(f, "switched account", f["stage"], name + (": the login had expired" if why == "login" else ""))
+            self._save(fs)
+            done = self._start_again(fs, f)
+            self._save(fs)
+            return done
 
     def _give_up_after_limits(self, f: dict) -> None:
         """The phase was restarted MAX_LIMIT_RESUMES times after usage limits: it fails, with the reason, and the session left at
@@ -1020,6 +1108,7 @@ class Features(CheckFlow, JunctionFlow):
             f = self._get(fs, fid)
             self._need(f, FAILED)
             f.pop("limit_resumes", None)                            # the user's own restart: automatic restarts may run again
+            f.pop("login_restarts", None)
             f.pop("limit_gave_up", None)
             if self._checking(f):
                 self._start_subcheck(fs, f, self._checking(f))
@@ -1512,15 +1601,9 @@ class Features(CheckFlow, JunctionFlow):
                 self._save(fs)
         return started
 
-    def _spawn(self, f: dict, phase: str, task: str, extra_dirs: list, label: str, model=_ROUTE) -> dict:
-        """Launch the worker for one phase of a request with the model and effort the routing gives that phase. `model`: the one
-        the caller already resolved; by default the phase is routed and resolved here («Ask the worker»)."""
+    def _launch_rules(self, f: dict, phase: str, effort) -> dict:
+        """The effort and the permission rules one phase of a request is launched with."""
         step = None if phase == "qa" else self._step_by_phase(f, phase)
-        routed, effort = self._route_for(f, phase)
-        if model is _ROUTE:
-            model, skipped = self._resolve_model(f, routed)
-            if model is False:
-                raise RuntimeError(f"{', '.join(skipped)} unavailable and Anthropic is not a fallback: try again later")
         extra = {"effort": effort} if effort else {}
         kind = f.get("kind", "feature")
         if self._tools_for_step and step:
@@ -1531,8 +1614,18 @@ class Features(CheckFlow, JunctionFlow):
             extra["allow"] = list(allow)
         if deny:
             extra["deny"] = list(deny)
+        return extra
+
+    def _spawn(self, f: dict, phase: str, task: str, extra_dirs: list, label: str, model=_ROUTE) -> dict:
+        """Launch the worker for one phase of a request with the model and effort the routing gives that phase. `model`: the one
+        the caller already resolved; by default the phase is routed and resolved here («Ask the worker»)."""
+        routed, effort = self._route_for(f, phase)
+        if model is _ROUTE:
+            model, skipped = self._resolve_model(f, routed)
+            if model is False:
+                raise RuntimeError(f"{', '.join(skipped)} unavailable and Anthropic is not a fallback: try again later")
         try:
-            w = self._launch(f["project"], task, model or None, extra_dirs, label=label, **extra)
+            w = self._launch(f["project"], task, model or None, extra_dirs, label=label, **self._launch_rules(f, phase, effort))
         except SystemExit as e:           # a launcher must never end the server's thread: it is a failed launch like any other
             raise RuntimeError(str(e) or "the launcher exited") from e
         if phase != "qa":                     # the request's own worker (any start path) holds the profile's slot, or none

@@ -64,10 +64,11 @@ Your last message starts with [DONE] and summarises in 5 lines what you promoted
 class Curator:
     def __init__(self, vault, state_path, launch, worker_state, commit, release, now=time.time,
                  quiet_s=QUIET_S, gap_s=GAP_S, timeout_s=TIMEOUT_S, max_attempts=MAX_ATTEMPTS, grace_s=START_GRACE_S,
-                 schema=None, limit=None):
+                 schema=None, limit=None, free=None):
         """launch(prompt)->{id,name}; worker_state(id)->claude state or None; commit(path, msg)->(ok, info); release(id).
         limit(id)->usage-limit notice (planusage.tail_notice shape) or None: a limit is a pause, never a failure; None = not checked."""
         self._limit = limit
+        self._free = free or (lambda: False)     # free() -> can another Claude account work now? Then a limit is not waited for
         self._schema = {**DEFAULT_SCHEMA, **(schema or {})}
         self.vault, self.state_path = Path(vault), Path(state_path)
         self._launch, self._worker_state, self._commit, self._release = launch, worker_state, commit, release
@@ -95,7 +96,7 @@ class Curator:
         ds = self.drafts()
         if not ds:
             return False, "inbox up to date"
-        if s["paused_until"] > self._now():
+        if self._waits(s):
             return False, "paused by a usage limit: continues by itself after it resets"
         if s["blocked"] and s["blocked"]["until"] > self._now():
             return False, "Claude Code does not trust the vault folder yet: " + self._trust_hint()
@@ -132,6 +133,9 @@ class Curator:
         except Exception:  # noqa: BLE001 - an unreadable log is "no notice"
             return None
 
+    def _waits(self, s: dict) -> bool:
+        return s["paused_until"] > self._now() and not self._free()
+
     def _live_notice(self, s: dict):
         return self._notice(s["worker_id"])
 
@@ -146,7 +150,7 @@ class Curator:
         """None, or {"until_s": seconds until curating resumes (None if unknown), "kind"}. Durations only, never clock times."""
         if live:
             return {"until_s": max(0, int(self._pause_until(live) - self._now())), "kind": live.get("kind", "session")}
-        if s["paused_until"] > self._now():
+        if self._waits(s):
             return {"until_s": int(s["paused_until"] - self._now()), "kind": s["paused_kind"]}
         return None
 

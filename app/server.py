@@ -25,6 +25,7 @@ import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 APP = Path(__file__).resolve().parent
@@ -131,9 +132,10 @@ FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_
                     route=chief.route, tools=chief.tools_for, live_known=lambda: _live["map"] is not None,
                     route_step=chief.route_step, tools_for_step=chief.tools_for_step,
                     cleaner=lambda *a: chief.cleanup_request(*a), integrator=lambda *a: _integrate(*a), pipeline_home=lambda: chief.HOME,
-                    slots=chief.profile_slots, polish=chief.review_polish, resolve=chief.resolve_profile,
+                    slots=chief.profile_slots, polish=chief.review_polish, polish_checks=chief.validation_polish, resume=None if DEMO else chief.resume_worker, resolve=chief.resolve_profile,
                     installable=lambda path: _installable(path),
-                    junctions=JUNCTIONS, tests_entry=lambda name: junction.read_entry(chief.HOME, name))
+                    junctions=JUNCTIONS, tests_entry=lambda name: junction.read_entry(chief.HOME, name),
+                    accounts=SimpleNamespace(other=chief.other_account, lost_login=chief.login_lost, end=chief.end_worker))
 TICK_S = 10
 PENDING = Pending(chief.STATE)
 def _trust_target(path) -> str:
@@ -178,7 +180,7 @@ def _curator_worker_state(worker_id: str):
 
 
 CURATOR = Curator(chief.VAULT, chief.STATE / "curation.json", chief.launch_curator, _curator_worker_state,
-                  chief.commit_worktree, chief.stop_worker, schema=chief.SCHEMA, limit=chief.worker_limit)
+                  chief.commit_worktree, chief.stop_worker, schema=chief.SCHEMA, limit=chief.worker_limit, free=chief.account_free)
 
 
 def _inbox_backlog():
@@ -190,7 +192,8 @@ SANITIZER = Sanitizer(chief.VAULT, chief.STATE / "sanitize.json", chief.ROOT / "
                       chief.commit_worktree, chief.stop_worker, chief.SCHEMA, curator=lambda: CURATOR.status(),
                       config=lambda: chief.CFG.get("sanitizer"), limit=chief.worker_limit, drafts=_inbox_backlog,
                       note_lang=chief.SCHEMA["name"],
-                      known_paths=lambda: {p["name"]: p["path"] for p in chief.load_projects() if p.get("path")})
+                      known_paths=lambda: {p["name"]: p["path"] for p in chief.load_projects() if p.get("path")},
+                      free=chief.account_free)
 
 def _vault_busy() -> str:
     cu = CURATOR.status()
@@ -203,7 +206,7 @@ def _vault_busy() -> str:
 
 MAPPER = Mapper(chief.VAULT, chief.STATE / "vaultmap.json", chief.ROOT / ".sanitize" / "mapstage", chief.launch_sanitizer, _curator_worker_state,
                 chief.commit_worktree, chief.stop_worker, chief.SCHEMA["hub_dirs"], busy=_vault_busy, config=lambda: chief.CFG.get("vault_map"),
-                limit=chief.worker_limit, note_lang=chief.SCHEMA["name"])
+                limit=chief.worker_limit, note_lang=chief.SCHEMA["name"], free=chief.account_free)
 _MAP_SEEN = {"curation": None}
 
 ONBOARD = Onboarding(chief.STATE / "onboarding.json", chief.launch_worker, _is_active,
@@ -702,7 +705,8 @@ def _build_state_uncached() -> dict:
     cur = SESSIONS.current_id()
     shown_requests, earlier = _shown(every, visible, cur)
     # artifacts, questions and answers are read only for the requests the dashboard shows, not for every request ever made
-    in_scope = [{**f, "worker_state": (_live["map"] or {}).get(f["worker_id"], ""), "cost": request_costs.get(f["id"]),
+    account_by_worker = {w["id"]: w["account"] for w in state["workers"] if w.get("account")}
+    in_scope = [{**f, "worker_account": account_by_worker.get(f["worker_id"], ""), "worker_state": (_live["map"] or {}).get(f["worker_id"], ""), "cost": request_costs.get(f["id"]),
                  "artifacts": FEATURES.artifacts(f["id"]), "questions": FEATURES.questions(f["id"]), "qa": FEATURES.qa_of(f)}
                 for f in shown_requests[::-1]]
     titles = {f["id"]: f["title"] for f in every}
@@ -729,6 +733,7 @@ def _build_state_uncached() -> dict:
     state["vault_map"] = MAPPER.status() if chief.vault_enabled() and not DEMO else None
     state["plan"] = _plan_block(LEDGER.load())
     state["limits"] = _limited_workers(sess or [])
+    state["attach"] = {} if DEMO else chief.attach_commands({w["id"] for w in state["workers"]} | {f["worker_id"] for f in in_scope})
     states = None if sess is None else {s["id"]: chief.session_state(s) for s in sess}
     state["alerts"], fresh = _alerts_now(sess, askers, in_scope, workerask.pending(chief.STATE / "asks", states))
     if chief.vault_enabled() and not DEMO and not trust.is_trusted(chief.VAULT):
@@ -1273,13 +1278,28 @@ def phase_models_view(kind: str, pipeline: str) -> tuple:
     return 200, {"phases": chief.phase_defaults(steps, kind), "models": chief.models()}
 
 
+USAGE_EVERY_S = 300
+_USAGE = {"at": None, "thread": None}
+
+
+def _refresh_usage() -> None:
+    """Every few minutes, in a thread of its own (it takes seconds): the percentages of each Claude account."""
+    running, last = _USAGE["thread"], _USAGE["at"]
+    if DEMO or not chief.accounts.load(chief.CFG) or (running and running.is_alive()) or (last and time.monotonic() - last < USAGE_EVERY_S):
+        return
+    _USAGE.update(at=time.monotonic(), thread=threading.Thread(target=chief.refresh_usage, daemon=True))
+    _USAGE["thread"].start()
+
+
 def _ticker() -> None:
     """Advance the features (automatic review, fixes, commit) even with the dashboard closed."""
     while True:
         time.sleep(TICK_S)
         try:
             SESSIONS.heartbeat()
+            _refresh_usage()
             if chief.CFG.get("resume_after_limit", True):
+                FEATURES.switch_accounts()              # another Claude account is free: no need to wait for the reset
                 FEATURES.auto_resume()
             chief.refresh_health()                      # model profiles' servers: probed here, outside any lock
             FEATURES.start_queued()                     # phases waiting for a model profile's free slot (e.g. one local Qwen)

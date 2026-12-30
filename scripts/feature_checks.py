@@ -145,6 +145,7 @@ class CheckFlow:
         verdict, counts = parse_review(path.read_text(encoding="utf-8", errors="replace") if path.is_file() else "")
         if sub and verdict != "unknown" and self._validation_back(fs, f, step, counts, path, ev):
             return
+        left = bool(plan_check and self._serious(step, counts, self._polish))   # findings you should see before the plan is built
         if sub and verdict == "blocked" and not (counts["CRITICAL"] or counts["HIGH"]) and (counts["MEDIUM"] or counts["LOW"]):
             verdict = "reserves"             # only minor findings: they inform the user, they do not send the work back
         why, codes = "no recognisable verdict", []
@@ -198,12 +199,14 @@ class CheckFlow:
             if sub:
                 self._log(f, ev["ok"], stage, "approved" if verdict == "approved" else "with reservations")
             if plan_check:
-                self._autopilot(fs, f)
+                self._autopilot(fs, f, validated=not left)
 
-    def _serious(self, step: dict, counts: dict) -> "tuple | None":
+    def _serious(self, step: dict, counts: dict, rule=None) -> "tuple | None":
         """(severity, rounds, the severities that go back, how many findings) when the check has findings that must go back to the
-        worker by themselves (`review_until_clean`); None when there are none, it is off, or the check has no fix loop."""
-        cfg = self._polish() if self._polish else None
+        worker by themselves; None when there are none, it is off, or the check has no fix loop. The validations of the concept and the
+        plan have a rule of their own (`validation_until_clean`), softer than the review's (`review_until_clean`). `rule`: another one."""
+        rule = rule or (self._polish_checks if step.get("phase") in SUBCHECKS else self._polish)
+        cfg = rule() if rule else None
         if not cfg or cfg[0] not in SEVERITIES or not isinstance(cfg[1], int) or cfg[1] <= 0:
             return None
         if not (((step.get("on") or {}).get("blocked") or {}).get("goto")):
