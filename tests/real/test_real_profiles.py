@@ -4,7 +4,8 @@ A worker is started with the command `chief.build_command` makes and a settings 
 just enough of the Messages API. No Anthropic account is involved and no token is spent: the environment is emptied, Claude Code gets a
 configuration folder of its own (so a background service of its own), and every credential around the profile is made up. What must hold:
 only the profile's own key (or `no-auth`) reaches the server, the window is respected, and Bash works in auto mode, whose checks go to
-the profile's own model. The server writes down only values it knows; anything else is recorded as UNEXPECTED, never its content."""
+the profile's own model. The test-slot guard refuses a heavy run on a hand-written profile, a generated one and without a profile.
+The server writes down only values it knows; anything else is recorded as UNEXPECTED, never its content."""
 import json
 import os
 import re
@@ -112,6 +113,9 @@ class Box:
         profiles.write_file("probe", api)
         name, cmd, _ = chief.build_command({"slug": "p", "name": "P", "path": str(self.project), "hub": ""}, "Make the file.", "auto", "probe", (), "probe")
         assert "--plugin-dir" in cmd and any(c.startswith("--disallowedTools=") for c in cmd) and cmd.count("--settings") == 1
+        return self.run(cmd)
+
+    def run(self, cmd: list) -> str:
         r = subprocess.run(cmd, cwd=self.project, env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=120)
         m = re.search(r"backgrounded\s*·\s*([0-9a-f]{6,})", r.stdout + r.stderr)
         assert m, (r.stdout + r.stderr)[-600:]
@@ -187,3 +191,57 @@ def test_a_running_worker_keeps_the_address_it_started_with(box, monkeypatch):
     assert until(lambda: any(m["done"] for m in [*old.messages(), *new.messages()]))
     print({"old": len(old.messages()), "new": len(new.messages())})
     assert any(m["done"] for m in old.messages()) and not new.messages()              # what the confirmation tells the user
+
+
+# ---- the test-slot guard reaches a real worker, however it is started ----
+def start_guarded(box, monkeypatch, server, kind: str) -> str:
+    """A worker in a normal phase (no commands of its own), on a hand-written profile, a generated one or without a profile."""
+    if kind == "generated":
+        return box.start(monkeypatch, api(server.url))
+    project = {"slug": "p", "name": "P", "path": str(box.project), "hub": ""}
+    if kind == "hand-written":
+        file = box.dir / "hand.settings.json"
+        file.write_text(json.dumps(profiles.settings_for(api(server.url))), encoding="utf-8")
+        monkeypatch.setattr(chief, "CFG", {**chief.CFG, "model_profiles": {"probe": {"settings": str(file)}}})
+        return box.run(chief.build_command(project, "Go.", "auto", "probe", (), "probe")[1])
+    # no profile: the only endpoint is the one of the environment, with a made-up key Claude Code was told to accept
+    (box.config / "settings.json").write_text("{}", encoding="utf-8")
+    for name in ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "ANTHROPIC_CUSTOM_HEADERS"):
+        box.env.pop(name)
+    box.env["ANTHROPIC_BASE_URL"] = server.url
+    about = box.config / ".claude.json"
+    about.write_text(json.dumps({**json.loads(about.read_text(encoding="utf-8")),
+                                 "customApiKeyResponses": {"approved": [box.env["ANTHROPIC_API_KEY"][-20:]], "rejected": []}}), encoding="utf-8")
+    cmd = chief.build_command(project, "Go.", "auto", "opus", (), "probe")[1]
+    assert "--settings" not in cmd
+    # without an account the auto mode refuses by itself: allow the command, so that only the guard can stop it
+    cmd[cmd.index("--permission-mode") + 1] = "acceptEdits"
+    cmd.insert(cmd.index("--"), "--allowedTools=Bash(python3:*),Bash(touch:*)")
+    return box.run(cmd)
+
+
+def check_endpoint(server, kind: str) -> None:
+    if kind != "no profile":
+        assert {m["model"] for m in server.messages()} == {"my-model"} and {m["auth"] for m in server.messages()} == {"Bearer no-auth"}
+
+
+STARTS = pytest.mark.parametrize("kind", ["hand-written", "generated", "no profile"])
+
+
+@STARTS
+def test_the_guard_refuses_a_heavy_run(box, monkeypatch, kind):
+    server = Server("python3 -m pytest --co -q ; touch ran.txt")
+    worker = start_guarded(box, monkeypatch, server, kind)
+    assert until(lambda: any(m["done"] for m in server.messages()) and '"tool_result"' in box.transcript(worker)), (server.seen, box.transcript(worker)[-1500:])
+    result = box.transcript(worker).split('"tool_result"', 1)[1]
+    assert "run this through the test slot" in result, result[:1500]
+    assert not (box.project / "ran.txt").exists()
+    check_endpoint(server, kind)
+
+
+@STARTS
+def test_the_guard_lets_a_light_command_run(box, monkeypatch, kind):
+    server = Server("touch ran.txt")
+    worker = start_guarded(box, monkeypatch, server, kind)
+    assert until(lambda: (box.project / "ran.txt").exists() and any(m["done"] for m in server.messages())), (server.seen, box.transcript(worker)[-1500:])
+    check_endpoint(server, kind)

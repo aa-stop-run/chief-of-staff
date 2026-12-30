@@ -1442,9 +1442,15 @@ def testslot_wrapper() -> str:
     return f'"{Path(sys.executable).as_posix()}" "{(ROOT / "scripts" / "testslot.py").as_posix()}" --home "{Path(HOME).as_posix()}"'
 
 
-def testslot_hook() -> str:
-    """Claude Code settings (as JSON text, for `--settings`) with the PreToolUse hook that refuses heavy test runs outside a slot."""
-    return json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": testslot_wrapper() + " guard"}]}]}})
+def testslot_hook() -> dict:
+    """The PreToolUse hook that refuses heavy test runs outside a slot, as the `hooks` of a Claude Code plugin."""
+    return {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": testslot_wrapper() + " guard"}]}]}
+
+
+def testslot_plugin() -> Path:
+    """The folder of the plugin that carries the guard. A plugin of its own, not part of `worker-plugin`: that one also goes to the
+    curator, the sanitizer and the phases with their own commands, which are not guarded."""
+    return workerask.write_plugin(STATE / "testslot-plugin", "chief-testslot", "Heavy test runs go through the Chief's test slot", testslot_hook())
 
 
 # What `worker_settings` in projects.json may hold: only what a worker LOADS when it starts. Never permissions, hooks or the environment.
@@ -1480,20 +1486,22 @@ def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, e
         cmd += ["--add-dir", str(VAULT)]
     for d in extra_dirs:
         cmd += ["--add-dir", str(d)]
+    allow = _tool_list(list(allow))
     cmd += ["--permission-mode", mode, "--plugin-dir", str(workerask.plugin(STATE))]     # a plugin, so a model profile keeps its only --settings
+    # The test-slot guard, decided on the phase's OWN allow rules only: a phase given its own commands (publish, promote) runs them without
+    # it. Rules added for another reason (a profile's) must join `allow` after this line. A plugin and not --settings: a second
+    # --settings makes Claude Code drop a model profile's endpoint (and run on the Anthropic login)
+    if not allow:
+        cmd += ["--plugin-dir", str(testslot_plugin())]
     profile = model_profiles().get(model) if model else None
     if profile:                                # another endpoint: its own settings file says where and with which model
         cmd += ["--settings", profile["settings"]]
     elif model:
         cmd += ["--model", model]
-    if not profile:    # a second --settings makes Claude Code drop the profile's endpoint (and run on the Anthropic login), so it is always ONE
-        # a phase given its own commands (publish, promote) runs them without the guard
-        settings = {**worker_settings(), **({} if _tool_list(list(allow)) else json.loads(testslot_hook()))}
-        if settings:
-            cmd += ["--settings", json.dumps(settings)]
+    if not profile and worker_settings():      # never with a profile: only ONE --settings, see above
+        cmd += ["--settings", json.dumps(worker_settings())]
     if effort in EFFORTS:
         cmd += ["--effort", effort]
-    allow = _tool_list(list(allow))
     deny = fixed_deny(allow, _tool_list(list(deny)))
     if allow:                                  # one `=` argument each, then «--»: these options are variadic and must not swallow the prompt
         cmd += ["--allowedTools=" + ",".join(allow)]
