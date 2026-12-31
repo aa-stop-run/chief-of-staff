@@ -189,6 +189,22 @@ async function check(page) {
   await page.eval(`document.querySelector("#tabToday").click()`);
   await page.waitFor(`document.querySelectorAll("article.feat").length >= 5`);
 
+  // the project filter: opens, ticks two projects, shows only their requests, closes with a tap outside, clears
+  await page.eval(`document.querySelector("#pickBtn").click()`);
+  await sleep(150);
+  await measure("project filter", "#searchBox");
+  const picks = await page.eval(`(() => { const b = document.querySelector("#picks").getBoundingClientRect(), want = [...new Set(S.features.filter(isOpen).map((f) => f.project))].slice(0, 2);
+    want.forEach((n) => [...document.querySelectorAll("#picks input")].find((i) => i.value === n).click());
+    const wrong = lastFs.filter((f) => !want.includes(f.project)).length;
+    return { fits: b.left >= 0 && b.right <= innerWidth, open: !document.querySelector("#picks").hidden, wrong, shown: lastFs.length, hash: location.hash, want }; })()`);
+  if (!picks.fits || !picks.open) problems.push("filter: the list does not fit the screen, or closes on a tick");
+  if (picks.wrong || !picks.shown || picks.want.length !== 2) problems.push(`filter: ${picks.wrong} request(s) of other projects are shown (${picks.shown} in all)`);
+  if ((picks.hash.match(/p=/g) || []).length !== 2) problems.push(`filter: the address does not keep the choice (${picks.hash})`);
+  await page.eval(`document.querySelector("main h2").click()`);
+  if (await page.eval(visible("#picks"))) problems.push("filter: a tap outside does not close the list");
+  await page.eval(`document.querySelector("#clear").click()`);
+  if (await page.eval(`location.hash.length > 1 || lastFs.length !== S.features.length`)) problems.push("filter: «Clear filter» leaves a filter");
+
   // no connection: the message stays in the header, which still fits
   await page.eval(`(async () => { window.__fetch = window.fetch; window.fetch = () => Promise.reject(new Error("offline")); await load(); })()`);
   await sleep(150);
