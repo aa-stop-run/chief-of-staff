@@ -254,3 +254,83 @@ def test_chief_archives_a_concept_under_docs_concepts(tmp_path, monkeypatch):
     info = chief.archive_doc("concept", "Alfa", "Login with 2FA", "fid-1", "2026-11-24", "## Overview\n- x\n", "en")
     dest = proj / "docs" / "concepts" / "2026-11-24-login-with-2fa.md"
     assert dest.is_file() and "Concept approved" in dest.read_text(encoding="utf-8") and "docs/concepts" in info
+
+
+# ------------------------------------------------------------------ changing the type while the validation is failed
+
+FIRST_ARTIFACT = {"fix": "spec.md", "analysis": "report.md", "feature": "concept.md", "maintenance": "concept.md"}
+
+
+def concept_check_failed(fs, fake, root, kind="feature"):
+    """A request whose concept validator stopped without writing its review."""
+    fid = new(fs, kind)["id"]
+    finish_stage(fs, fake, root, fid, "concept.md", CONCEPT)
+    fake.active.clear()
+    g = card(fs, fid)
+    assert (g["stage"], g["status"], g["cv"]["checking"]) == ("concept", "failed", True)
+    return fid
+
+
+@pytest.mark.parametrize("old,kind,after", [
+    ("feature", "fix", ("spec", "awaiting", "spec")),
+    ("feature", "analysis", ("review", "working", "review")),
+    ("feature", "maintenance", ("concept", "working", "conceptcheck")),
+    ("maintenance", "fix", ("spec", "awaiting", "spec")),
+    ("maintenance", "feature", ("concept", "working", "conceptcheck")),
+    ("maintenance", "analysis", ("review", "working", "review")),
+])
+def test_changing_the_type_after_a_failed_validation_goes_on_normally(env, old, kind, after):
+    fs, fake, root = env
+    fid = concept_check_failed(fs, fake, root, old)
+    fs.set_kind(fid, kind)
+    g = finish_stage(fs, fake, root, fid, FIRST_ARTIFACT[kind], CONCEPT)
+    assert (g["stage"], g["status"], g["step"]) == after
+
+
+def test_changing_the_type_drops_the_old_concept_validation(env):
+    fs, fake, root = env
+    fid = concept_check_failed(fs, fake, root)
+    fs.set_kind(fid, "fix")
+    assert "cv" not in card(fs, fid)
+
+
+def test_try_again_after_changing_the_type_starts_the_new_phase(env):
+    fs, fake, root = env
+    fid = concept_check_failed(fs, fake, root)
+    fs.set_kind(fid, "fix")
+    fake.active.clear()
+    assert card(fs, fid)["status"] == "failed"
+    fs.retry(fid)
+    g = card(fs, fid)
+    assert (g["stage"], g["status"], g["step"]) == ("spec", "working", "spec")
+    assert "independent concept validation" not in fake.calls[-1]["task"]
+
+
+def test_a_type_change_that_cannot_launch_keeps_the_failed_validation(env, monkeypatch):
+    fs, fake, root = env
+    fid = concept_check_failed(fs, fake, root)
+    before = card(fs, fid)
+
+    def refuse(*a, **k):
+        raise RuntimeError("no worker")
+    with monkeypatch.context() as m:
+        m.setattr(fs, "_launch", refuse)
+        with pytest.raises(FeatureError):
+            fs.set_kind(fid, "fix")
+    g = card(fs, fid)
+    assert (g["kind"], g["status"], g["cv"]) == ("feature", "failed", before["cv"])
+    fs.retry(fid)
+    assert "independent concept validation" in fake.calls[-1]["task"]
+
+
+def test_the_validation_of_the_new_type_never_overwrites_an_archived_review(env):
+    fs, fake, root = env
+    fid = new(fs)["id"]
+    concept_validated(fs, fake, root, fid, review=REVIEW_BLOCKED)
+    concept_validated(fs, fake, root, fid)
+    folder = root / "features" / fid
+    assert (folder / "concept-review.v1.md").read_text(encoding="utf-8") == REVIEW_BLOCKED
+    fs.set_kind(fid, "maintenance")
+    finish_stage(fs, fake, root, fid, "concept.md", CONCEPT)
+    assert (folder / "concept-review.v1.md").read_text(encoding="utf-8") == REVIEW_BLOCKED
+    assert (folder / "concept-review.v2.md").read_text(encoding="utf-8") == REVIEW_OK
