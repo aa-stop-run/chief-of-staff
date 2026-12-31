@@ -18,10 +18,16 @@ def call(expr: str):
     return json.loads(r.stdout)
 
 
-@pytest.mark.parametrize("h,route", [("", {"view": "today", "q": ""}), ("#", {"view": "today", "q": ""}),
-                                     ("#q=chief", {"view": "today", "q": "chief"}), ("#q=my+repo", {"view": "today", "q": "my repo"})])
-def test_empty_and_query_hashes_are_today(h, route):
-    assert call(f"parseRoute({json.dumps(h)})") == route
+@pytest.mark.parametrize("h,projects", [("", []), ("#", []), ("#p=chief", ["chief"]), ("#p=my+repo&p=chief&p=chief", ["my repo", "chief"]),
+                                     ("#q=chief", ["chief"]), ("#p=", [])])
+def test_empty_and_filter_hashes_are_today(h, projects):
+    assert call(f"parseRoute({json.dumps(h)})") == {"view": "today", "projects": projects}
+
+
+@pytest.mark.parametrize("ticked,names,picked", [([], ["a", "b"], []), (["b"], ["a", "b"], ["b"]), (["gone", "b"], ["a", "b"], ["b"]),
+                                                 (["gone"], ["a"], []), (["a"], ["ab"], [])])
+def test_the_filter_keeps_only_projects_that_exist(ticked, names, picked):
+    assert call(f"pickedOf({json.dumps(ticked)},{json.dumps(names)})") == picked
 
 
 def test_projects_route():
@@ -32,22 +38,22 @@ def test_project_route_decodes_spaces_and_symbols():
     assert call("parseRoute('#/project/R%26D%20Lab%20%231')") == {"view": "project", "name": "R&D Lab #1"}
 
 
-@pytest.mark.parametrize("route", [{"view": "today", "q": ""}, {"view": "today", "q": "my repo & co"}, {"view": "projects"},
+@pytest.mark.parametrize("route", [{"view": "today", "projects": []}, {"view": "today", "projects": ["my repo & co", "b"]}, {"view": "projects"},
                                    {"view": "project", "name": "R&D Lab #1"}, {"view": "project", "name": "ação/ü"}])
 def test_route_hash_round_trips(route):
     assert call(f"parseRoute(routeHash({json.dumps(route)}))") == route
 
 
 def test_route_hash_shapes():
-    assert call("routeHash({view:'today',q:''})") == ""
-    assert call("routeHash({view:'today',q:'a b'})") == "#q=a+b"
+    assert call("routeHash({view:'today',projects:[]})") == ""
+    assert call("routeHash({view:'today',projects:['a b','c']})") == "#p=a+b&p=c"
     assert call("routeHash({view:'projects'})") == "#/projects"
     assert call("routeHash({view:'project',name:'R&D Lab #1'})") == "#/project/R%26D%20Lab%20%231"
 
 
 @pytest.mark.parametrize("h", ["#/nope", "#/projects/x", "#/project/", "#/project", "#foo", "#/project/%E0%A4%A", "#/project/%"])
 def test_unknown_hash_falls_back_to_today(h):
-    assert call(f"parseRoute({json.dumps(h)})") == {"view": "today", "q": ""}
+    assert call(f"parseRoute({json.dumps(h)})") == {"view": "today", "projects": []}
 
 
 def test_page_has_tabs_and_view_containers_and_pt_labels():

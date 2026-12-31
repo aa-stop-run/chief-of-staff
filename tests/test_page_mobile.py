@@ -94,10 +94,9 @@ def test_toast_bottom_clears_the_action_row():
 
 
 @node
-def test_filter_hint():
-    assert call("filterHint(true)") == "Filter by repo   ( / )"
-    assert call("filterHint(false)") == "Filter by repo"
-    assert "( / )" not in call("filterHint(false)")
+def test_what_the_closed_project_filter_says():
+    t = "(s,v)=>s.replace('{n}',(v||{}).n)"
+    assert [call(f"pickLabel({p},{t})") for p in ("[]", "['A']", "['A','B']", "['A','B','C']")] == ["All projects", "A", "A, B", "3 projects"]
 
 
 # ---------------------------------------------------------------- wiring (AC7, R10, R5, R3)
