@@ -221,6 +221,26 @@ async function check(page) {
   problems.push(...await checkModels(page, measure));
   problems.push(...await checkProfiles(page, measure));
   await page.eval(`document.querySelector("#setD").close()`);
+  problems.push(...await checkPlace(page));
+  return problems;
+}
+
+// Approving from inside a long card sends it down the list: the card that followed it is then read from its start, not from its middle.
+async function checkPlace(page) {
+  const problems = [], edge = `document.querySelector(".top").getBoundingClientRect().bottom`;
+  const from = await page.eval(`(() => { const all = [...document.querySelectorAll("#feats article.feat")];
+    const card = all.find((c, i) => i < all.length - 1 && c.querySelector('[data-act="approve"]') && c.offsetHeight > innerHeight * 1.5 && !((S.features.find((f) => f.id === c.dataset.fid) || {}).stage === "review"));
+    if (!card) return null;
+    card.querySelector('[data-act="approve"]').scrollIntoView({ block: "center" });
+    return { id: card.dataset.fid, next: card.nextElementSibling.dataset.fid, y: scrollY }; })()`);
+  if (!from) return ["place: the demo has no long card to approve"];
+  const click = `document.querySelector('#feats article[data-fid="${from.id}"] [data-act="approve"]')`;
+  await page.eval(`${click}.click()`);
+  await sleep(300);
+  await page.eval(`if (armedKey) ${click}.click()`);      // the second click, when it asks for one
+  await page.waitFor(`document.querySelector("#feats article.feat").dataset.fid !== "${from.id}" && !actedOn`);
+  const top = await page.eval(`Math.round(document.querySelector('#feats article[data-fid="${from.next}"]').getBoundingClientRect().top - ${edge})`);
+  if (top < 0 || top > 200) problems.push(`place: after an approval the next card starts ${top} px from the header`);
   return problems;
 }
 
