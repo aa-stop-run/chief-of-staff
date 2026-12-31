@@ -27,7 +27,7 @@ _NOTICE = re.compile(r"Usage limit reached|You've hit your ([\w-]+(?: [\w-]+)?) 
 _MODELS = ("opus", "sonnet", "fable", "mythos", "haiku")
 _TIME = re.compile(r"(?:continuing automatically at|resets)\s+"
                    r"(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\s+"                                     # «resets Mon 12:00am»
-                   r"|(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?"  # «resets Dec 16, 5pm»
+                   r"|(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),?\s+(?:\d{4},?\s+)?(?:at\s+)?)?"  # «resets Dec 16, 5pm», «resets Jan 4, 2027, 1am»
                    r"(\d{1,2})(?::(\d{2}))?\s*([ap]m)(?:\s*\(([A-Za-z_]+(?:/[A-Za-z0-9_+-]+)*)\))?", re.I)   # «(UTC)»
 _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
@@ -94,7 +94,7 @@ def view(path, now: datetime | None = None) -> dict:
     return {"connected": True, "age_s": max(0, int((now - updated).total_seconds())), "windows": wins}
 
 
-_USAGE = re.compile(r"^Current (session|week \(all models\)): (\d+(?:\.\d+)?)% used(?:.*?resets (?:([A-Z][a-z]{2}) (\d{1,2}), )?(\d{1,2})(?::(\d{2}))?(am|pm) \(UTC\))?", re.M)
+_USAGE = re.compile(r"^Current (session|week \(all models\)): (\d+(?:\.\d+)?)% used(?:.*?resets (?:([A-Z][a-z]{2}) (\d{1,2}), (?:\d{4}, )?)?(\d{1,2})(?::(\d{2}))?(am|pm) \(UTC\))?", re.M)
 
 
 def _usage_reset(month, day, hour, minute, half, now: datetime) -> "int | None":

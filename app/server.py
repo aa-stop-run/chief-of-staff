@@ -157,7 +157,7 @@ def _keep_diagram(f: dict, html, record: dict) -> None:
 
 
 FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_S, is_busy=_is_busy,
-                    on_release=chief.stop_worker, auto_review=True, committer=chief.commit_worktree,
+                    on_release=chief.release_worker, auto_review=True, committer=chief.commit_worktree,
                     publisher=chief.archive_doc, note_lang=chief.SCHEMA["name"],
                     has_vault=chief.vault_enabled(), session=SESSIONS.current_id, on_launch=chief.tag_worker, limit=chief.worker_limit,
                     route=chief.route, tools=chief.tools_for, live_known=lambda: _live["map"] is not None,
@@ -166,7 +166,7 @@ FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_
                     slots=chief.profile_slots, polish=chief.review_polish, polish_checks=chief.validation_polish, resume=None if DEMO else chief.resume_worker, resolve=chief.resolve_profile,
                     installable=lambda path: _installable(path),
                     junctions=JUNCTIONS, tests_entry=lambda name: junction.read_entry(chief.HOME, name),
-                    accounts=SimpleNamespace(other=chief.other_account, lost_login=chief.login_lost, end=chief.end_worker),
+                    accounts=SimpleNamespace(other=chief.other_account, lost_login=chief.login_lost, end=chief.end_worker, leave=chief.leave_account, ready=chief.can_launch),
                     api_error=chief.worker_api_error, asking=_asking, background=_in_background,
                     document_command=lambda: chief.diagram_command(), keep_document=lambda *a: _keep_diagram(*a),
                     make_source=lambda path, commit, dest: documents.make_source(path, commit, dest, chief.secret_paths), verifier=DOCRUN)
@@ -1124,6 +1124,8 @@ class Handler(BaseHTTPRequestHandler):
             return settings.set_clone_hosts(body.get("hosts"))
         if action == "resume_after_limit":
             return settings.set_resume_after_limit(body.get("on"))
+        if action == "account_week":
+            return settings.set_account_week(name, body.get("percent"))
         if action == "auto_trust_state":
             out = settings.set_auto_trust_state(body.get("on"))
             _auto_trust_state()
@@ -1233,8 +1235,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise FeatureError(str(e)) from e
             return {"ok": True}
         if parts[:2] == ["api", "workers"] and parts[3:] == ["stop"]:
-            if not any(w.get("id") == parts[2] for w in chief.load_workers()) or not chief.stop_worker(parts[2]):
+            if not any(w.get("id") == parts[2] for w in chief.load_workers()):
                 raise FeatureError("the worker could not be stopped: it may have ended already")
+            problem = chief.stop_problem(parts[2])
+            if problem:
+                raise FeatureError(f"the worker could not be stopped: {problem}")
             return {"ok": True}
         if parts == ["api", "trust", "grant"]:
             return self._trust_grant(body)
@@ -1434,6 +1439,8 @@ def _ticker() -> None:
             if chief.CFG.get("resume_after_limit", True):
                 FEATURES.switch_accounts()              # another Claude account is free: no need to wait for the reset
                 FEATURES.auto_resume()
+            else:
+                FEATURES.switch_accounts(only_reserve=True)     # what is kept for the user is kept anyway
             _retry_api_errors()
             chief.refresh_health()                      # model profiles' servers: probed here, outside any lock
             FEATURES.start_queued()                     # phases waiting for a model profile's free slot (e.g. one local Qwen)

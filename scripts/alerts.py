@@ -16,6 +16,7 @@ class Alerts:
         out, titles = [], {f.get("id"): f.get("title", "") for f in features}
         # stopped at an API error: it restarts by itself or its request has failed, nobody waits for an answer
         stopped = {(x.get(key) or {}).get("worker") for f in features for x in (f, *f.get("qa", [])) for key in ("api_wait", "api_error")}
+        expected = {x.get("worker_id") for f in features for x in (f, *f.get("qa", [])) if x.get("status") == "working" and not x.get("verifying")}
         for w in workers:
             if w.get("state") == "blocked":
                 title = titles.get(w.get("request")) or w.get("name") or w.get("label") or str(w.get("id"))
@@ -23,7 +24,9 @@ class Alerts:
                 mine = [a for a in asks if a["worker"] == w.get("id")]
                 out += [(f"ask:{a['id']}", "blocked", w.get("project", ""), title, detail, {"worker": w["id"], "name": w.get("name", ""), "ask": a})
                         for a in mine]
-                if not mine and w.get("id") not in stopped:
+                # one that finished its phase ends with «approve it» and is listed as blocked too: that decision is on the request's card
+                waited_for = not w.get("request") or w.get("id") in expected
+                if not mine and waited_for and w.get("id") not in stopped:
                     out.append((f"blocked:{w.get('id')}", "blocked", w.get("project", ""), title, detail,
                                 {"worker": w.get("id"), "name": w.get("name", "")}))
         for f in features:

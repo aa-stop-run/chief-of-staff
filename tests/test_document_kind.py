@@ -113,7 +113,7 @@ def test_its_rules_reach_the_worker_through_the_step(tmp_path):
 def test_the_rules_follow_the_data_folder(monkeypatch, tmp_path):
     before = chief.default_tools("document:build")
     monkeypatch.setattr(chief, "HOME", tmp_path / "other")
-    assert before != chief.default_tools("document:build") and str(tmp_path / "other") in chief.default_tools("document:build")["allow"][0]
+    assert before != chief.default_tools("document:build") and (tmp_path / "other").as_posix() in chief.default_tools("document:build")["allow"][0]
     assert chief.default_tools("document:review") is None and chief.default_tools("ship:build") is chief.DEFAULT_PHASE_TOOLS["ship:build"]
 
 
