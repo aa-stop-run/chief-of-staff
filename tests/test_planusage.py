@@ -140,6 +140,8 @@ def _local_from(zone: str, *parts) -> str:
     ("You've hit your weekly limit · resets Dec 16 at 5:30pm (UTC)", datetime(2026, 12, 14, 16, 13),
      _local_from("UTC", 2026, 12, 16, 17, 30)),
     ("You've hit your weekly limit · resets Jan 2, 9am (UTC)", datetime(2026, 12, 30, 10, 0), _local_from("UTC", 2027, 1, 2, 9)),
+    # the year is written when it is the next one (seen on 2026-12-30: not read, so the request stayed «working»)
+    ("You've hit your weekly limit · resets Jan 4, 2027, 1am (UTC)", datetime(2026, 12, 30, 17, 56), _local_from("UTC", 2027, 1, 4, 1)),
     ("You've hit your weekly limit · resets Dec 16, 5pm (Not/AZone)", datetime(2026, 12, 14, 16, 13), "2026-12-16T17:00:00")])  # unknown zone: local
 def test_a_reset_date_and_the_time_zone_in_the_message_are_honoured(text, at, resume):
     assert planusage.parse_notice(text, at)["resume_at"] == resume

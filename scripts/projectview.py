@@ -415,7 +415,8 @@ def requests_view(project: str, feats: list) -> dict:
             continue
         cost = f.get("cost")
         row = {"id": f.get("id"), "title": redact(str(f.get("title", ""))), "kind": f.get("kind"),
-               "stage": f.get("stage"), "status": f.get("status"), "landing": f.get("landing", "") if landing.is_open(f) else "",
+               "stage": f.get("stage"), "status": f.get("status"), "worker_state": f.get("worker_state", ""),
+               "paused": bool(f.get("paused")), "queued": bool(f.get("queued")), "landing": f.get("landing", "") if landing.is_open(f) else "",
                "testing": bool(f.get("testing")), "land_state": f.get("land_state", "") if landing.is_open(f) else "",
                "cost_usd": cost.get("cost_usd") if isinstance(cost, dict) else None}
         view["open" if landing.is_open(f) else "closed"].append(row)

@@ -45,6 +45,7 @@ PAIRS = [
     ("answer every question (at most 2000 characters each)", "responde a todas as perguntas (no máximo 2000 caracteres cada)"),
     ("the worker did not take the answer: answer it in its terminal, or stop it", "o worker não recebeu a resposta: responde no terminal dele, ou pára-o"),
     ("the worker could not be stopped: it may have ended already", "não foi possível parar o worker: pode já ter terminado"),
+    ("the worker could not be stopped: {0}", "não foi possível parar o worker: {0}"),
     ("that folder is not waiting for your trust", "essa pasta não está à espera da tua confiança"),
     ("the folder does not exist", "a pasta não existe"),
     ("Claude Code's config kept changing: try again", "a configuração do Claude Code continuou a mudar: tenta outra vez"),

@@ -43,6 +43,7 @@ import accountstate
 import archify
 import apierror
 import atomicio
+import bgservice
 import control
 import finish
 import workerask
@@ -1884,15 +1885,46 @@ def commit_worktree(path, message):
         return False, str(e)
 
 
-def stop_worker(worker_id):
-    """Stop a worker session (`claude stop`; the conversation is kept). Never raises: returns whether it worked."""
+def stop_problem(worker_id, service: bool = True) -> "str | None":
+    """Stop a worker session (`claude stop`; the conversation is kept). None when it worked, else the reason; never raises.
+
+    A session still listed as open whose process already ended can only be stopped with Claude Code's service up (`bgservice`),
+    which takes some seconds; `service=False` does not try that."""
     if not SESSION_RE.match(worker_id or ""):
-        return False
+        return "invalid id"
+    account = account_of(worker_id)
+
+    def run(cmd):
+        return _claude(cmd, account, capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace")
+
+    def stop() -> "str | None":
+        r = run(["claude", "stop", worker_id])
+        if getattr(r, "returncode", 0) == 0:
+            return None
+        return masking.mask((r.stderr or r.stdout or "").strip())[0][-300:] or "claude stop failed"
+
     try:
-        r = _claude(["claude", "stop", worker_id], account_of(worker_id), capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return getattr(r, "returncode", 0) == 0
+        problem = stop()
+        if problem is None or not service or not any(s.get("id") == worker_id and session_state(s) in ACTIVE for s in _agents_of(account) or []):
+            return problem
+        with _LAUNCH_LOCK:                                   # no worker of the Chief starts in a service about to be closed
+            return bgservice.stop_with_service(stop, run, accounts.env(account, os.environ), NO_WINDOW)
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e) or type(e).__name__
+
+
+def stop_worker(worker_id) -> bool:
+    """`stop_problem` as a yes or no: whether the worker was stopped. The reason goes to the server's log."""
+    problem = stop_problem(worker_id)
+    if problem:
+        print(f"[workers] {worker_id} was not stopped: {problem}", file=sys.stderr)
+    return problem is None
+
+
+def release_worker(worker_id) -> None:
+    """Stop a worker a request no longer needs. Called with the requests locked, so what takes long goes on in the background."""
+    if stop_problem(worker_id, service=False) is not None:
+        threading.Thread(target=stop_worker, args=(worker_id,), daemon=True).start()
 
 
 END_CHECKS, END_WAIT_S = 4, 0.5

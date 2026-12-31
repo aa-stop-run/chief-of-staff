@@ -350,6 +350,8 @@ def test_the_usage_text_is_read():
     one = planusage.parse_usage("Current session: 0% used\nCurrent week (all models): 100% used · resets 5pm (UTC)", now)["rate_limits"]
     assert one["five_hour"] == {"used_percentage": 0, "resets_at": None}
     assert one["seven_day"]["resets_at"] == int(datetime(2026, 12, 28, 17, 0, tzinfo=timezone.utc).timestamp())
+    year = planusage.parse_usage("Current week (all models): 100% used · day 4 of 7 · resets Jan 4, 2027, 1am (UTC)", now)["rate_limits"]
+    assert year["seven_day"] == {"used_percentage": 100, "resets_at": int(datetime(2027, 1, 4, 1, 0, tzinfo=timezone.utc).timestamp())}
     late = planusage.parse_usage("Current session: 9% used · resets Dec 31, 11:59pm (UTC)", datetime(2027, 1, 1, 0, 5, tzinfo=timezone.utc))
     assert late["rate_limits"]["five_hour"]["resets_at"] == int(datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc).timestamp())
     assert planusage.parse_usage("Not logged in · Please run /login", now) is None and planusage.parse_usage(None, now) is None

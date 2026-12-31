@@ -378,7 +378,7 @@ def test_the_request_lists_say_the_verification_failed(land_state, words):
     a = src.index("function pjAttention(")
     code = "\n".join([src[src.index("// <routes>"):src.index("// </routes>")], src[src.index("// <review>"):src.index("// </review>")],
                       src[a:src.index("function pjRequests(", a)],
-                      "const esc=String,tt=s=>s,stageName=r=>r.stage,ST_LABEL={},STATUS_CHIP={},KIND_LABEL={fix:'Bug fix'},ESTIMATE=()=>'',cap=String;",
+                      "const esc=String,tt=s=>s,stageName=r=>r.stage,stuckOf=()=>'',stLabel=()=>'',ST_LABEL={},STATUS_CHIP={},KIND_LABEL={fix:'Bug fix'},ESTIMATE=()=>'',cap=String;",
                       "const pjBlock=(id,title,body)=>body;",
                       f"const r={row};console.log(JSON.stringify([pjAttention({{fixes:[],requests:{{open:[r]}},header:{{name:'p'}}}}),pjReqRow(r)]))"])
     r = subprocess.run(["node", "-"], input=code, capture_output=True, text=True, encoding="utf-8", timeout=20)
