@@ -107,7 +107,8 @@ def backup(home: Path, tag: str) -> Path:
         if (Path(home) / name).is_file():
             shutil.copy2(Path(home) / name, dest / name)
     if state_dir(home).is_dir():
-        shutil.copytree(state_dir(home), dest / "state", ignore=shutil.ignore_patterns("work", "asks", "junction", "junction-*", "code-analysis"))     # asks: raw commands of workers waiting now; code-analysis: free to make again
+        shutil.copytree(state_dir(home), dest / "state", ignore=shutil.ignore_patterns("work", "asks", "junction", "junction-*", "code-analysis", "source", "check"))
+        # asks: raw commands of workers waiting now; code-analysis: free to make again; source, check: a diagram's copy of the code and its last check
     return dest
 
 
@@ -152,7 +153,7 @@ def import_legacy(home: Path) -> list:
             copied_cfg = True
             done.append(f"copied {CONFIG_NAME}")
         if st.is_dir() and not state_dir(home).exists():
-            shutil.copytree(st, state_dir(home), ignore=shutil.ignore_patterns("work"))
+            shutil.copytree(st, state_dir(home), ignore=shutil.ignore_patterns("work", "source", "check"))
             done.append("copied state/")
             for old in sorted(st.glob("features/*/work")):
                 new = state_dir(home) / old.relative_to(st)

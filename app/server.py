@@ -74,7 +74,10 @@ import analysisrun  # noqa: E402
 import archify  # noqa: E402
 import codelangs  # noqa: E402
 import composecheck  # noqa: E402
+import diagramcheck  # noqa: E402
+import diagramrun  # noqa: E402
 import dockerstack  # noqa: E402
+import document_flow  # noqa: E402
 import documents  # noqa: E402
 import finish  # noqa: E402
 import install  # noqa: E402
@@ -144,6 +147,15 @@ def _junction_update(fid: str, run: str, patch: dict) -> bool:
 
 
 JUNCTIONS = None if DEMO else junction.Junctions(chief.HOME, on_update=_junction_update)   # tests the junction before «Integrate»; the demo runs nothing
+DOCRUN = None if DEMO else diagramrun.Verifier(chief.HOME, lambda: FEATURES, chief.secret_paths)      # checks every diagram; the demo runs nothing
+
+
+def _keep_diagram(f: dict, html, record: dict) -> None:
+    """A diagram whose request closes becomes the project's, with what it cost so far (the ticker corrects it later)."""
+    DOCS.save(f["path"], record, html)
+    DOCS.note_costs({k: v for k, v in usage.request_costs(LEDGER.load()).items() if k == f["id"]})
+
+
 FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_S, is_busy=_is_busy,
                     on_release=chief.stop_worker, auto_review=True, committer=chief.commit_worktree,
                     publisher=chief.archive_doc, note_lang=chief.SCHEMA["name"],
@@ -155,7 +167,9 @@ FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_
                     installable=lambda path: _installable(path),
                     junctions=JUNCTIONS, tests_entry=lambda name: junction.read_entry(chief.HOME, name),
                     accounts=SimpleNamespace(other=chief.other_account, lost_login=chief.login_lost, end=chief.end_worker),
-                    api_error=chief.worker_api_error, asking=_asking, background=_in_background)
+                    api_error=chief.worker_api_error, asking=_asking, background=_in_background,
+                    document_command=lambda: chief.diagram_command(), keep_document=lambda *a: _keep_diagram(*a),
+                    make_source=lambda path, commit, dest: documents.make_source(path, commit, dest, chief.secret_paths), verifier=DOCRUN)
 TICK_S = 10
 PENDING = Pending(chief.STATE)
 def _trust_target(path) -> str:
@@ -321,6 +335,7 @@ def _measure_costs() -> None:
     """Read the Claude Code logs of the workers and update the ledger (the demo has nothing real to read)."""
     if not DEMO:
         LEDGER.refresh(chief.load_workers(), chief.CFG.get("prices"), chief.model_profiles())
+        DOCS.note_costs(usage.request_costs(LEDGER.load()))
 
 
 def _plan_block(ledger: dict) -> dict:
@@ -349,7 +364,11 @@ NO_GIT = "This project does not use git"
 NO_COMMITS = "This project has no commits yet"
 NO_LANGUAGE = "No language that can be analysed here (Python, TypeScript/JavaScript, Java, Kotlin)"
 DEMO_ANALYSIS = "the code analysis is disabled in the demo"
-DIAGRAM_MESSAGES = (NO_GIT, NO_COMMITS, NO_LANGUAGE, DEMO_ANALYSIS)
+NO_ORIGIN = "This project has no origin address that Archify accepts (https or ssh)"
+NO_CHROME = "Chrome was not found: a diagram is checked in it"
+LONG_PATH = "The folders of the Chief have names too long, or with characters that a permission rule cannot have"
+IN_USE = "this document is being made: wait for it or cancel it first"
+DIAGRAM_MESSAGES = (NO_GIT, NO_COMMITS, NO_LANGUAGE, DEMO_ANALYSIS, NO_ORIGIN, NO_CHROME, LONG_PATH, IN_USE)
 
 
 def _integrate(path, work, branch, expect=None) -> dict:
@@ -473,8 +492,8 @@ def _code_of(path: str) -> dict:
 def _document_row(path: str, r: dict, lang: str) -> dict:
     """A document for the page: without its list of files nor anything about processes, and saying whether it still holds."""
     out = {k: v for k, v in r.items() if k not in (*analysisrun.PRIVATE, "files", "html", "run")}
-    if r.get("commit"):          # the commit is in the key: a new version never gets the state of the one before
-        out.update(files_n=len(r["files"]), fresh=DOC_FACTS.get(("fresh", r["id"], r["commit"]), lambda: documents.freshness(path, r)))
+    if r.get("commit"):          # the commit and the time are in the key: a new version never gets the state of the one before
+        out.update(files_n=len(r["files"]), fresh=DOC_FACTS.get(("fresh", r["id"], r["commit"], r.get("at")), lambda: documents.freshness(path, r)))
     if r.get("run"):
         run = {k: v for k, v in r["run"].items() if k in ("state", "reason", "at")}
         out["run"] = {**run, "reason": translate(run.get("reason", ""), lang)}
@@ -482,17 +501,36 @@ def _document_row(path: str, r: dict, lang: str) -> dict:
 
 
 def diagrams_block(p: dict, lang: str) -> dict | None:
-    """«Diagrams and analysis» for the project page: the documents, what can be asked for, and why nothing can (`reason`)."""
+    """«Diagrams and analysis» for the project page: the documents, what can be asked for, and why nothing can: `reason` for the
+    analysis and `diagram_reason` for the diagrams, each with its own (a project with no language to analyse can still be drawn)."""
     if DEMO:
         return None
     path = p["path"]
     git = (Path(path) / ".git").exists()
     code = DOC_FACTS.get(("langs", path), lambda: _code_of(path)) if git else {"why": NO_GIT, "proposals": []}
-    reason = (NO_GIT if not git else "") or DOC_FACTS.get(("archify",), lambda: archify.problem(chief.HOME)) or code["why"]
+    tool = DOC_FACTS.get(("archify",), lambda: archify.problem(chief.HOME))
+    base = NO_GIT if not git else NO_COMMITS if code["why"] == NO_COMMITS else ""
     rows = [_document_row(path, r, lang) for r in DOCS.list(path)]
-    have = {(r["lang"], r["folder"]) for r in rows}
-    return {"reason": translate(reason, lang), "branch": GIT_CACHE.get(path, chief.git_info).get("branch", ""), "langs": list(codelangs.LANGS),
-            "proposals": [x for x in code["proposals"] if (x["lang"], x["folder"]) not in have], "rows": rows}
+    have = {(r["lang"], r["folder"]) for r in rows if r["kind"] == "analysis"}
+    return {"reason": translate((NO_GIT if not git else "") or tool or code["why"], lang), "diagram_reason": translate(base or _diagram_reason(path, tool), lang),
+            "branch": GIT_CACHE.get(path, chief.git_info).get("branch", ""), "commit": (chief.git(path, "rev-parse", "HEAD") or "") if git and not base else "",
+            "langs": list(codelangs.LANGS), "proposals": [x for x in code["proposals"] if (x["lang"], x["folder"]) not in have], "rows": rows,
+            "diagrams": [_open_diagram(f) for f in map(_with_landing, FEATURES.list()) if f.get("document") and f["status"] not in CLOSED and _same_folder(f.get("path"), path)]}
+
+
+def _diagram_reason(path: str, tool: str) -> str:
+    """Why a project with commits cannot be drawn, or "". The address of its `origin` is never shown: it may hold a password."""
+    if not diagramcheck.origin_ok(chief.git(path, "remote", "get-url", "origin") or ""):
+        return NO_ORIGIN
+    return tool or ("" if archify.chrome() else NO_CHROME) or ("" if chief.diagram_rules_ok() else LONG_PATH)
+
+
+def _open_diagram(f: dict) -> dict:
+    return {"request": f["id"], "kind": f["document"]["kind"], "subject": f["document"]["subject"], "status": f["status"], "verifying": f.get("verifying", False)}
+
+
+def _same_folder(a, b) -> bool:
+    return documents.folder_key(a or "") == documents.folder_key(b or "")
 
 
 class NotFound(FeatureError):
@@ -500,7 +538,8 @@ class NotFound(FeatureError):
 
 
 def document_action(p: dict, body: dict, lang: str) -> dict:
-    """Generate, cancel or open a document of this project. The page only names a language and a folder: both are checked here."""
+    """Generate, ask for, cancel, open or remove a document of this project. The page only names a type and a subject, or a language and a
+    folder: they are checked here. The folder and the commit are never the page's to say."""
     path, action, id = p["path"], body.get("action"), body.get("id")
     if action == "generate":
         why = diagrams_block(p, "en")["reason"] or codelangs.check(body.get("lang"), body.get("folder", ""), codelangs.tree(path)[1])
@@ -517,9 +556,50 @@ def document_action(p: dict, body: dict, lang: str) -> dict:
         if DOCS.html(path, id) is None:
             raise NotFound("document not found")
         return {"ok": True, "url": f"/document/{id}/{TICKETS.issue(path, id)}"}
+    elif action == "request":
+        f = _request_diagram(p, body, lang)
+        return {"ok": True, "request": f["id"], "diagrams": diagrams_block(p, lang)}
+    elif action == "open_new":
+        return {"ok": True, "url": _open_new(path, body.get("request"))}
+    elif action == "remove":
+        _remove_document(path, id)
     else:
         raise FeatureError("unknown action")
     return {"ok": True, "diagrams": diagrams_block(p, lang)}
+
+
+def _request_diagram(p: dict, body: dict, lang: str) -> dict:
+    """A diagram of the last commit, drawn by a worker: a request like the others, from here on."""
+    path, chosen, kind, subject = p["path"], body.get("phase_models"), body.get("type"), body.get("subject", "")
+    if not isinstance(kind, str) or not isinstance(subject, str):
+        raise FeatureError(document_flow.UNKNOWN_KIND)
+    _check_menu_models(chosen)
+    why = diagrams_block(p, "en")["diagram_reason"]
+    if why:
+        raise FeatureError(why)
+    try:
+        return FEATURES.create_document(p["name"], path, kind, subject, lang, chief.git(path, "rev-parse", "HEAD"), chief.git_info(path).get("branch", ""), chosen)
+    finally:
+        invalidate_cache()
+
+
+def _open_new(path: str, fid) -> str:
+    """The address of a diagram that waits for the user: only the page that was checked, and only while it waits."""
+    f = next((x for x in FEATURES.list() if x["id"] == fid and _same_folder(x.get("path"), path)), None)
+    page = FEATURES.new_page(fid) if f else None
+    if page is None:
+        raise NotFound("document not found")
+    return f"/document/{fid}/{TICKETS.issue(path, fid, page)}"
+
+
+def _remove_document(path: str, id) -> None:
+    rec = DOCS.get(path, id)
+    if not rec:
+        raise NotFound("document not found")
+    if (rec.get("run") or {}).get("state") in analysisrun.LIVE or (rec["kind"] in document_flow.KINDS and FEATURES.open_document(path, rec["kind"], rec["subject"])):
+        raise FeatureError(IN_USE)
+    if not DOCS.remove(path, id):
+        raise NotFound("document not found")
 
 
 _WORKER_KEYS = ("id", "name", "state", "model", "started", "phase", "request")
@@ -598,12 +678,26 @@ def _landing_of(f: dict) -> str:
 
 def _with_landing(f: dict) -> dict:
     """A copy of the request whose `landing` is the step it misses now (absent: none), not what is stored. `testing`: its junction
-    is being tested, so it does not wait for the user. The stored test stays out: it holds process data (see `_junction_view`)."""
+    is being tested, so it does not wait for the user. The stored test stays out: it holds process data (see `_junction_view`).
+    A diagram whose check has not ended is `working` (and `verifying`), for everything that counts or lists requests: nothing in it
+    waits for the user yet."""
+    if f.get("document"):
+        f = {**f, **({"status": features.WORKING, "verifying": True} if FEATURES.verifying(f) else {})}
+        if f.get("doc"):
+            f["doc"] = {k: v for k, v in f["doc"].items() if k not in document_flow.PRIVATE}
     step = _landing_of(f)
     testing = (f.get("junction") or {}).get("state") in junction.TESTING      # also in «Done»: «Integrate…» stays on that card
     state = _land_state(f) if step == landing.INSTALL else ""
     return {**{k: v for k, v in f.items() if k not in ("landing", "junction")}, **({"landing": step} if step else {}), **({"testing": True} if testing else {}),
             **({"land_state": state} if state else {})}
+
+
+def _in_language(f: dict, lang: str) -> dict:
+    """The reasons a diagram's check gives, in the page's language (the rest of a card is translated by the page)."""
+    if lang != "pt" or not f.get("document"):
+        return f
+    doc = {"doc": {**f["doc"], "reason": translate(f["doc"].get("reason", ""), lang)}} if f.get("doc") else {}
+    return {**f, **doc, **({"refusal": translate(f["refusal"], lang)} if f.get("refusal") else {})}
 
 
 def _land_state(f: dict) -> str:
@@ -665,6 +759,8 @@ def _card_extras(f: dict, titles: dict, every=()) -> dict:
         said = chief.worker_last_message(f["worker_id"])
         if said:
             out["last_message"] = said
+        if f.get("document") and FEATURES.refusal(f["id"]):
+            out["refusal"] = FEATURES.refusal(f["id"])
     committed = any(h["event"] == "committed" for h in f["history"])
     if f["status"] in CLOSED and f.get("path") and (work.is_dir() or committed):
         fin = _finish_of(f)
@@ -835,9 +931,12 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/state":
             if not _token_ok(parse_qs(u.query), self.headers):
                 return self._send(403, b"token", "text/plain")
+            self._lang = request_lang(self.headers.get("X-Lang"))
             state, have = build_state(), parse_qs(u.query).get("fh", [""])[0]
             if have and have == state.get("features_hash"):
                 state = {**state, "features": None}      # unchanged since the page last asked: it keeps the cards it has
+            elif state.get("features"):
+                state = {**state, "features": [_in_language(f, self._lang) for f in state["features"]]}
             return self._json(200, state)
         if u.path == "/api/doctor":
             if not _token_ok(parse_qs(u.query), self.headers):
@@ -882,8 +981,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _document(self, parts: list) -> None:
         """A generated page, opened by its ticket and only inside the dashboard's iframe: opened on its own it could navigate away."""
-        path = TICKETS.resolve(*parts) if len(parts) == 2 and self.headers.get("Sec-Fetch-Dest", "iframe") == "iframe" else None
-        file = DOCS.html(path, parts[0]) if path else None
+        got = TICKETS.lookup(*parts) if len(parts) == 2 and self.headers.get("Sec-Fetch-Dest", "iframe") == "iframe" else None
+        file = (got[1] or DOCS.html(got[0], parts[0])) if got else None
         try:
             page = file.read_bytes() if file else None
         except OSError:                      # replaced by a new version just now: the page asks for another ticket
@@ -1215,6 +1314,8 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def _feature_action(fid: str, action: str, body: dict, lang: str = "en"):
         out = Handler._feature_result(fid, action, body, lang)
+        if isinstance(out, dict) and out.get("document"):
+            out = _with_landing(out)
         return {k: v for k, v in out.items() if k != "junction"} if isinstance(out, dict) else out      # process data: see `_with_landing`
 
     @staticmethod
@@ -1225,6 +1326,7 @@ class Handler(BaseHTTPRequestHandler):
                   "ask": lambda: FEATURES.ask(fid, str(body.get("question", ""))),
                   "retry": lambda: FEATURES.retry(fid),
                   "cancel": lambda: FEATURES.cancel(fid),
+                  "verify-again": lambda: FEATURES.verify_again(fid),
                   "land-skip": lambda: _skip_landing(fid, str(body.get("step", ""))),
                   "kind": lambda: FEATURES.set_kind(fid, str(body.get("kind", ""))),
                   "models": lambda: _set_request_models(fid, body.get("phase_models"))}
@@ -1338,15 +1440,18 @@ def _ticker() -> None:
             FEATURES.release_held()                     # dependent parts whose earlier parts are ready start now
             FEATURES.maybe_integrate()                  # a fanned-out request whose parts are all ready: one integration request
             FEATURES.remove_integration_worktrees()
+            FEATURES.remove_sources()                   # the copies of the code of the diagrams' requests that are closed
             ticks["n"] += 1
             if ticks["n"] % COST_EVERY == 0:
                 _reconcile()
                 _measure_costs()
             build_state()
+            if DOCRUN:
+                DOCRUN.poke()                           # a diagram just delivered is checked now
             if not DEMO and chief.vault_enabled():
                 ONBOARD.tick()
                 CURATOR.tick()
-                SANITIZER.note_closed(FEATURES.list())
+                SANITIZER.note_closed([f for f in FEATURES.list() if not f.get("document")])       # a diagram leaves nothing in the vault
                 SANITIZER.tick()
                 last = (CURATOR.status().get("last") or {}).get("at")
                 if _MAP_SEEN["curation"] is not None and last != _MAP_SEEN["curation"]:
@@ -1455,6 +1560,11 @@ def main() -> None:
         if RUNS:
             RUNS.recover()
     except Exception:  # noqa: BLE001 - nor does a code analysis left half-way
+        traceback.print_exc(file=sys.stderr)
+    try:
+        if DOCRUN:
+            DOCRUN.recover()
+    except Exception:  # noqa: BLE001 - nor the check of a diagram
         traceback.print_exc(file=sys.stderr)
     try:
         if not DEMO:

@@ -10,9 +10,12 @@ import json
 import os
 import secrets
 import shutil
+import stat
 import subprocess
+import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import procs
@@ -20,7 +23,10 @@ import procs
 VERSION = "3.4.0"
 # of the audited copy: cd <folder> && find . -type f | LC_ALL=C sort | xargs -d '\n' sha256sum | sha256sum
 TREE_HASH = "0f68e64eefdd3b89559f795157a1342b6a0f55a2f6c0478237d7a17bcc48ed1b"
-SUBCOMMANDS = (("code-analysis", "prepare"),)
+SUBCOMMANDS = (("code-analysis", "prepare"),)                       # what the code analysis may run
+WORKER = (("guide", "--draft"), ("draft",), ("build",))              # what the command of a diagram's worker may run
+SERVER = (*WORKER, ("finalize",))                                    # and the server, which repeats the check of every diagram
+SWEEP_AFTER_S = 3600
 MAX_TMP = 66                    # with a longer TMPDIR Chrome's socket path does not fit and it does not start (measured on Linux)
 TMP_PREFIX = "chief-ax-"
 STEP_S = 0.2
@@ -46,6 +52,10 @@ MESSAGES = (MISSING, CHANGED, NO_NODE, TMP_LONG, NOT_ARCHIFY, OTHER_HASH, ODD_FI
 
 class ArchifyError(Exception):
     pass
+
+
+class Busy(Exception):
+    """Another diagram is being drawn or checked in this machine."""
 
 
 def folder(home) -> Path:
@@ -137,16 +147,50 @@ def remove_tmp(path) -> bool:
     return not p.exists()
 
 
+def sweep_tmp(older_s: float = SWEEP_AFTER_S) -> int:
+    """Remove the temporary folders a killed run left behind: the user's own, and only the old ones."""
+    gone, now, uid = 0, time.time(), getattr(os, "getuid", lambda: None)()
+    for p in Path(tempfile.gettempdir()).glob(TMP_PREFIX + "*"):
+        try:
+            st = p.lstat()
+        except OSError:
+            continue
+        if stat.S_ISDIR(st.st_mode) and (uid is None or st.st_uid == uid) and now - st.st_mtime > older_s:
+            gone += remove_tmp(p)
+    return gone
+
+
+def lock_path(home) -> Path:
+    return Path(home) / "state" / "archify-diagram.lock"
+
+
+@contextmanager
+def turn(home, wait_s: float, stop, poll_s: float = 1.0):
+    """One diagram at a time in the machine (each one is a Chrome), between the workers' commands and the server. `Busy` after `wait_s`
+    seconds or when `stop` is set. The lock is the operating system's: it is free as soon as its owner ends, however it ends."""
+    from testslot import Slot
+    lock, end = lock_path(home), time.monotonic() + wait_s
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    while (slot := Slot.take(lock)) is None:
+        if time.monotonic() >= end or stop.wait(min(poll_s, max(0.0, end - time.monotonic()))):
+            raise Busy()
+    try:
+        sweep_tmp()
+        yield
+    finally:
+        slot.release()
+
+
 def environ(tmp) -> dict:
     env = {k: v for k, v in procs.clean_env().items() if not k.upper().startswith("ARCHIFY_")}
     return {**env, "ARCHIFY_UPDATE_CHECK_DISABLED": "1", "ARCHIFY_INDEX_CACHE": str(Path(tmp) / "index"), "XDG_CACHE_HOME": str(Path(tmp) / "cache"),
             "TMPDIR": str(tmp), "TEMP": str(tmp), "TMP": str(tmp)}
 
 
-def run(home, args: list, cwd, tmp, timeout: float, stop, on_start) -> dict:
-    """Run one allowed subcommand: {rc, output, why}. `why`: "" (it ended by itself), "timeout" or "cancelled" (`stop` was set).
+def run(home, args: list, cwd, tmp, timeout: float, stop, on_start, allowed=SUBCOMMANDS) -> dict:
+    """Run one subcommand of `allowed`: {rc, output, why}. `why`: "" (it ended by itself), "timeout" or "cancelled" (`stop` was set).
     `on_start(pid)` is called as soon as it runs. Nothing it started is left running."""
-    if tuple(args[:2]) not in SUBCOMMANDS:
+    if not any(tuple(args[:len(x)]) == x for x in allowed):
         raise ArchifyError(NOT_ALLOWED)
     why = problem(home)
     if why:
@@ -194,3 +238,8 @@ def last_json(output: str) -> dict:
 def chrome() -> str:
     """The browser the diagrams (not the code analysis) need, or ""."""
     return next((p for p in (os.environ.get("CHROME_PATH"), *CHROME_PATHS) if p and Path(p).exists()), "")
+
+
+if __name__ == "__main__":              # what the worker of a diagram calls; the rest of the Chief imports this file
+    import diagramcmd
+    sys.exit(diagramcmd.main(sys.argv[1:]))

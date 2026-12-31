@@ -279,3 +279,92 @@ def test_the_command_installs_and_refuses(src, home, monkeypatch, capsys):
     with pytest.raises(SystemExit) as e:
         chief.main()
     assert e.value.code not in (0, None) and nothing_installed(home)
+
+
+# ---------------------------------------------------------------- the diagrams: closed lists of commands, one at a time in the machine
+def run_as(home, tmp, args, allowed):
+    return archify.run(home, args, cwd=tmp, tmp=tmp, timeout=20, stop=threading.Event(), on_start=lambda pid: None, allowed=allowed)
+
+
+@NODE
+def test_the_worker_list_has_no_finalize(src, home, temp):
+    archify.install(home, src)
+    tmp = archify.make_tmp()
+    for args in (["guide", "--draft", "architecture"], ["draft", "architecture"], ["build", "--session", "x"]):
+        assert run_as(home, tmp, args, archify.WORKER)["rc"] == 0
+        assert run_as(home, tmp, args, archify.SERVER)["rc"] == 0
+    assert run_as(home, tmp, ["finalize", "architecture"], archify.SERVER)["rc"] == 0
+    for args in (["finalize", "architecture"], ["guide", "architecture"], ["guide"], ["code-analysis", "prepare"], ["update"], []):
+        with pytest.raises(archify.ArchifyError):
+            run_as(home, tmp, args, archify.WORKER)
+
+
+@NODE
+def test_the_analysis_list_is_unchanged(src, home, temp):
+    archify.install(home, src)
+    tmp = archify.make_tmp()
+    assert archify.SUBCOMMANDS == (("code-analysis", "prepare"),)
+    for args in (["draft", "architecture"], ["build"], ["finalize"], ["guide", "--draft"]):
+        with pytest.raises(archify.ArchifyError):
+            archify.run(home, args, cwd=tmp, tmp=tmp, timeout=5, stop=threading.Event(), on_start=lambda pid: None)
+
+
+HOLD = """
+import sys, time, threading
+sys.path.insert(0, sys.argv[1])
+import archify
+with archify.turn(sys.argv[2], 5, threading.Event()):
+    print("mine", flush=True)
+    time.sleep(60)
+"""
+
+
+def holder(home):
+    p = subprocess.Popen([sys.executable, "-c", HOLD, str(ROOT / "scripts"), str(home)], stdout=subprocess.PIPE, text=True)
+    assert p.stdout.readline().strip() == "mine"
+    return p
+
+
+def test_a_second_process_waits_for_the_turn(home, temp):
+    p = holder(home)
+    try:
+        began = time.monotonic()
+        with pytest.raises(archify.Busy):
+            with archify.turn(home, 0.3, threading.Event(), poll_s=0.05):
+                raise AssertionError("two at once")
+        assert 0.3 <= time.monotonic() - began < 5
+        stop = threading.Event()
+        stop.set()
+        with pytest.raises(archify.Busy):               # asked to stop while waiting: it does not wait to the end
+            with archify.turn(home, 60, stop):
+                pass
+    finally:
+        p.kill()
+        p.wait()
+
+
+def test_the_turn_is_free_when_its_owner_dies(home, temp):
+    p = holder(home)
+    p.kill()
+    p.wait()
+    with archify.turn(home, 5, threading.Event(), poll_s=0.05):
+        pass
+    with archify.turn(home, 0, threading.Event()):      # and when it is given back
+        pass
+
+
+@LINUX
+def test_only_old_temporary_folders_are_swept(home, temp, tmp_path):
+    old, new, other, kept = temp / "chief-ax-old", temp / "chief-ax-new", temp / "other-old", tmp_path / "kept"
+    for d in (old, new, other, kept):
+        d.mkdir()
+        (d / "f").write_text("x", encoding="utf-8")
+    link = temp / "chief-ax-link"
+    link.symlink_to(kept)
+    past = time.time() - 4000
+    for d in (old, other, kept):
+        os.utime(d, (past, past))
+    os.utime(link, (past, past), follow_symlinks=False)
+    with archify.turn(home, 0, threading.Event()):
+        pass
+    assert not old.exists() and new.is_dir() and other.is_dir() and link.is_symlink() and (kept / "f").is_file()

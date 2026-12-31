@@ -1,7 +1,9 @@
 """The documents generated from a project: where they are kept, whether they still hold, and the tickets that open them.
 Real git repositories."""
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -69,6 +71,19 @@ def test_same_changed_and_gone_on_a_real_repo(tmp_path):
     assert documents.freshness(r, rec)["changed"] == 1
     assert documents.freshness(r, {**rec, "commit": "0" * 40})["state"] == "gone"
     assert documents.freshness(tmp_path, rec)["state"] == "gone"            # not a repo (any more)
+
+
+def test_only_the_cited_paths_and_what_is_inside_them_count():
+    names = ["a.py", "app/b.py", "app/sub/c.py", "application/d.py", "x"]
+    for cited, n in ((["a.py"], 1), (["app"], 2), (["app/sub"], 1), ([""], 5), (["."], 5), (["app/b.py", "app"], 2), ([], 0)):
+        assert documents.count_cited(names, cited) == n, cited
+
+
+def test_a_large_project_is_compared_quickly():
+    names = [f"src/pkg{i % 50}/changed{i}.py" for i in range(20000)]
+    began = time.monotonic()
+    assert documents.count_cited(names, [f"src/pkg{i % 50}/cited{i}.py" for i in range(20000)] + [names[7]]) == 1
+    assert time.monotonic() - began < 5
 
 
 def test_a_renamed_cited_file_counts_as_changed(tmp_path):
@@ -192,3 +207,94 @@ def test_a_ticket_expires_and_opens_only_its_document():
     assert t.resolve("a" * 16, a) is None
     t.issue("/one", "a" * 16)
     assert len(t._live) == 1                             # the expired ones are thrown away
+
+# ---------------------------------------------------------------- the diagrams
+def diagram(path, subject="", kind="architecture", **kw) -> dict:
+    id = documents.doc_id(path, kind, documents.subject_key(subject), "", "")
+    return {"id": id, "kind": kind, "subject": subject, "lang": "pt", "folder": "", "commit": "c" * 40, "branch": "main", "at": 1.0, "cost": 0, "unpriced": False,
+            "request": "r-1", "files": ["a.py"], "path": str(path), **kw}
+
+
+def test_a_diagram_and_an_analysis_live_side_by_side(store, page, tmp_path):
+    p = tmp_path / "Repo"
+    an, seq, arch, arch2 = record(p), diagram(p, "b", "sequence"), diagram(p, "Zeta"), diagram(p, "alfa")
+    for r in (an, seq, arch, arch2):
+        store.save(p, r, page(r["id"]))
+    assert [r["id"] for r in store.list(p)] == [arch2["id"], arch["id"], seq["id"], an["id"]]
+    for r in (an, seq):
+        assert store.get(p, r["id"])["kind"] == r["kind"] and store.html(p, r["id"]).read_text(encoding="utf-8") == r["id"]
+    assert store.html(p, seq["id"]).parent.name == documents.DIAGRAMS_DIR == documents.folder_of("sequence") and documents.folder_of("analysis") == documents.ANALYSIS_DIR
+    assert store.html(p, an["id"]).parent.name == documents.ANALYSIS_DIR
+
+
+def test_the_subject_ignores_case_and_spaces_and_the_language(tmp_path):
+    a, b = documents.clean_subject("  O  Login\n do Cliente "), documents.clean_subject("o login do CLIENTE")
+    assert a == "O Login do Cliente" and documents.subject_key(a) == documents.subject_key(b)
+    assert diagram(tmp_path, a, lang="pt")["id"] == diagram(tmp_path, b, lang="en")["id"] != diagram(tmp_path, a, "sequence")["id"]
+    assert documents.clean_subject(None) == "" and len(documents.clean_subject("x" * 120)) == 120
+    for bad in ("x" * 121, 3, ["a"]):
+        with pytest.raises(ValueError):
+            documents.clean_subject(bad)
+
+
+def test_a_changed_file_inside_a_cited_folder_counts(tmp_path):
+    r = make_repo(tmp_path / "r", {"app/x/a.py": "1", "apple.py": "1", "b.py": "1"})
+    base = head(r)
+    commit(r, {"app/x/a.py": "2", "app/x/c.py": "2", "apple.py": "2"})
+    changed = lambda *files: documents.freshness(r, {"commit": base, "files": list(files)})["changed"]  # noqa: E731
+    assert changed("app") == 2 and changed("app/") == 2 and changed("app/x", "b.py") == 2 and changed("b.py") == 0 and changed(".") == 3 and changed("app", "apple.py") == 3
+
+
+def test_removing_erases_the_record_and_its_pages(store, page, tmp_path):
+    p = tmp_path / "Repo"
+    gone, kept, only_run = diagram(p, "a"), diagram(p, "b"), record(p)
+    for r in (gone, kept):
+        store.save(p, r, page("x"))
+    store.set_run(p, only_run["id"], {"state": "failed", "lang": "py", "folder": "", "path": str(p)})
+    assert store.remove(p, gone["id"]) and store.remove(p, only_run["id"])
+    assert [r["id"] for r in store.list(p)] == [kept["id"]] and store.html(p, kept["id"])
+    assert not [f for f in store.root.rglob("*") if f.is_file() and kept["id"] not in f.name]
+    assert store.remove(p, gone["id"]) is False and store.remove(p, "../" + kept["id"]) is False
+
+
+def test_the_source_is_the_asked_commit_without_secrets_or_links(tmp_path):
+    import chief
+    r = make_repo(tmp_path / "r", {"a.py": "1", "conf/credentials.json": "KEY", ".env": "KEY", ".env.example": "x"})
+    if os.name != "nt":
+        (r / "out").symlink_to(tmp_path)
+    asked = commit(r, {"a.py": "2"})
+    commit(r, {"a.py": "3"})
+    dest = tmp_path / "f" / "source"
+    documents.make_source(r, asked, dest, chief.secret_paths)
+    assert (dest / "a.py").read_text(encoding="utf-8") == "2" and head(dest) == asked and (dest / ".env.example").is_file()
+    assert not (dest / ".env").exists() and not (dest / "conf" / "credentials.json").exists() and not os.path.lexists(dest / "out")
+    assert (r / ".env").is_file() and (r / "a.py").read_text(encoding="utf-8") == "3"
+    documents.shutil.rmtree(dest)                                                     # deleted by hand: git still lists it, and it is made again
+    documents.make_source(r, asked, dest, chief.secret_paths)
+    documents.make_source(r, asked, dest, chief.secret_paths)
+    assert head(dest) == asked
+    with pytest.raises(documents.CombineError):
+        documents.make_source(r, "0" * 40, tmp_path / "f" / "other", chief.secret_paths)
+
+
+def test_the_last_known_cost_survives_the_ledger(store, page, tmp_path):
+    p, q = tmp_path / "Repo", tmp_path / "Other"
+    a, b = diagram(p, "a", request="r-a"), diagram(q, "b", request="r-b")
+    store.save(p, a, page("x"))
+    store.save(q, b, page("x"))
+    html = store.html(p, a["id"])
+    store.note_costs({"r-a": {"cost_usd": 1.5, "unpriced": True}, "r-z": {"cost_usd": 9}})
+    assert (store.get(p, a["id"])["cost"], store.get(p, a["id"])["unpriced"], store.get(q, b["id"])["cost"]) == (1.5, True, 0)
+    store.note_costs({"r-a": {"cost_usd": 0.0, "unpriced": False}})
+    store.note_costs({})
+    assert store.get(p, a["id"])["cost"] == 1.5 and store.html(p, a["id"]) == html
+
+
+def test_a_ticket_may_carry_its_own_file(tmp_path):
+    now = [1.0]
+    t = documents.Tickets(clock=lambda: now[0])
+    own, plain = t.issue("/one", "a" * 16, tmp_path / "new.html"), t.issue("/one", "a" * 16)
+    assert t.lookup("a" * 16, own) == ("/one", tmp_path / "new.html") and t.lookup("a" * 16, plain) == ("/one", None)
+    assert t.lookup("b" * 16, own) is None and t.resolve("a" * 16, own) == "/one"
+    now[0] += 301
+    assert t.lookup("a" * 16, own) is None

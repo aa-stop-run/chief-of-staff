@@ -16,6 +16,7 @@ for sub in ("scripts", "app", "tests"):
         sys.path.insert(0, str(ROOT / sub))
 import archify  # noqa: E402
 from test_document_routes import w  # noqa: E402,F401  (the dashboard's server, with two projects)
+from test_diagram_routes import w as site  # noqa: E402,F401  (the same, ready to ask for diagrams)
 
 pytestmark = [pytest.mark.slow, pytest.mark.skipif(archify.shutil.which("node") is None or not archify.chrome(), reason="needs node and Chrome (set CHROME_PATH)")]
 # reads first, says what happened, and then tries every way out to a second server
@@ -105,3 +106,43 @@ def test_it_opens_and_closes_at_390_px(w, outside):
     assert min(at["close"]["w"], at["close"]["h"]) >= 44 and all(min(b["w"], b["h"]) >= 43.5 for b in at["buttons"]), at["buttons"]
     f = at["frame"]
     assert f["left"] >= 0 and f["right"] <= 390 and f["bottom"] <= at["height"] + 0.5 and f["h"] > 600
+
+
+# ---------------------------------------------------------------- a diagram drawn by a worker
+LINKS = """<!doctype html><title>diagram</title><style>a{position:fixed;inset:0;font-size:40px}</style><a href="%s/repo" %s>a source</a>
+<script>parent.postMessage({ origin: self.origin }, "*");
+document.querySelector("a").addEventListener("click", (e) => parent.postMessage({ clicked: e.isTrusted }, "*"));</script>"""
+
+
+def drawn(site, outside, width, lang="en", target='target="_blank"', name="Login"):
+    i = site.new("sequence", name)
+    site.ends(i)
+    site.check(i, text=LINKS % (outside.url, target))
+    url = f"http://127.0.0.1:{site.port}/?lang={lang}#/project/Alfa"
+    r = subprocess.run(["node", str(ROOT / "docs" / "check_document.mjs"), url, str(width), "diagram"], capture_output=True, text=True, encoding="utf-8", timeout=90)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_a_diagram_opens_in_the_same_frame(site, outside):
+    out = drawn(site, outside, 1280)
+    assert out["layout"]["sandbox"] == "allow-scripts" and out["said"][0] == {"origin": "null", "data": {"origin": "null"}}
+    assert out["note"] == "Links inside the diagram do not open here" and out["address"].endswith("#/project/Alfa")
+
+
+@pytest.mark.parametrize("target", ['target="_blank"', "", 'target="_top"'])
+def test_a_link_inside_the_diagram_goes_nowhere(site, outside, target):
+    out = drawn(site, outside, 1280, target=target)
+    assert out["said"][1]["data"] == {"clicked": True}          # the click did reach the link
+    assert outside.visits == [] and out["address"].endswith("#/project/Alfa") and out["tabs"] == 1
+
+
+@pytest.mark.parametrize("lang", ["en", "pt"])
+def test_the_window_and_the_lines_fit_390_px(site, outside, lang):
+    out = drawn(site, outside, 390, lang, name="a_very_long_subject_without_a_single_space_" * 2)
+    at, form = out["layout"], out["form"]
+    assert at["pageWidth"] <= 390 and at["dialogWidth"] <= 390 and at["frame"]["h"] > 550 and at["frame"]["bottom"] <= at["height"] + 0.5
+    assert all(min(b["w"], b["h"]) >= 43.5 for b in at["buttons"]), at["buttons"]
+    assert form["left"] >= 0 and form["right"] <= 390 and form["inner"] <= form["outer"] and form["bottom"] <= at["height"] + 0.5
+    assert len(form["fields"]) == 5 and all(b["h"] >= 43.5 and b["right"] <= 390 for b in form["fields"]), form["fields"]
+    assert ("Assunto" in form["text"]) == (lang == "pt")

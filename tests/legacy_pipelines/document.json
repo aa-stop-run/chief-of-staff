@@ -1,0 +1,33 @@
+{
+ "format": 1,
+ "id": "document",
+ "version": 1,
+ "name": "Diagram",
+ "steps": [
+  {
+   "id": "build",
+   "type": "worker",
+   "phase": "build",
+   "mode": "read_only",
+   "artifact": "report.md",
+   "prompt": {
+    "ref": "builtin:document.build"
+   },
+   "questions": true,
+   "inputs": [
+    "request"
+   ],
+   "result": "candidate.json",
+   "workdir": "request",
+   "report_gate": {
+    "use": "document_verified"
+   }
+  },
+  {
+   "id": "accept",
+   "type": "approval",
+   "of": "build",
+   "requires_user": true
+  }
+ ]
+}

@@ -137,6 +137,20 @@ Rules (mandatory):
 """
 
 
+# A diagram's worker (the request type `document`): it starts in its request's folder, not in the project's.
+DOCUMENT_PREAMBLE = """You were launched by the personal Chief of Staff to draw a diagram of the project "{name}".
+Rules (mandatory):
+1. Work only inside {cwd}, where you started. The project's code is in `source/`: read it, never change it.
+2. Do not push, do not delete branches or files you did not create, do not read or touch secrets (.env, keys, tokens) and do not print them.
+3. If you need a decision from the user, write the question as the task says instead of guessing.
+4. Run only the commands the task gives you. Do not create notes or files outside what the task asks for.
+5. Your last message starts with [DONE], [BLOCKED] or [QUESTION] and summarises in 5 lines.
+
+## Task
+{task}
+"""
+
+
 def slug(s):
     """Lowercase letters, digits and hyphens; accented letters keep their base letter («configuráveis» -> «configuraveis»)."""
     plain = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode("ascii")
@@ -341,6 +355,27 @@ DEFAULT_PHASE_TOOLS = {
 }
 # Denied to EVERY worker, whatever its phase and whatever `phase_tools` says: the preamble's «do not push» as a rule and not only
 # as a sentence. A plain `git push` is denied too, unless the phase was explicitly allowed one (the publication of «ship»).
+DIAGRAM_COMMANDS = ("guide", "draft", "build")
+
+
+def diagram_command() -> str:
+    """How a diagram's worker calls Archify: always through the Chief's own command, which takes a request and never a path. The very
+    same text is in its prompt and in its permission rules."""
+    return f'"{Path(sys.executable).as_posix()}" "{(ROOT / "scripts" / "archify.py").as_posix()}" --home "{Path(HOME).as_posix()}"'
+
+
+def default_tools(key: str) -> "dict | None":
+    """The built-in permission rules of `<kind>:<phase>`, or None. The diagram's are made on the spot: they name the data folder."""
+    if key == "document:build":
+        return {"allow": [f"Bash({diagram_command()} {c}:*)" for c in DIAGRAM_COMMANDS]}
+    return DEFAULT_PHASE_TOOLS.get(key)
+
+
+def diagram_rules_ok() -> bool:
+    """Can the paths of this machine be written as permission rules? One that cannot is dropped, and the worker would wait for a click."""
+    return all(_TOOL_OK.match(rule) for rule in default_tools("document:build")["allow"])
+
+
 FIXED_DENY = ("Bash(git push*--force*)", "Bash(git push*-f *)", "Bash(git push*--delete*)", "Bash(git push*--mirror*)",
               "Bash(git remote add:*)", "Bash(git remote set-url:*)", "Bash(gh pr merge:*)", "Bash(gh auth:*)")
 NO_PUSH = "Bash(git push:*)"
@@ -369,7 +404,7 @@ def tools_for(kind: str, stage: str) -> tuple:
     (`{"ship:review": {"allow": [...], "deny": [...]}}`) or the built-in default. Invalid rules are dropped, never passed on."""
     key = f"{kind}:{stage}"
     cfg = CFG.get("phase_tools")
-    entry = cfg[key] if isinstance(cfg, dict) and isinstance(cfg.get(key), dict) else DEFAULT_PHASE_TOOLS.get(key, {})
+    entry = cfg[key] if isinstance(cfg, dict) and isinstance(cfg.get(key), dict) else default_tools(key) or {}
     return _tool_list(entry.get("allow")), _tool_list(entry.get("deny"))
 
 
@@ -419,7 +454,7 @@ def tools_for_step(step: dict, kind: str = "") -> tuple:
     phase = step.get("phase", step.get("id", ""))
     key = f"{kind}:{phase}"
     cfg = CFG.get("phase_tools")
-    if (isinstance(cfg, dict) and isinstance(cfg.get(key), dict)) or key in DEFAULT_PHASE_TOOLS:
+    if (isinstance(cfg, dict) and isinstance(cfg.get(key), dict)) or default_tools(key) is not None:
         allow, deny = tools_for(kind, phase)
     else:
         allow, deny = engine.effective_permissions(step)
@@ -1471,18 +1506,20 @@ def worker_settings_problems() -> list:
     return sorted(set(got) - set(worker_settings())) if isinstance(got, dict) else ["worker_settings"]
 
 
-def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, effort=None, allow=(), deny=()):
+def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, effort=None, allow=(), deny=(), cwd=None):
+    """`cwd`: start in this folder instead of the project's (a diagram's request): its own preamble, and neither the vault nor other folders."""
     base = slug(label)[:40].strip("-") if label else ""
     prefix = base or f"cos-{p['slug']}"
     n = sum(1 for w in load_workers() if w["name"] == prefix or w["name"].startswith(prefix + "-")) + 1
     name = f"{prefix}-{n}" if not base or n > 1 else base
-    prompt = (PREAMBLE if vault_enabled() else PREAMBLE_NO_VAULT).format(name=p["name"], cwd=p["path"], hub=p["hub"] or "(no note in the vault)",
+    preamble = DOCUMENT_PREAMBLE if cwd else PREAMBLE if vault_enabled() else PREAMBLE_NO_VAULT
+    prompt = preamble.format(name=p["name"], cwd=cwd or p["path"], hub=p["hub"] or "(no note in the vault)",
                              vault=str(VAULT).replace("\\", "/"), readme=SCHEMA["readme"],
                              note_lang=SCHEMA["name"], task=task.strip(),
                              chief=str(ROOT).replace("\\", "/"), worker=name,
                              testslot_rule=TESTSLOT_RULE.format(wrapper=testslot_wrapper()))
     cmd = ["claude", "--bg", "-n", name]
-    if vault_enabled():                       # the vault is optional
+    if vault_enabled() and not cwd:           # the vault is optional
         cmd += ["--add-dir", str(VAULT)]
     for d in extra_dirs:
         cmd += ["--add-dir", str(d)]
@@ -1525,10 +1562,10 @@ def _refused(output: str, path: str, name: str, kind: str) -> None:
             pass
 
 
-def launch_worker(project, task, model=None, extra_dirs=(), mode="auto", label=None, effort=None, allow=(), deny=()):
-    """Launch a `claude --bg` worker in the project folder and record it in state/workers.json."""
+def launch_worker(project, task, model=None, extra_dirs=(), mode="auto", label=None, effort=None, allow=(), deny=(), cwd=None):
+    """Launch a `claude --bg` worker in the project folder (or in `cwd`) and record it in state/workers.json."""
     with _LAUNCH_LOCK:
-        return _launch_worker_locked(project, task, model, extra_dirs, mode, label, effort, allow, deny)
+        return _launch_worker_locked(project, task, model, extra_dirs, mode, label, effort, allow, deny, cwd)
 
 
 REMOVED_AGAIN = "the profile «{0}» was removed: choose another model for this request, or add it again"
@@ -1542,7 +1579,7 @@ def _refuse_removed(model) -> None:
         raise RuntimeError((REMOVED_AGAIN if profilerules.NAME_NEW.fullmatch(model) else REMOVED_BY_HAND).format(model))
 
 
-def _launch_worker_locked(project, task, model, extra_dirs, mode, label=None, effort=None, allow=(), deny=()):
+def _launch_worker_locked(project, task, model, extra_dirs, mode, label=None, effort=None, allow=(), deny=(), cwd=None):
     p = lookup(project, load_projects())
     if not task.strip():
         raise ValueError("empty task")
@@ -1550,18 +1587,21 @@ def _launch_worker_locked(project, task, model, extra_dirs, mode, label=None, ef
     profile = model_profiles().get(model) if model else None
     if profile and not Path(profile["settings"]).is_file():
         raise RuntimeError(f"model profile «{model}»: its settings file does not exist on this machine ({profile['settings']})")
-    name, cmd, _ = build_command(p, task, mode, model, extra_dirs, label, effort, allow, deny)
+    name, cmd, _ = build_command(p, task, mode, model, extra_dirs, label, effort, allow, deny, cwd)
+    where = str(cwd or p["path"])
     account = ACCOUNTS.normal() if profile else pick_account()     # a model profile has its own endpoint: no account's allowance is used
-    _ready_account(cmd, p["path"], account)
-    r = _claude(cmd, account, cwd=p["path"], capture_output=True, text=True, encoding="utf-8", timeout=120)
+    _ready_account(cmd, where, account)
+    r = _claude(cmd, account, cwd=where, capture_output=True, text=True, encoding="utf-8", timeout=120)
     m = re.search(r"backgrounded\s*·\s*([0-9a-f]{6,})", r.stdout + r.stderr)
     if not m:
-        _refused(r.stdout + r.stderr, p["path"], p["name"], "project")
+        _refused(r.stdout + r.stderr, where, p["name"], "project")
         raise RuntimeError("claude --bg did not start, or its output changed (expected «backgrounded · <id>»; "
                            "run `python scripts/chief.py doctor`): " + (r.stdout + r.stderr)[-600:])
     w = {"name": name, "id": m[1], "project": p["name"], "cwd": p["path"], "task": task.strip()[:2000],
          "started": datetime.now().isoformat(timespec="seconds"), "model": model or "default",
          "session": work_sessions().current_id()}
+    if cwd:
+        w["run_in"] = where                                  # `cwd` stays the project's, which says whose worker it is
     if effort in EFFORTS:
         w["effort"] = effort
     if profile:
@@ -1597,17 +1637,17 @@ def resume_worker(worker_id, project, prompt, model=None, extra_dirs=(), effort=
     if not end_worker(worker_id):
         return None
     p, account, home = lookup(project, load_projects()), pick_account(), account_of(worker_id)
-    same = (account or {}).get("name") == (home or {}).get("name")
+    same, where = (account or {}).get("name") == (home or {}).get("name"), w.get("run_in") or w["cwd"]
     known = same and any(s.get("id") == worker_id for s in _agents_of(account) or [])
     resume = ["--resume", Path(log).stem]
     if known:
         cmd = ["claude", "--bg", *resume, "--", prompt]
     else:
-        full = build_command(p, prompt, "auto", model, extra_dirs, None, effort, allow, deny)[1]
+        full = build_command(p, prompt, "auto", model, () if w.get("run_in") else extra_dirs, None, effort, allow, deny, w.get("run_in"))[1]
         cmd = [*full[:2], *resume, "-n", w["name"], *full[4:-1], prompt]
-        _ready_account(cmd, w["cwd"], account)
+        _ready_account(cmd, where, account)
     with _LAUNCH_LOCK:
-        r = _claude(cmd, account, cwd=w["cwd"], capture_output=True, text=True, encoding="utf-8", timeout=120)
+        r = _claude(cmd, account, cwd=where, capture_output=True, text=True, encoding="utf-8", timeout=120)
     m = re.search(r"backgrounded\s*·\s*([0-9a-f]{6,})", r.stdout + r.stderr)
     if not m:
         return None

@@ -30,7 +30,7 @@ def test_list_has_the_builtins_first_marked_and_user_ones_first_in_the_list(tmp_
     store.create(tmp_path, custom())
     rows = store.list_entries(tmp_path)
     assert rows[0] == {"id": "my-flow", "origin": "user", "valid": True, "reason": "", "runnable": True, "kind": "maintenance", "name": "My flow"}
-    assert [r["id"] for r in rows if r["origin"] == "builtin"] == sorted(pipelines.BUILTIN_IDS)
+    assert [r["id"] for r in rows if r["origin"] == "builtin"] == sorted(set(pipelines.BUILTIN_IDS) - set(pipelines.HIDDEN))
     assert all(r["valid"] for r in rows)
 
 

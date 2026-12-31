@@ -194,7 +194,7 @@ class Runs:
     def _analyse(self, job: _Job, tmp: Path, work: Path) -> dict:
         commit = combine.run(job.path, [], str(work))["head"]
         branch = combine._git(job.path, "branch", "--show-current").stdout.strip()
-        removed = self._take_out(work)
+        removed = documents.take_out(work, self._secret_paths)
         root = work / job.folder
         if not root.is_dir():
             raise _Failed(NO_FOLDER)
@@ -205,20 +205,6 @@ class Runs:
             raise _Failed(LIMIT.format(TIMEOUT_S) if got["why"] == "timeout" else self._reason(job, got["output"]))
         return {"id": job.id, "kind": "analysis", "subject": "", "lang": job.lang, "folder": job.folder, "commit": commit, "branch": branch,
                 "at": time.time(), "cost": 0, **self._facts(job, tmp / "out" / "analysis"), "removed": removed, "path": job.path}
-
-    def _take_out(self, work: Path) -> list:
-        """Remove from the copy the files named like secrets and every symbolic link (it could lead out of the repo)."""
-        names, links = [], []
-        for at, dirs, files in os.walk(work):               # what is really there: git's names may not be readable as text
-            if Path(at) == work:
-                dirs[:] = [d for d in dirs if d != ".git"]
-            here = [(Path(at) / n).relative_to(work).as_posix() for n in [*dirs, *files]]
-            names += here
-            links += [n for n in here if (work / n).is_symlink()]
-        out = sorted({*links, *(n for n in self._secret_paths(names) if not (work / n).is_dir())})
-        for n in out:
-            (work / n).unlink()
-        return [os.fsencode(n).decode("utf-8", "replace") for n in out]
 
     @staticmethod
     def _facts(job: _Job, analysis: Path) -> dict:
