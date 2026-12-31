@@ -112,6 +112,7 @@ async function main() {
     await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
     await page.send("Page.navigate", { url: `http://127.0.0.1:${SERVER_PORT}/?lang=en` });
     await page.waitFor(`document.querySelectorAll("article.feat").length >= 5`);
+    await page.eval(`document.querySelector("#collAll").click()`);      // cards start collapsed
     await sleep(600);
 
     // 1. the dashboard, as it opens
@@ -166,6 +167,7 @@ async function main() {
     // in the new-request dialog, and the alert for a folder Claude Code does not trust. They create things in the demo, so they come last.
     await page.eval(`location.hash = ""`);
     await page.waitFor(`document.querySelectorAll("article.feat").length >= 5`);
+    await page.eval(`document.querySelector("#collAll").click()`);      // cards start collapsed
     const made = await page.eval(`api("/api/features", {project: "Storefront", title: "Share a wishlist by link", desc: "Let a customer send their wishlist to a friend with a link.", kind: "feature"}).then((r) => r.id)`);
     const folder = join(DEMO_DIR, "home", "state", "features", made);
     mkdirSync(folder, { recursive: true });
@@ -197,6 +199,7 @@ async function main() {
 
     await page.eval(`PIPES.draft = null; location.hash = ""`);
     await page.waitFor(`document.querySelectorAll("article.feat").length >= 5`);
+    await page.eval(`document.querySelector("#collAll").click()`);      // cards start collapsed
     await page.eval(`document.querySelector("#newBtn").click()`);
     await sleep(1200);
     await page.eval(`(() => { const s = document.querySelector("#nfPipe"), o = [...s.options].find((x) => x.value); s.value = o.value; s.dispatchEvent(new Event("change")); })()`);
