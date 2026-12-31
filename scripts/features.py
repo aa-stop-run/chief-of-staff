@@ -37,7 +37,7 @@ import splitplan
 from api_retry import ApiRetryFlow
 from document_flow import CHECKED_AGAIN, CHECKING, REFUSAL, DocumentFlow
 from junction_flow import JunctionFlow
-from scope_flow import ScopeFlow, held_reason
+from scope_flow import PLAN_WITHOUT_ADDITION, ScopeFlow, held_reason
 from feature_checks import (AWAITING, CANCELLED, CHECK_EVENTS, CONCEPT_REVIEW, DONE, FAILED, GATE_REASONS, PLAN_REVIEW, SUBCHECK_OF, SUBCHECKS, WORKING,  # noqa: F401,E501
                            CheckFlow, COMMIT_TYPES, FeatureError, _now, _slug, commit_message)  # noqa: F401
 
@@ -1056,6 +1056,8 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow, ScopeFlow):
             if self._recheck(f):
                 self._save(fs)
                 raise FeatureError(CHECKED_AGAIN)
+            if f.get("pending_additions") and f["stage"] == "plan" and self._split_decision(f)["action"] == "fan_out":
+                raise FeatureError(PLAN_WITHOUT_ADDITION)          # the parts are made from the plan, not from the description
             if self._take_additions(f):
                 self._log(f, "scope added", f["stage"], "carried in the description")
             self._approve(fs, f, by_user=True)
@@ -1302,6 +1304,7 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow, ScopeFlow):
             f["kind"] = kind
             self._attach_pipeline(f, kind)      # the request follows the new type's definition from its first step
             f.pop("pv", None)
+            checked = f.pop("scope", None)      # it was the old type's first worker that had to look at the open requests
             phases = {st.get("phase") for st in self._pipe(f)[0].steps if st.get("type") in ("worker", "check")}
             kept = {ph: m for ph, m in (f.get("phase_models") or {}).items() if ph in phases}
             if kept:
@@ -1315,6 +1318,8 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow, ScopeFlow):
                 f.update(before)
                 if before["phase_models"] is None:
                     f.pop("phase_models", None)
+                if checked:
+                    f["scope"] = checked
                 raise
             self._forget_api_error(f)
             self._save(fs)

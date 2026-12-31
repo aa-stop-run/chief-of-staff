@@ -66,6 +66,8 @@ PAIRS = [
     ("{0} request(s) were created with «{1}»: cancel or finish them first", "{0} pedido(s) foram criados com «{1}»: cancela-os ou termina-os primeiro"),
     ("this part is waiting for the part it follows", "esta parte está à espera da parte que segue"),
     ("this request is waiting for {0} to be integrated", "este pedido está à espera de que {0} seja integrado"),
+    ("another request added work to this one and the plan does not have it yet: ask for changes before it is divided",
+     "outro pedido acrescentou trabalho a este e o plano ainda não o tem: pede alterações antes de o dividir"),
     ("this request is not waiting for another one", "este pedido não está à espera de outro"),
     ("this request was not joined into another one", "este pedido não foi juntado a outro"),
     ("this request was already recreated as {0}", "este pedido já foi criado de novo como {0}"),

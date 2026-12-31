@@ -17,7 +17,7 @@ import chief  # noqa: E402
 import projectpage  # noqa: E402
 from features import FeatureError  # noqa: E402
 from i18n import translate  # noqa: E402
-from scope_flow import held_reason  # noqa: E402
+from scope_flow import PLAN_WITHOUT_ADDITION, held_reason  # noqa: E402
 
 
 class Double:
@@ -87,7 +87,7 @@ def test_scope_check_is_off_unless_the_project_is_chosen(monkeypatch, value, lex
 
 @pytest.mark.parametrize("message", [
     held_reason({"hold": "scope", "follows": ["a-1"]}), "this request is not waiting for another one",
-    "this request was not joined into another one", "this request was already recreated as a-1-r2"])
+    PLAN_WITHOUT_ADDITION, "this request was not joined into another one", "this request was already recreated as a-1-r2"])
 def test_its_refusals_have_portuguese(message):
     assert translate(message, "pt") != message
 

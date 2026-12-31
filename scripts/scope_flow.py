@@ -8,6 +8,8 @@ OPEN_REQUESTS = "open-requests.md"
 DECISION_FILE = "scope.json"
 CHECKED_NOTE = "scope already checked: independent"   # the feedback of a phase relaunched after an unusable decision
 
+PLAN_WITHOUT_ADDITION = "another request added work to this one and the plan does not have it yet: ask for changes before it is divided"
+
 
 def held_reason(f: dict) -> str:
     """Why a held request cannot be started or approved: a scope hold waits for requests to be integrated, a split part for the
@@ -52,8 +54,8 @@ class ScopeFlow:
                 return False                       # still at work (or failed): nothing to apply yet
             self._independent(fs, f, relaunch=False)   # it wrote the phase's artifact without a decision: it found no overlap
             return True
-        if decision is None and self._is_active(f["worker_id"]):
-            return False                           # unreadable while the worker runs: it may still be writing it
+        if decision is None and self._is_busy(f["worker_id"]):
+            return False                           # unreadable while the worker works: it may still be writing it (idle, it is done)
         if decision is None or decision["decision"] == "independent":
             self._independent(fs, f, relaunch=decision is None)
             return True
@@ -65,7 +67,7 @@ class ScopeFlow:
         wid = f["worker_id"]
         f["scope"] = {"checking": False, "decision": decision["decision"], "requests": ids, "reason": decision["reason"]}
         x = cands[ids[0]]
-        if decision["decision"] == "same" and self._pre_build(x):
+        if decision["decision"] == "same" and self._pre_build(x) and self._with_addition(f, x):
             self._join(fs, f, x)
         else:
             self._hold(fs, f, [ids[0]] if decision["decision"] == "same" else ids)
@@ -96,18 +98,27 @@ class ScopeFlow:
             return False
         return steps.index(cur) < build
 
+    @staticmethod
+    def _addition(f: dict) -> str:
+        return f"Added by request «{f['title']}» ({f['id']}): {f['desc']}"
+
+    def _with_addition(self, f: dict, x: dict) -> str:
+        """X's description with what `f` asks for, or "" when it does not fit: cut, part of the request would be lost."""
+        from features import MAX_DESC   # features imports this module: the constant is read when it runs
+        text = x["desc"] + "\n\n" + self._addition(f)
+        return text if len(text) <= MAX_DESC else ""
+
     def _join(self, fs: list, f: dict, x: dict) -> None:
         """The new request asks for what X asks: its description is added to X and it is closed, pointing at X."""
-        from features import MAX_DESC   # features imports this module: the constant is read when it runs
-        addition = f"Added by request «{f['title']}» ({f['id']}): {f['desc']}"
-        x["desc"] = (x["desc"] + "\n\n" + addition)[:MAX_DESC]
+        addition = self._addition(f)
+        x["desc"] = self._with_addition(f, x)
         if x["status"] == AWAITING and not x.get("held") and self.questions(x["id"]) == [] and self._pre_build(x):
             try:
                 self._request_changes(fs, x, addition, f"scope added by {f['id']}")
             except FeatureError as e:
                 x["status"] = FAILED
                 self._log(x, "failed", x["stage"], str(e))
-        elif not x.get("held"):
+        elif not x.get("held") and not x.get("queued"):      # one that waits to start reads it in the description
             x.setdefault("pending_additions", []).append(addition)
         self._log(x, "scope added", x["stage"], f["id"])
         f.update(status=CANCELLED, closed=self._closed(), joined_into=x["id"])
@@ -146,14 +157,24 @@ class ScopeFlow:
     # ---- release of a request held for scope ----
     def _scope_clear(self, fs: list, f: dict) -> bool:
         """Every request `f` waits for is cancelled, gone, or done and landed (a failed one keeps it waiting)."""
-        for xid in f.get("follows") or []:
-            x = next((r for r in fs if r["id"] == xid), None)
-            if x is None or x["status"] == CANCELLED:
-                continue
-            if x["status"] == DONE and self._landed(x):
-                continue
+        by_id = {r["id"]: r for r in fs}
+        return all(self._over(by_id, xid) for xid in f.get("follows") or [])
+
+    def _over(self, by_id: dict, xid: str) -> bool:
+        """Nothing of this request is still to reach the project. One divided into parts never had a branch: what counts is the
+        request that integrates its parts or, while there is none, every part."""
+        x = by_id.get(xid)
+        if x is None or x["status"] == CANCELLED:
+            return True
+        if x["status"] != DONE:
             return False
-        return True
+        split = x.get("split")
+        if not split:
+            return self._landed(x)
+        whole = by_id.get(split.get("integration") or "")
+        if whole and whole["status"] != CANCELLED:
+            return self._over(by_id, whole["id"])
+        return all(self._over(by_id, t.get("part_id")) for t in split.get("tasks", []))
 
     def _release_scope(self, fs: list, f: dict, recheck: bool) -> None:
         """Take `f` out of its hold and start it from HEAD; with `recheck` its scope is looked at again first."""

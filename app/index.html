@@ -4024,7 +4024,7 @@ const scopeNote=f=>{const byId=Object.fromEntries((S.features||[]).map(x=>[x.id,
   const w={recreate:"Create as an independent request","start-now":"Start now"}[l.action],id=esc(f.id);
   return `<p class="cnote2">${esc(l.text)}</p>`+(w?`<div class="acts"><button class="btn" data-act="${l.action}" data-id="${id}" type="button">${tt(w)}</button></div>`:"");};
 const heldNote=f=>{if(f.hold==="scope")return "";const h=heldLine(f,tt);return h?`<p class="cnote2${h.warn?" warn":""}">${esc(h.text)}</p>`:"";};
-const heldActions=f=>`<div class="decide"><div class="dfoot"><span class="dhint">${tt("This part starts by itself when the parts it follows are ready")}</span>
+const heldActions=f=>`<div class="decide"><div class="dfoot"><span class="dhint">${f.hold==="scope"?"":tt("This part starts by itself when the parts it follows are ready")}</span>
   <button class="btn ghost" data-act="cancel" data-id="${esc(f.id)}" type="button">${tt("Cancel request")}</button></div></div>`;
 const splitNote=f=>{const s=splitLabel(f,tt);return s?`<p class="cnote2${s.warn?" warn":""}">${esc(s.text)}</p>`:"";};
 const splitBlock=f=>{const rows=partsRows(f,tt),st=splitStateLabel(f,tt),il=integrationLine(f,tt);if(!rows.length&&!st&&!il)return "";return `<div class="cnote2">${st?`<b>${esc(st)}</b>`:""}${rows.length?`<ul>${rows.map(r=>`<li>${esc(r.text)}</li>`).join("")}</ul>`:""}${il?`<p>${esc(il)}</p>`:""}</div>`;};

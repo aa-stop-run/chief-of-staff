@@ -61,7 +61,7 @@ def _ids(value):
 def read_decision(path: Path):
     """The worker's `scope.json`, normalised, or None when missing or invalid."""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict):

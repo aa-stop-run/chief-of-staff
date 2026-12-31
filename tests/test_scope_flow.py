@@ -8,6 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import prompts_pt  # noqa: E402
+import scope  # noqa: E402
 from features import FeatureError, Features  # noqa: E402
 from test_auto_review import REVIEW_OK, Fake, finish_stage  # noqa: E402
 
@@ -108,12 +109,77 @@ def test_same_with_x_working_stores_the_addition(tmp_path):
     assert _get(fs, n["id"])["joined_into"] == x["id"] and len(fake.calls) == calls
 
 
-def test_the_addition_is_cut_to_the_description_limit(tmp_path):
+def test_an_addition_that_does_not_fit_in_the_description_holds_instead(tmp_path):
     fs, fake = _world(tmp_path)
     x = fs.create("LexIA", "B1", "a" * 3990, None, kind="fix")
     n = fs.create("LexIA", "B1 bis", "add the alert", None, kind="fix")
     _decide(tmp_path, n, {"decision": "same", "request": x["id"], "reason": "r"})
-    assert len(_get(fs, x["id"])["desc"]) == 4000
+    x2, n2 = _get(fs, x["id"]), _get(fs, n["id"])
+    assert x2["desc"] == "a" * 3990 and not x2.get("pending_additions")          # nothing of what was asked is lost
+    assert n2["held"] and n2["follows"] == [x["id"]] and not n2.get("joined_into")
+
+
+def test_an_addition_to_a_request_that_waits_for_its_model_is_not_applied_twice(tmp_path):
+    fs, fake = _world(tmp_path)
+    x = fs.create("LexIA", "B1", "x", None, kind="fix")
+    n = fs.create("LexIA", "B1 bis", "add the alert", None, kind="fix")
+    _set(fs, x["id"], queued={"model": "qwen", "stage": x["stage"]})
+    _decide(tmp_path, n, {"decision": "same", "request": x["id"], "reason": "r"})
+    x2 = _get(fs, x["id"])
+    assert "add the alert" in x2["desc"] and not x2.get("pending_additions")      # its launch reads the description
+
+
+def test_a_split_plan_is_not_divided_without_what_was_added(tmp_path, monkeypatch):
+    fs, fake = _world(tmp_path)
+    x = _awaiting_plan(fs, fake, tmp_path, "B1")
+    _store_addition(fs, x["id"])
+    monkeypatch.setattr(fs, "_split_decision", lambda f: {"action": "fan_out", "split": {}})
+    with pytest.raises(FeatureError, match="ask for changes"):
+        fs.approve(x["id"])
+    assert _get(fs, x["id"])["pending_additions"]
+
+
+def test_a_request_that_was_divided_has_landed_only_with_its_parts(tmp_path):
+    gone = set()
+    fs, fake = _world(tmp_path, landed=lambda f: f["id"] in gone)
+    x, n = _held_behind(fs, tmp_path)
+    p1, p2 = (fs.create("LexIA", t, "p", None, kind="analysis") for t in ("P1", "P2"))
+    split = {"tasks": [{"part_id": p1["id"]}, {"part_id": p2["id"]}], "integration": ""}
+    _set(fs, x["id"], status="done", split=split)
+    gone.add(x["id"])                                          # it never had a branch of its own
+    assert fs._release_scope_held() == []
+    i = fs.create("LexIA", "I", "i", None, kind="analysis")
+    _set(fs, x["id"], split={**split, "integration": i["id"]})
+    assert fs._release_scope_held() == []
+    _set(fs, i["id"], status="done")
+    gone.add(i["id"])
+    assert fs._release_scope_held() == [n["id"]]
+
+
+def test_a_changed_type_is_not_checked_any_more(tmp_path):
+    fs, fake = _world(tmp_path)
+    fs.create("LexIA", "A", "x", None, kind="fix")
+    n = fs.create("LexIA", "N", "z", None, kind="fix")
+    fake.active.discard(n["worker_id"])
+    assert _get(fs, n["id"])["status"] == "failed"
+    fs.set_kind(n["id"], "analysis")
+    assert "scope" not in _get(fs, n["id"]) and "scope.json" not in fake.calls[-1]["task"]
+
+
+def test_an_invalid_file_of_an_idle_worker_does_not_wait_forever(tmp_path):
+    """A `--bg` session stays open after its last message: idle, not gone."""
+    fs, fake = _world(tmp_path)
+    fs.create("LexIA", "A", "x", None, kind="fix")
+    n = fs.create("LexIA", "N", "z", None, kind="fix")
+    _decide(tmp_path, n, "```json {} ```")
+    fs._is_busy = lambda wid: False
+    n2 = _get(fs, n["id"])
+    assert n2["scope"]["decision"] == "independent" and n["worker_id"] in fake.stopped
+
+
+def test_a_decision_with_a_byte_order_mark_is_read(tmp_path):
+    (tmp_path / "scope.json").write_text('{"decision": "independent"}', encoding="utf-8-sig")
+    assert scope.read_decision(tmp_path / "scope.json") == {"decision": "independent"}
 
 
 def test_same_with_x_in_build_holds_instead(tmp_path):
