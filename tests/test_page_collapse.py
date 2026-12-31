@@ -27,6 +27,12 @@ def test_a_card_can_be_collapsed_and_the_state_survives_a_redraw():
     assert ".feat.collapsed>*:not(.ftop){display:none}" in SRC
 
 
+def test_open_cards_start_collapsed_and_the_ones_in_done_are_whole():
+    # seen in Chrome by docs/check_mobile.mjs; a «Done» row has its own open and close, so a card collapsed inside it would show nothing
+    assert "fx:{},collapsed:true});" in SRC
+    assert "const shut=isOpen(f)&&fui(f.id).collapsed;" in SRC
+
+
 def test_collapse_all_is_offered_when_there_are_two_or_more_open_cards():
     assert 'id="collAll"' in SRC
     assert "b.hidden=n<2" in SRC

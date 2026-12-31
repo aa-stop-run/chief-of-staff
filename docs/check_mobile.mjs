@@ -123,7 +123,9 @@ async function check(page) {
     const w = document.createElement("div"); w.append(b); document.querySelector("main").append(w); })()`);   // its own box: not «a link in a sentence»
 
   // Today, every card open (the «Two-factor login» card carries the questions form)
-  await page.eval(`document.querySelectorAll("article.feat.collapsed .cardtg").forEach((b) => b.click())`);
+  if (await page.eval(`document.querySelectorAll("#feats article.feat:not(.collapsed)").length`)) problems.push("cards: one is open when the page opens");
+  await page.eval(`document.querySelector("#collAll").click()`);
+  if (await page.eval(`document.querySelectorAll("#feats article.feat.collapsed").length`)) problems.push("cards: one stays collapsed after «Expand all»");
   await sleep(300);
   await measure("today", ".top, main");
 

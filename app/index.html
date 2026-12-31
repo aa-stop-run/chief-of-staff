@@ -3415,7 +3415,7 @@ const stuckOf=f=>f.status!=="working"||f.queued?"":f.paused?"paused":f.worker_st
 const stLabel=f=>({paused:tt("Paused"),blocked:W_LABEL.blocked})[stuckOf(f)]||ST_LABEL[f.status];
 const cap=t=>t?t[0].toUpperCase()+t.slice(1):t;
 const FUI={};
-const fui=id=>FUI[id]||(FUI[id]={comment:"",open:{},qa:{},qs:[],fx:{}});
+const fui=id=>FUI[id]||(FUI[id]={comment:"",open:{},qa:{},qs:[],fx:{},collapsed:true});      // every open card starts collapsed: the list first, then the one you choose
 let toastT;
 // The toast is a popover so that it sits in the top layer, above an open dialog: otherwise the error of a failed «Launch» was hidden behind the form.
 function toast(msg,err){const t=$("toast");t.textContent=msg;t.className="toast"+(err?" err":"");t.hidden=false;
@@ -4112,7 +4112,7 @@ function landInstallHtml(f,id,skip,follow){
 }
 function featCard(f){
   const hist=f.history.map(h=>`<li>${esc(ago(h.at,Date.now(),tt))} · ${esc(h.stage)} · ${esc(up1(tt(h.event)))}${h.note?" — "+esc(h.note):""}</li>`).join("");
-  const shut=!!fui(f.id).collapsed;
+  const shut=isOpen(f)&&fui(f.id).collapsed;       // in «Done» the row itself opens and closes: the card inside is whole
   return `<article class="feat s-${esc(f.status)}${shut?" collapsed":""}" data-fid="${esc(f.id)}"${stuckOf(f)?" data-stuck":""}${f.landing?` data-land="${esc(f.landing)}"`:""}><div class="ftop"><h3>${esc(f.title)}</h3>${projLink(f.project)}<span class="kind">${esc(KIND_LABEL[f.kind]||KIND_LABEL.feature)}</span>${f.pipeline_name?`<span class="kind" title="${esc(tt("Your pipeline"))}">${esc(f.pipeline_name)}</span>`:""}${costChip(f)}${(()=>{const pr=S.projects.find(q=>q.name===f.project),d=pr?dom(pr):"other";return `<span class="dom d-${esc(d)}">${esc(cap(d))}</span>`;})()}
     ${waitChip(f)}<span class="fst">${esc(f.landing?tt(landWords(f).status):f.held?tt("Waiting"):(stLabel(f)||f.status))}</span><button class="cardtg" type="button" data-act="cardtoggle" data-id="${esc(f.id)}" aria-expanded="${shut?"false":"true"}" title="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}" aria-label="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}">${shut?"▸":"▾"}</button></div>
     <p class="fdesc">${esc(f.desc)}</p>${parentLine(f)}${stepper(f)}${scopeNote(f)}${f.held?heldNote(f):statusLine(f)}${queuedNote(f)}${modelsNote(f)}${pmEdit(f)}${pausedNote(f)}${apiWaitNote(f)}${sizeNote(f)}${splitNote(f)}${splitBlock(f)}${diffLine(f)}${diffWarnLine(f)}${threadHtml(f)}${artifacts(f)}${kindSwitch(f)}${finishHtml(f)}${actions(f)}${qaHtml(f)}
