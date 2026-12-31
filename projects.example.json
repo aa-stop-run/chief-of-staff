@@ -14,5 +14,6 @@
   "phase_tools": {},
   "worker_settings": {},
   "prices": {},
-  "resume_after_limit": true
+  "resume_after_limit": true,
+  "scope_check": []
 }

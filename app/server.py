@@ -53,6 +53,7 @@ import sessions  # noqa: E402
 import modelsettings  # noqa: E402
 import settings  # noqa: E402
 import fanout  # noqa: E402
+import scope  # noqa: E402
 import gates  # noqa: E402
 import pipelines  # noqa: E402
 import pipelines_store  # noqa: E402
@@ -137,6 +138,54 @@ def _states(sessions) -> "dict | None":
 
 SESSIONS = chief.work_sessions()                  # work sessions: what "Done" and the history are scoped to
 LEDGER = usage.Ledger(chief.STATE / "usage.json")  # what each worker cost, measured from the Claude Code logs
+_BRANCHES: dict = {}                              # project path -> (time, branches): only successful reads are kept
+_BRANCHES_TTL_S = 30
+
+
+def _repo_branches(path) -> "set | None":
+    """The `feat/*` branches the repo has, or None when git cannot be read (missing folder, timeout, git error)."""
+    key = str(path)
+    hit = _BRANCHES.get(key)
+    if hit and time.monotonic() - hit[0] < _BRANCHES_TTL_S:
+        return hit[1]
+    try:
+        if not Path(path).is_dir():
+            return None
+        r = subprocess.run(["git", "-C", str(path), "for-each-ref", "--format=%(refname:short)", "refs/heads/feat/"],
+                           capture_output=True, text=True, timeout=10)
+        if r.returncode != 0:
+            return None
+        found = set(r.stdout.split())
+    except (OSError, subprocess.SubprocessError):
+        return None
+    _BRANCHES[key] = (time.monotonic(), found)
+    return found
+
+
+def _landed(f: dict) -> bool:
+    """Whether a request's work has reached the project (installed or closed, or its branch is merged or gone); any doubt means «no»."""
+    try:
+        if f.get("landing") in ("install", "closed"):
+            return True
+        if not f.get("path"):
+            return False
+        branches = _repo_branches(f["path"])
+        if branches is None:
+            return False
+        if finish.branch_of(f["id"]) not in branches:
+            return True
+        # merged by hand, the branch still there; one nobody committed to is «merged» for git too, and that one has not landed
+        return any(h["event"] == "committed" for h in f.get("history", [])) and bool(_finish_of(f).get("merged"))
+    except Exception:
+        return False
+
+
+def _touched(f: dict) -> list:
+    """The files a request touches or plans to touch; any failure means none."""
+    try:
+        return scope.touched_files(f, Path(f["path"]), chief.STATE / "features" / f["id"])
+    except Exception:
+        return []
 
 
 def _junction_update(fid: str, run: str, patch: dict) -> bool:
@@ -169,7 +218,8 @@ FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_
                     accounts=SimpleNamespace(other=chief.other_account, lost_login=chief.login_lost, end=chief.end_worker, leave=chief.leave_account, ready=chief.can_launch),
                     api_error=chief.worker_api_error, asking=_asking, background=_in_background,
                     document_command=lambda: chief.diagram_command(), keep_document=lambda *a: _keep_diagram(*a),
-                    make_source=lambda path, commit, dest: documents.make_source(path, commit, dest, chief.secret_paths), verifier=DOCRUN)
+                    make_source=lambda path, commit, dest: documents.make_source(path, commit, dest, chief.secret_paths), verifier=DOCRUN,
+                    scope_check=lambda project: not DEMO and chief.scope_check(project), landed=_landed, touched=_touched)
 TICK_S = 10
 PENDING = Pending(chief.STATE)
 def _trust_target(path) -> str:
@@ -1331,6 +1381,8 @@ class Handler(BaseHTTPRequestHandler):
                   "ask": lambda: FEATURES.ask(fid, str(body.get("question", ""))),
                   "retry": lambda: FEATURES.retry(fid),
                   "cancel": lambda: FEATURES.cancel(fid),
+                  "start-now": lambda: FEATURES.start_now(fid),
+                  "recreate": lambda: FEATURES.recreate(fid),
                   "verify-again": lambda: FEATURES.verify_again(fid),
                   "land-skip": lambda: _skip_landing(fid, str(body.get("step", ""))),
                   "kind": lambda: FEATURES.set_kind(fid, str(body.get("kind", ""))),

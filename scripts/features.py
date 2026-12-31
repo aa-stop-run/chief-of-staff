@@ -37,6 +37,7 @@ import splitplan
 from api_retry import ApiRetryFlow
 from document_flow import CHECKED_AGAIN, CHECKING, REFUSAL, DocumentFlow
 from junction_flow import JunctionFlow
+from scope_flow import PLAN_WITHOUT_ADDITION, ScopeFlow, held_reason
 from feature_checks import (AWAITING, CANCELLED, CHECK_EVENTS, CONCEPT_REVIEW, DONE, FAILED, GATE_REASONS, PLAN_REVIEW, SUBCHECK_OF, SUBCHECKS, WORKING,  # noqa: F401,E501
                            CheckFlow, COMMIT_TYPES, FeatureError, _now, _slug, commit_message)  # noqa: F401
 
@@ -163,13 +164,14 @@ def _shown_stage(phase: str) -> str:
     return SUBCHECKS[phase]["parent"] if phase in SUBCHECKS else phase
 
 
-class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow):
+class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow, ScopeFlow):
     def __init__(self, root, launcher, is_active, grace_s: int = 0, is_busy=None, on_release=None,
                  auto_review: bool = False, committer=None, publisher=None, note_lang: str = "English", has_vault: bool = True,
                  session=None, on_launch=None, limit=None, route=None, tools=None, route_step=None, tools_for_step=None,
                  live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, polish_checks=None, resume=None, resolve=None, installable=None,
                  junctions=None, tests_entry=None, accounts=None, api_error=None, asking=None, background=None, is_profile=None,
-                 document_command=None, keep_document=None, make_source=None, verifier=None):
+                 document_command=None, keep_document=None, make_source=None, verifier=None,
+                 scope_check=None, landed=None, touched=None):
         """is_active: the worker session exists; is_busy: it is really working (defaults to is_active).
 
         A worker may finish the phase and keep the session open waiting for input: active, but not busy."""
@@ -215,6 +217,9 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow):
         self._verifier = verifier        # diagramrun.Verifier: .cancel(request id) stops the check of its diagram
         self._making = {}                # (project, type, subject) -> id of a diagram's request that is being created
         self._sources_after = {}         # request id -> when its copy of the code may be tried to be removed again
+        self._scope_check = scope_check or (lambda project: False)   # scope_check(project) -> are its new requests compared with its open ones?
+        self._landed = landed or (lambda f: f.get("landing") in ("install", "closed"))   # landed(f) -> nothing is left to do for a done request
+        self._touched = touched or (lambda f: [])   # touched(f) -> the files an open request changes or plans to change
         self._lock = threading.RLock()
 
     # ---- persistence ----
@@ -262,6 +267,7 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow):
 
     def _refresh(self, fs: list) -> bool:
         changed = self._note_api_errors(fs)       # first: a phase that waits to start again has not failed
+        changed = self._apply_scopes(fs) or changed       # then a new request's scope decision: it may join, hold or relaunch it
         for f in fs:
             if self._settle_qa(f):
                 changed = True
@@ -282,8 +288,13 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow):
                     f.pop("limit_resumes", None)                    # the phase is done: a later limit is a new episode
                     f.pop("login_restarts", None)
                     self._forget_api_error(f)
+                ended_check = new == AWAITING and self._ends_check(f)
+                if new == AWAITING and not ended_check and self._apply_additions(fs, f):
+                    continue                                        # relaunched with what was added: nothing moves on over it
                 if new == AWAITING and self._auto_review:
                     self._advance(fs, f)
+                if ended_check:
+                    self._apply_additions(fs, f)                    # a check's own flow went first; a worker step may be waiting now
         return changed
 
     # ---- usage limits: a subscription's allowance can run out in the middle of a phase ----
@@ -694,6 +705,7 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow):
     def release_held(self) -> None:
         """Release the held parts whose followed parts are all ready, cancel those whose followed part was cancelled. The git work
         (the base branch of a part that follows several parts) is done outside the lock."""
+        self._release_scope_held()
         todo = self._cancel_orphaned_held()
         if not todo:
             return
@@ -1027,6 +1039,8 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow):
                 raise FeatureError(f"this type of request has no {stage} phase")
             f.update(stage=stage, step=step["id"])
         if start:
+            if not stage:
+                self._begin_scope(fs, f)
             self._start(fs, f, "")
             fs.append(f)
         else:
@@ -1042,6 +1056,10 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow):
             if self._recheck(f):
                 self._save(fs)
                 raise FeatureError(CHECKED_AGAIN)
+            if f.get("pending_additions") and f["stage"] == "plan" and self._split_decision(f)["action"] == "fan_out":
+                raise FeatureError(PLAN_WITHOUT_ADDITION)          # the parts are made from the plan, not from the description
+            if self._take_additions(f):
+                self._log(f, "scope added", f["stage"], "carried in the description")
             self._approve(fs, f, by_user=True)
             self._save(fs)
             return f
@@ -1160,18 +1178,23 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow):
             fs = self._load()
             f = self._get(fs, fid)
             self._need(f, AWAITING)
-            f.pop("commit", None)
-            refused = self._refused_words(f)
-            self._drop_document(f)
-            self._log(f, "changes requested", f["stage"], comment)
-            check = self._step_by_phase(f, SUBCHECK_OF.get(f["stage"], ""))
-            if check:
-                for v in ("blocked", "unknown", "clean"):
-                    self._rounds(f).pop(f"{check['id']}:{v}", None)
-                self._mirror(f)
-            self._start(fs, f, "\n\n".join(x for x in (comment, refused) if x))
+            extra = self._take_additions(f)
+            self._request_changes(fs, f, comment + ("\n\n" + extra if extra else ""), comment)
             self._save(fs)
             return f
+
+    def _request_changes(self, fs: list, f: dict, comment: str, note: str) -> None:
+        """Relaunch the phase a request waits on with `comment`; its check's automatic rounds start again."""
+        f.pop("commit", None)
+        refused = self._refused_words(f)
+        self._drop_document(f)
+        self._log(f, "changes requested", f["stage"], note)
+        check = self._step_by_phase(f, SUBCHECK_OF.get(f["stage"], ""))
+        if check:
+            for v in ("blocked", "unknown", "clean"):
+                self._rounds(f).pop(f"{check['id']}:{v}", None)
+            self._mirror(f)
+        self._start(fs, f, "\n\n".join(x for x in (comment, refused) if x))
 
     def retry(self, fid: str) -> dict:
         with self._lock:
@@ -1186,7 +1209,8 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow):
             if self._checking(f):
                 self._start_subcheck(fs, f, self._checking(f))
             else:
-                self._start(fs, f, self._pending_feedback(f))
+                extra = self._take_additions(f)
+                self._start(fs, f, "\n\n".join(t for t in (self._pending_feedback(f), extra) if t))
             self._save(fs)
             return f
 
@@ -1271,6 +1295,8 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow):
                 raise FeatureError("this kind of request cannot be converted")
             if old == kind:
                 raise FeatureError("the request already is of that kind")
+            if f.get("held"):
+                raise FeatureError(held_reason(f))
             if f["status"] not in (AWAITING, FAILED) or f["stage"] != p.steps[0]["phase"]:
                 raise FeatureError("the kind can only be changed while the request waits on its first phase")
             self._log(f, "kind changed", f["stage"], f"{old} -> {kind}")
@@ -1278,6 +1304,7 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow):
             f["kind"] = kind
             self._attach_pipeline(f, kind)      # the request follows the new type's definition from its first step
             f.pop("pv", None)
+            checked = f.pop("scope", None)      # it was the old type's first worker that had to look at the open requests
             phases = {st.get("phase") for st in self._pipe(f)[0].steps if st.get("type") in ("worker", "check")}
             kept = {ph: m for ph, m in (f.get("phase_models") or {}).items() if ph in phases}
             if kept:
@@ -1291,6 +1318,8 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow):
                 f.update(before)
                 if before["phase_models"] is None:
                     f.pop("phase_models", None)
+                if checked:
+                    f["scope"] = checked
                 raise
             self._forget_api_error(f)
             self._save(fs)
@@ -1423,7 +1452,7 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow):
     # ---- internals ----
     def _need(self, f: dict, status: str) -> None:
         if f.get("held") and status == AWAITING:
-            raise FeatureError("this part is waiting for the part it follows")
+            raise FeatureError(held_reason(f))
         if status == AWAITING and self.verifying(f):
             raise FeatureError(CHECKING)
         if f["status"] != status:
@@ -1811,7 +1840,10 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow):
         ref = ((step or {}).get("prompt") or {}).get("ref")
         if not ref:
             raise FeatureError("this step has no built-in prompt")
-        return prompt_refs.render(ref, self._lang(f), {
+        text = prompt_refs.render(ref, self._lang(f), {
             "title": f["title"], "fid": f["id"], "project": f["project"], "desc": f["desc"], "dir": self._dir(f["id"]),
             "rev": f["rev"].get(f["stage"], 0), "feedback": feedback, "note_lang": self._note_lang, "has_vault": self._has_vault,
             "part": bool(f.get("part")), "base": f.get("base", ""), "document": f.get("document"), "command": self._document_command()})
+        if (f.get("scope") or {}).get("checking"):
+            text += self._prompts(f).SCOPE_BLOCK.format(dir=self._dir(f["id"]))
+        return text

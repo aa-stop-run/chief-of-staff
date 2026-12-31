@@ -320,3 +320,15 @@ BRIEF = """
 - Material longo (saída de comandos, código, detalhe passo a passo de que o worker seguinte precisa, logs) NÃO vai no artefacto:
   escreve-o num ficheiro ao lado chamado `<nome do artefacto>-details.md` e aponta para ele com um tópico. Nunca coles segredos em nenhum dos dois.
 - A tua mensagem final no chat: [DONE], [BLOCKED] ou [QUESTION] e no máximo 5 tópicos curtos."""
+
+# Acrescentado no FIM da tarefa do primeiro worker quando há pedidos abertos anteriores no projeto (features._task, scope_flow).
+SCOPE_BLOCK = """
+
+## Verificação de âmbito (faz isto ANTES de qualquer outra coisa)
+Há outros pedidos deste projeto ainda abertos. Lê `{dir}/open-requests.md` e escreve `{dir}/scope.json` com UMA destas formas:
+- `{{"decision": "independent"}}`: sem sobreposição; continua esta fase como pedido.
+- `{{"decision": "same", "request": "<id>", "reason": "..."}}`: esse pedido quer o mesmo resultado (ou parte dele).
+- `{{"decision": "overlap", "requests": ["<id>"], "reason": "..."}}`: outra tarefa vai provavelmente alterar os mesmos ficheiros.
+Na dúvida entre «same» e «overlap», escolhe «overlap».
+Com `same` ou `overlap`: não escrevas mais nada, não alteres nada e termina logo com [DONE].
+Com `independent`: continua a fase."""

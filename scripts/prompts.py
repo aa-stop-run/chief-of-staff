@@ -319,3 +319,15 @@ BRIEF = """
 - Long material (command output, code, step-by-step detail the next worker needs, logs) does NOT go in the artifact: write it to a
   file next to it named `<artifact name>-details.md` and point to it with one bullet. Never paste secrets in either file.
 - Your final chat message: [DONE], [BLOCKED] or [QUESTION] and at most 5 short bullets."""
+
+# Added at the END of the first worker's task when earlier open requests of the project exist (features._task, scope_flow).
+SCOPE_BLOCK = """
+
+## Scope check (do this BEFORE anything else)
+Other requests of this project are still open. Read `{dir}/open-requests.md`, then write `{dir}/scope.json` with ONE of:
+- `{{"decision": "independent"}}`: no overlap; continue this phase as asked.
+- `{{"decision": "same", "request": "<id>", "reason": "..."}}`: that request asks for the same result (or part of it).
+- `{{"decision": "overlap", "requests": ["<id>"], "reason": "..."}}`: another task will probably change the same files.
+When unsure between «same» and «overlap», choose «overlap».
+With `same` or `overlap`: write nothing else, change nothing, and end at once with [DONE].
+With `independent`: carry on with the phase."""

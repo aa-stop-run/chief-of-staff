@@ -511,6 +511,13 @@ def profile_deny() -> list:
 REVIEW_SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
 
 
+def scope_check(project: str) -> bool:
+    """`scope_check` in projects.json: is a new request of this project compared with its earlier open requests first? Off unless the
+    list names the project; `true` turns it on for every project."""
+    chosen = CFG.get("scope_check")
+    return chosen is True or (isinstance(chosen, list) and project in chosen)
+
+
 def _until_clean(key: str, severity: str, rounds: int) -> "tuple | None":
     """(severity, rounds) of one of the two «until clean» settings of projects.json; None when it is off."""
     cfg = CFG.get(key)
