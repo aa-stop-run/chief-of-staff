@@ -1,4 +1,5 @@
 """Open requests can be made smaller: the spec, plan and report remember being closed, and a card (or all of them) can be collapsed."""
+import json
 import re
 import shutil
 import subprocess
@@ -6,6 +7,8 @@ import tempfile
 from pathlib import Path
 
 import pytest
+
+from test_page_review import call
 
 HTML = Path(__file__).resolve().parent.parent / "app" / "index.html"
 SRC = HTML.read_text(encoding="utf-8")
@@ -27,6 +30,18 @@ def test_a_card_can_be_collapsed_and_the_state_survives_a_redraw():
 def test_collapse_all_is_offered_when_there_are_two_or_more_open_cards():
     assert 'id="collAll"' in SRC
     assert "b.hidden=n<2" in SRC
+
+
+@pytest.mark.parametrize("before,after,read,acted,held", [
+    ("abc", "abc", "b", "", ("b", True)),            # nothing moved
+    ("abc", "bca", "a", "", ("a", True)),            # the server moved the card being read: it is followed
+    ("abc", "bca", "a", "a", ("b", False)),          # your click sent it to the end: on to the one that followed it
+    ("abc", "bc", "a", "a", ("b", False)),           # cancelled: it left the list
+    ("abc", "cab", "b", "b", ("b", True)),           # your click moved others, not it
+    ("abc", "ab", "c", "c", None)])                  # the last one left: nothing follows
+def test_a_redraw_holds_on_to_what_was_being_read(before, after, read, acted, held):
+    got = call(f"holdOn({json.dumps(list(before))},{json.dumps(list(after))},{json.dumps(read)},{json.dumps(acted)})")
+    assert got == (held and {"id": held[0], "stay": held[1]})
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

@@ -2399,6 +2399,13 @@ const sortOpen=(fs,now)=>fs.map((f,i)=>[f,i]).sort((a,b)=>{
   if(ra!==rb)return ra-rb;
   if(ra<=0){const d=waitedS(b[0],now)-waitedS(a[0],now);if(d)return d;}
   return a[1]-b[1];}).map(x=>x[0]);
+// A redraw must not move the page. The list is drawn whole, so the browser keeps the same number of pixels, and when the card you were reading
+// goes to the end of the list (approved) or leaves it (cancelled) you would land in the middle of the ones after it. Pure: which card to hold on to:
+// the one being read, where it was (`stay`), or, when your own click sent it away, the one that followed it, from its start.
+const holdOn=(before,after,id,acted)=>{
+  const next=before.slice(before.indexOf(id)+1).find(x=>after.includes(x)),at=after.indexOf(id);
+  if(at>=0&&!(acted===id&&next&&after.indexOf(next)<at))return {id,stay:true};
+  return next?{id:next,stay:false}:null;};
 // how many things need the user: cards to decide, failed cards and workers stuck on a prompt
 const needsYou=s=>(s.features||[]).filter(decides).length+(s.alerts||[]).filter(a=>a.kind==="blocked").length;
 const pageTitle=n=>(n?`(${n}) `:"")+"Chief of Staff";
@@ -4146,6 +4153,16 @@ function syncAround(host,cards,typing){
   });
 }
 let cardHtml={};      // what each open card was last drawn from
+let actedOn="";       // the card whose button is being carried out
+function drawCards(html){
+  const list=()=>[...document.querySelectorAll("#feats article.feat")],edge=Math.max(0,document.querySelector(".top").getBoundingClientRect().bottom);
+  const old=list(),before=old.map(c=>c.dataset.fid),read=scrollY>0&&old.find(c=>c.getBoundingClientRect().bottom>edge);
+  const id=read&&read.dataset.fid,y=read?read.getBoundingClientRect().top:0;
+  $("feats").innerHTML=html;
+  if(!read)return;
+  const now=list(),h=holdOn(before,now.map(c=>c.dataset.fid),id,actedOn),c=h&&now.find(x=>x.dataset.fid===h.id);if(!c)return;
+  const d=c.getBoundingClientRect().top-(h.stay?y:Math.max(y,edge+10));if(Math.abs(d)>=1)window.scrollBy(0,d);
+}
 function renderFeatures(fs,filtering){
   lastFs=fs;lastFiltering=filtering;
   const open=sortOpen(fs.filter(isOpen),Date.now()),closed=fs.filter(f=>!isOpen(f));   // what needs you first, the longest wait on top
@@ -4154,7 +4171,7 @@ function renderFeatures(fs,filtering){
   const html=cards.map(c=>c[1]).join("")||`<div class="empty">${filtering?tt("No request in progress for this filter."):tt("Nothing in progress. Create one with “+ New request”.")}</div>`;
   const a=document.activeElement;
   const typing=a&&a.matches&&a.matches("[data-comment],[data-qnote],[data-ask]")?a:null;
-  if(!typing){if(html!==featHtml){featHtml=html;cardHtml=Object.fromEntries(cards.map(([f,h])=>[f.id,h]));$("feats").innerHTML=html;}}
+  if(!typing){if(html!==featHtml){featHtml=html;cardHtml=Object.fromEntries(cards.map(([f,h])=>[f.id,h]));drawCards(html);}}
   else if(html!==featHtml)syncAround($("feats"),cards,typing);   // typing somewhere: every other card keeps updating
   const keep=new Set([...document.querySelectorAll("#featsDone details.cl[open]")].map(d=>d.dataset.cl));
   const projs=[...new Set(closed.map(f=>f.project))].sort();
@@ -4381,7 +4398,10 @@ function followCard(id){
   const c=document.querySelector(`#feats article[data-fid="${CSS.escape(id)}"]`),n=c&&(c.querySelector(".finish")||c);if(!n)return;
   const r=n.getBoundingClientRect();if(r.top<0||r.bottom>innerHeight)n.scrollIntoView({block:"center"});
 }
-$("feats").addEventListener("click",featClick);
+$("feats").addEventListener("click",async e=>{
+  const b=e.target.closest("[data-act]");if(!b)return;
+  actedOn=b.dataset.id||"";try{await featClick(e);}finally{actedOn="";}
+});
 $("featsDone").addEventListener("click",e=>{if(e.target.closest("[data-act='ask'],[data-act='cleanup'],[data-act='followup'],[data-act='integrate'],[data-act='integrate-cancel'],[data-act='recreate'],[data-act='start-now']"))featClick(e);});
 $("feats").addEventListener("change",async e=>{
   const pm=e.target.closest("details.pmedit select[data-phase]");
