@@ -527,7 +527,7 @@ def seed(base: Path, now: datetime | None = None) -> Path:
 
 
 # ---------------------------------------------------------------- the simulated machine
-PATCHED_CHIEF = ("worker_limit", "worker_api_error", "request_branches", "sessions_checked", "launch_worker", "stop_worker", "commit_worktree", "open_session", "launch_curator", "clone_project",
+PATCHED_CHIEF = ("worker_limit", "worker_api_error", "request_branches", "sessions_checked", "launch_worker", "stop_worker", "stop_problem", "release_worker", "commit_worktree", "open_session", "launch_curator", "clone_project",
                  "worker_last_message", "request_finish", "request_diff", "cleanup_request", "integrate_request", "_probe")
 PATCHED_SETTINGS = ("github_status", "plan_connection", "connect_plan", "disconnect_plan")
 
@@ -584,6 +584,13 @@ class Runtime:
     def stop_worker(self, worker_id):
         self.live.pop(worker_id, None)
         return True
+
+    def release_worker(self, worker_id):
+        self.stop_worker(worker_id)
+
+    def stop_problem(self, worker_id):
+        self.stop_worker(worker_id)
+        return None
 
     @staticmethod
     def _probe(url, timeout=0):                 # no network: the sample model profile is always off

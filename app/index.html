@@ -131,7 +131,7 @@ td.m{font:12px var(--font-mono);color:var(--mute);white-space:nowrap}
 .ftop{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px}
 .fp{font:500 12px var(--font-ui);color:var(--mute);padding:2px 9px;border-radius:99px;background:var(--panel-2)}
 .fst{margin-left:auto;font:500 12.5px var(--font-ui);color:var(--mute)}
-.s-awaiting .fst{color:var(--acc)}.s-working .fst{color:var(--ok)}.s-failed .fst{color:var(--bad)}
+.s-awaiting .fst{color:var(--acc)}.s-working .fst{color:var(--ok)}.s-failed .fst{color:var(--bad)}.feat[data-stuck] .fst{color:var(--warn)}
 .fdesc{margin:6px 0 0;color:var(--mute);font-size:13px;white-space:pre-wrap}
 .steps{display:flex;align-items:center;flex-wrap:wrap;gap:6px 0;margin:16px 0 4px;list-style:none;padding:0}
 .steps li{display:flex;align-items:center;gap:8px;font:12px var(--font-ui);color:var(--mute);flex:none}
@@ -413,6 +413,7 @@ dialog .end{display:flex;justify-content:flex-end;gap:8px}
 .prow.hot .preq .pn{color:var(--ink)}.pn.has{color:var(--warn)}
 .pstt{font:600 11.5px var(--font-ui);padding:2px 9px;border-radius:99px;background:var(--panel-2);color:var(--mute);white-space:nowrap}
 .pstt.acc{color:var(--acc);background:color-mix(in srgb,var(--acc) 14%,transparent)}
+.pstt.warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent)}
 .pstt.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,transparent)}
 .pstt.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 13%,transparent)}
 .pfix,.pcost{justify-content:flex-end}.pcost .pn{color:var(--ink);font-weight:500;position:relative}
@@ -1240,6 +1241,8 @@ const PT = {
   "Done@status":"Concluída",
   "Cancelled":"Cancelada",
   "Blocked":"Bloqueado",
+  "Paused":"Em pausa",
+  "{l}: stopped by a usage limit{w}":"{l}: parado por um limite de utilização{w}",
   "Idle":"Parado",
   "Waiting":"À espera",
   "Invalid response":"Resposta inválida",
@@ -2704,7 +2707,7 @@ function pjAttention(d){
 function pjReqRow(r){
   const cost=r.cost_usd!=null&&r.cost_usd>0;
   return `<li class="pjreq"><span class="pjrt">${esc(r.title)}<span class="kind">${esc(KIND_LABEL[r.kind]||KIND_LABEL.feature)}</span></span>
-    <span class="pjmeta"><span class="pjstage">${esc(stageName(r))}</span><span class="pstt ${r.testing?"ok":r.landing?"acc":STATUS_CHIP[r.status]||""}">${esc(r.landing?tt(landWords(r).status):ST_LABEL[r.status]||cap(r.status||""))}</span></span>
+    <span class="pjmeta"><span class="pjstage">${esc(stageName(r))}</span><span class="pstt ${r.testing?"ok":r.landing?"acc":stuckOf(r)?"warn":STATUS_CHIP[r.status]||""}">${esc(r.landing?tt(landWords(r).status):stLabel(r)||cap(r.status||""))}</span></span>
     <span class="pjcost${cost?"":" none"}"${cost?` title="${esc(ESTIMATE())}"`:""}>${cost?"≈ "+esc(fmtMoney(r.cost_usd)):"—"}</span></li>`;
 }
 function pjRequests(rq){
@@ -3306,6 +3309,8 @@ const stageIds=f=>f.stages&&f.stages.length?f.stages:(KIND_STG[f.kind]||KIND_STG
 const stg=f=>{const k=KIND_STG[f.kind]?f.kind:"feature";return stageIds(f).map(id=>[id,(KIND_NAME[k]||{})[id]||STG.find(x=>x[0]===id)[1]]);};
 const ST_LABEL={working:tt("Working"),awaiting:tt("To decide"),failed:tt("Failed"),done:tt("Done@status"),cancelled:tt("Cancelled")};
 const W_LABEL={working:tt("Working"),running:tt("Working"),blocked:tt("Blocked"),idle:tt("Idle"),waiting:tt("Waiting")};
+const stuckOf=f=>f.status!=="working"||f.queued?"":f.paused?"paused":f.worker_state==="blocked"?"blocked":"";   // «working», but its worker is stopped
+const stLabel=f=>({paused:tt("Paused"),blocked:W_LABEL.blocked})[stuckOf(f)]||ST_LABEL[f.status];
 const cap=t=>t?t[0].toUpperCase()+t.slice(1):t;
 const FUI={};
 const fui=id=>FUI[id]||(FUI[id]={comment:"",open:{},qa:{},qs:[],fx:{}});
@@ -3351,6 +3356,7 @@ function statusLine(f){
   const logs=`<span class="path">claude logs ${esc(f.worker_id)}</span>`;
   const working=f.queued?tt("{l}: waiting in the queue",{l:queuedLabel(f,l,PHASE_NAME)})
     :f.stage==="build"&&f.auto&&f.auto.fixes>0&&!parado?tt("{l}: fixing the review findings (round {n} of 3){w}",{l,n:f.auto.fixes,w})
+    :f.paused?tt("{l}: stopped by a usage limit{w}",{l,w})
     :f.worker_id&&typeof S!=="undefined"&&S&&asksOf(S.alerts).some(a=>a.worker===f.worker_id)?`${tt("{l}: the worker asks you something.",{l})} <button class="btn" type="button" data-goask="${esc(f.worker_id)}">${tt("Answer it")}</button>${w}`
     :parado?tt("{l}: the worker is idle waiting for you (permission or question){w}",{l,w})
     :tt("{l}: {what}{w}",{l,w,what:f.stage==="review"?tt("An independent reviewer is analysing the code")
@@ -3980,8 +3986,8 @@ function landInstallHtml(f,id,skip,follow){
 function featCard(f){
   const hist=f.history.map(h=>`<li>${esc(ago(h.at,Date.now(),tt))} · ${esc(h.stage)} · ${esc(up1(tt(h.event)))}${h.note?" — "+esc(h.note):""}</li>`).join("");
   const shut=!!fui(f.id).collapsed;
-  return `<article class="feat s-${esc(f.status)}${shut?" collapsed":""}" data-fid="${esc(f.id)}"${f.landing?` data-land="${esc(f.landing)}"`:""}><div class="ftop"><h3>${esc(f.title)}</h3>${projLink(f.project)}<span class="kind">${esc(KIND_LABEL[f.kind]||KIND_LABEL.feature)}</span>${f.pipeline_name?`<span class="kind" title="${esc(tt("Your pipeline"))}">${esc(f.pipeline_name)}</span>`:""}${costChip(f)}${(()=>{const pr=S.projects.find(q=>q.name===f.project),d=pr?dom(pr):"other";return `<span class="dom d-${esc(d)}">${esc(cap(d))}</span>`;})()}
-    ${waitChip(f)}<span class="fst">${esc(f.landing?tt(landWords(f).status):f.held?tt("Waiting"):(ST_LABEL[f.status]||f.status))}</span><button class="cardtg" type="button" data-act="cardtoggle" data-id="${esc(f.id)}" aria-expanded="${shut?"false":"true"}" title="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}" aria-label="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}">${shut?"▸":"▾"}</button></div>
+  return `<article class="feat s-${esc(f.status)}${shut?" collapsed":""}" data-fid="${esc(f.id)}"${stuckOf(f)?" data-stuck":""}${f.landing?` data-land="${esc(f.landing)}"`:""}><div class="ftop"><h3>${esc(f.title)}</h3>${projLink(f.project)}<span class="kind">${esc(KIND_LABEL[f.kind]||KIND_LABEL.feature)}</span>${f.pipeline_name?`<span class="kind" title="${esc(tt("Your pipeline"))}">${esc(f.pipeline_name)}</span>`:""}${costChip(f)}${(()=>{const pr=S.projects.find(q=>q.name===f.project),d=pr?dom(pr):"other";return `<span class="dom d-${esc(d)}">${esc(cap(d))}</span>`;})()}
+    ${waitChip(f)}<span class="fst">${esc(f.landing?tt(landWords(f).status):f.held?tt("Waiting"):(stLabel(f)||f.status))}</span><button class="cardtg" type="button" data-act="cardtoggle" data-id="${esc(f.id)}" aria-expanded="${shut?"false":"true"}" title="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}" aria-label="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}">${shut?"▸":"▾"}</button></div>
     <p class="fdesc">${esc(f.desc)}</p>${parentLine(f)}${stepper(f)}${f.held?heldNote(f):statusLine(f)}${queuedNote(f)}${modelsNote(f)}${pmEdit(f)}${pausedNote(f)}${apiWaitNote(f)}${sizeNote(f)}${splitNote(f)}${splitBlock(f)}${diffLine(f)}${diffWarnLine(f)}${threadHtml(f)}${artifacts(f)}${kindSwitch(f)}${finishHtml(f)}${actions(f)}${qaHtml(f)}
     <details class="hist"><summary>${tt("History")}</summary><ul>${hist}</ul></details></article>`;
 }

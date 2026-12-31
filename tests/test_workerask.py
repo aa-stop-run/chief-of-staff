@@ -330,11 +330,14 @@ def test_the_answer_route(server, tmp_path, monkeypatch):
 def test_only_a_worker_of_this_chief_can_be_stopped(server, monkeypatch):
     from features import FeatureError
     stopped = []
-    monkeypatch.setattr(server.chief, "stop_worker", lambda i: stopped.append(i) or True)
+    monkeypatch.setattr(server.chief, "stop_problem", lambda i: stopped.append(i))
     assert route(server, "/api/workers/7de46424/stop", {}) == {"ok": True}
     with pytest.raises(FeatureError):
         route(server, "/api/workers/11112222/stop", {})
     assert stopped == ["7de46424"]
+    monkeypatch.setattr(server.chief, "stop_problem", lambda i: "what claude said")
+    with pytest.raises(FeatureError, match="could not be stopped: what claude said"):
+        route(server, "/api/workers/7de46424/stop", {})
 
 
 def test_the_terminal_is_shown_readable_and_without_secrets(server, monkeypatch):

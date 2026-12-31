@@ -145,7 +145,7 @@ def _junction_update(fid: str, run: str, patch: dict) -> bool:
 
 JUNCTIONS = None if DEMO else junction.Junctions(chief.HOME, on_update=_junction_update)   # tests the junction before «Integrate»; the demo runs nothing
 FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_S, is_busy=_is_busy,
-                    on_release=chief.stop_worker, auto_review=True, committer=chief.commit_worktree,
+                    on_release=chief.release_worker, auto_review=True, committer=chief.commit_worktree,
                     publisher=chief.archive_doc, note_lang=chief.SCHEMA["name"],
                     has_vault=chief.vault_enabled(), session=SESSIONS.current_id, on_launch=chief.tag_worker, limit=chief.worker_limit,
                     route=chief.route, tools=chief.tools_for, live_known=lambda: _live["map"] is not None,
@@ -1134,8 +1134,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise FeatureError(str(e)) from e
             return {"ok": True}
         if parts[:2] == ["api", "workers"] and parts[3:] == ["stop"]:
-            if not any(w.get("id") == parts[2] for w in chief.load_workers()) or not chief.stop_worker(parts[2]):
+            if not any(w.get("id") == parts[2] for w in chief.load_workers()):
                 raise FeatureError("the worker could not be stopped: it may have ended already")
+            problem = chief.stop_problem(parts[2])
+            if problem:
+                raise FeatureError(f"the worker could not be stopped: {problem}")
             return {"ok": True}
         if parts == ["api", "trust", "grant"]:
             return self._trust_grant(body)
