@@ -138,7 +138,7 @@ def test_workers_get_the_rule_and_the_guard():
 def test_a_phase_with_its_own_commands_is_not_guarded(monkeypatch, model):
     """Publish, promote: they run the commands they were given."""
     monkeypatch.setattr(chief, "model_profiles", lambda: {"qwen": {"settings": "/x/q.json", "local": True, "max_running": 1}})
-    _, cmd, _ = chief.build_command(ALFA, "publish", "auto", model, allow=["Bash(git push -u:*)"])
+    _, cmd, _ = chief.build_command(ALFA, "publish", None, model, allow=["Bash(git push -u:*)"])
     assert plugin_dirs(cmd) == [str(chief.STATE / "worker-plugin")]
 
 

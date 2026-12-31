@@ -90,3 +90,46 @@ def test_features_without_a_tools_hook_behave_as_before(tmp_path):
 
     Features(tmp_path, launch, fake.is_active).create("Alfa", "Commit", "x", None, kind="ship")
     assert len(calls) == 1
+
+
+# ---------------------------------------------------------------- the step a profile's worker is for
+def _on(tmp_path, launch, model="qwen", profiles=("qwen",), **kw):
+    """Requests routed to `model`, with a profile that has no limit of workers (so no slots)."""
+    fake = Fake()
+
+    def launched(project, task, m, extra_dirs, label=None, **rules):
+        launch(m, rules)
+        return fake.launch(project, task, m, extra_dirs, label=label)
+    return Features(tmp_path, launched, fake.is_active, route=lambda phase, m, **_: (model, None), is_profile=lambda m: m in profiles, **kw)
+
+
+@pytest.mark.parametrize("model,step", [("qwen", "ship:build"), ("opus", None)])
+def test_the_step_goes_with_a_profile_only(tmp_path, model, step):
+    calls = []
+    _on(tmp_path, lambda *a: calls.append(a), model).create("Alfa", "Commit", "x", None, kind="ship")
+    assert calls[0][0] == model and calls[0][1].get("step") == step
+
+
+def test_a_phase_that_fell_back_to_claude_gets_no_step(tmp_path):
+    calls = []
+    _on(tmp_path, lambda *a: calls.append(a), resolve=lambda m: ("sonnet", ["qwen"])).create("Alfa", "Commit", "x", None, kind="ship")
+    assert calls[0][0] == "sonnet" and "step" not in calls[0][1]
+
+
+@pytest.mark.parametrize("kind,open_list", [("ship", False), ("feature", True)])
+def test_a_publication_on_a_profile_reaches_the_command(tmp_path, monkeypatch, cfg, kind, open_list):
+    """From the request to the command, with the publication's own rules switched off in `phase_tools`."""
+    cfg({"ship:build": {}})
+    settings, ran = tmp_path / "q.json", []
+    settings.write_text("{}", encoding="utf-8")
+    monkeypatch.setitem(chief.CFG, "model_profiles", {"qwen": {"settings": str(settings)}})
+    monkeypatch.setattr(chief, "load_projects", lambda: [P])
+    monkeypatch.setattr(chief, "lookup", lambda *_: P)
+    monkeypatch.setattr(chief, "record_worker", lambda w: None)
+    monkeypatch.setattr(chief.subprocess, "run", lambda cmd, **k: ran.append(cmd) or type("R", (), {"stdout": "backgrounded · abcdef12", "stderr": ""})())
+    fs = Features(tmp_path / "state", chief.launch_worker, lambda w: True, route=lambda *a, **k: ("qwen", None), tools=chief.tools_for,
+                  is_profile=lambda m: m in chief.model_profiles())
+    fs.create("Alfa", "Commit", "x", None, kind=kind)
+    (cmd,) = [c for c in ran if "--bg" in c]
+    assert cmd[cmd.index("--permission-mode") + 1] == "acceptEdits"
+    assert ("--allowedTools=Bash,WebFetch,WebSearch" in cmd) is open_list and (str(chief.STATE / "profile-plugin") in cmd) is open_list

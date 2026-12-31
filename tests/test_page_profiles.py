@@ -117,8 +117,9 @@ def html(view=None, ui=UI, lang="en"):
 @pytest.mark.parametrize("lang", ["en", "pt"])
 def test_the_form_says_what_the_user_must_know(lang):
     new = html(ui='{open:"",draft:pfNew(null),ask:null,result:null}', lang=lang)
-    for words in (("2027", "never the key", "gateway", "next start", "wait", "no price") if lang == "en" else ("16/02/2027", "nunca a chave", "gateway", "próximo arranque", "sem preço")):
+    for words in (("never the key", "gateway", "next start", "wait", "no price") if lang == "en" else ("nunca a chave", "gateway", "próximo arranque", "sem preço")):
         assert words in new or words == "wait", words
+    assert "2027" not in new
     off = html({**VIEW, "anthropic_fallback": False}, '{open:"",draft:pfNew(null),ask:null,result:null}', lang)
     assert ("means waiting" if lang == "en" else "significa esperar") in off and ("means waiting" if lang == "en" else "significa esperar") not in new
     assert new.count("<label") >= 9 and 'data-pf="name"' in new and 'data-pf="settings"' not in new

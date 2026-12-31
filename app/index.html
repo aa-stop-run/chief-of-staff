@@ -1782,7 +1782,6 @@ const PT = {
   "Cache read (USD)":"Leitura da cache (USD)",
   "The cache prices are optional: empty, they are the same as the input's.":"Os preços da cache são opcionais: vazios, são iguais ao de entrada.",
   "The Chief writes the settings file, in {p}. Changes made to it by hand are lost at the next start.":"O Chief escreve o ficheiro de settings, em {p}. Alterações feitas à mão neste ficheiro perdem-se no próximo arranque.",
-  "From 16/02/2027 on, Claude Code refuses, on these models, the commands it cannot check.":"A partir de 16/02/2027 o Claude Code recusa, nestes modelos, os comandos que não consegue verificar.",
   "written by the Chief":"escrito pelo Chief",
   "your own file":"ficheiro teu",
   "ignored":"ignorado",
@@ -2368,7 +2367,6 @@ function pfFormHtml(view,ui,tt){
     ${n.cost==="prices"?`<div class="pfprices">${field("input",tt("Input (USD)"),"",dec)}${field("output",tt("Output (USD)"),"",dec)}${field("cache_write_5m",tt("Cache write, 5 min"),"",dec)}${
       field("cache_write_1h",tt("Cache write, 1 h"),"",dec)}${field("cache_read",tt("Cache read (USD)"),"",dec)}</div>${p(tt("The cache prices are optional: empty, they are the same as the input's."))}`:""}
     ${api?p(tt("The Chief writes the settings file, in {p}. Changes made to it by hand are lost at the next start.",{p:view.home_dir})):""}
-    ${p(tt("From 16/02/2027 on, Claude Code refuses, on these models, the commands it cannot check."))}
     <div class="mdask" role="alert">${ui.ask?pfConfirm(ui.ask,tt):""}</div>
     <div class="row"><button class="btn pri" type="button" data-pfb="save"${pfReady(d)?"":" disabled"}>${esc(ui.ask?tt("Confirm and save"):tt("Save"))}</button><button class="btn ghost" type="button" data-pfb="cancel">${esc(tt("Cancel"))}</button></div></div>`;
 }
