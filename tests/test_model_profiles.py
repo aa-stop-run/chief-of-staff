@@ -52,7 +52,7 @@ def test_a_home_relative_path_is_expanded_once_for_the_check_and_the_launch(prof
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     set_({"qwen": {"settings": "~/qwen.settings.json"}})
-    _, cmd, _ = chief.build_command(P, "task", "auto", "qwen", (), "x")
+    _, cmd, _ = chief.build_command(P, "task", None, "qwen", (), "x")
     assert cmd[cmd.index("--settings") + 1] == str(tmp_path / "qwen.settings.json")
 
 
@@ -84,7 +84,7 @@ def test_profile_slots(profiles):
 # ---------------------------------------------------------------- the command line
 def test_a_profile_launches_with_its_settings_file_and_no_model_flag(profiles):
     _, settings = profiles
-    _, cmd, _ = chief.build_command(P, "task", "auto", "qwen", (), "x")
+    _, cmd, _ = chief.build_command(P, "task", None, "qwen", (), "x")
     assert cmd[cmd.index("--settings") + 1] == str(settings) and "--model" not in cmd
     assert cmd.index("--settings") < cmd.index("--")                      # never after the prompt separator
 
@@ -98,18 +98,78 @@ def both_plugins():
     return [str(chief.STATE / "worker-plugin"), str(chief.STATE / "testslot-plugin")]
 
 
+def rules(cmd, flag):
+    found = [c.split("=", 1)[1].split(",") for c in cmd[:cmd.index("--")] if c.startswith(flag + "=")]
+    return found[0] if found else None
+
+
 @pytest.mark.parametrize("kind", ["hand", "generated"])
-def test_a_profile_worker_is_guarded_and_keeps_one_settings_flag(profiles, kind):
-    """A second `--settings` makes Claude Code drop the profile's endpoint and run on the Anthropic login (seen on the server,
-    2026-12-11: every «qwen» worker ran on Opus). So the test-slot guard travels in a plugin and the profile's file stays the only one."""
+def test_a_profile_worker_does_not_use_the_auto_mode(profiles, kind):
+    """Its actions cannot be checked by the auto mode (from 2027-02-16 Claude Code refuses them): it may run commands, and the risk hook
+    asks about the dangerous ones. A second `--settings` makes Claude Code drop the profile's endpoint and run on the Anthropic login
+    (seen on the server, 2026-12-11: every «qwen» worker ran on Opus), so both hooks travel in plugins and the profile's file stays the only one."""
     set_, settings = profiles
     if kind == "generated":
         settings = generated.path_of("qwen")
         set_({"qwen": {"settings": str(settings), "api": {"base_url": "http://pc:4000", "model": "m", "small_model": "", "context": 131072, "key_command": ""}}})
         assert generated.rules.is_generated("qwen", chief.CFG["model_profiles"]["qwen"], chief.HOME)
-    _, cmd, _ = chief.build_command(P, "task", "auto", "qwen", (), "x")
-    assert values(cmd, "--settings") == [str(settings)] and values(cmd, "--plugin-dir") == both_plugins()
-    assert "--model" not in cmd
+    _, cmd, _ = chief.build_command(P, "task", None, "qwen", (), "x")
+    assert values(cmd, "--permission-mode") == ["acceptEdits"] and "--model" not in cmd
+    assert values(cmd, "--settings") == [str(settings)] and values(cmd, "--plugin-dir") == [*both_plugins(), str(chief.STATE / "profile-plugin")]
+    assert "--allowedTools=Bash,WebFetch,WebSearch" in cmd
+    deny = rules(cmd, "--disallowedTools")
+    assert {"Read(//**/.env)", "Read(~/.ssh/**)", chief.profile_file_rule(settings), chief.NO_PUSH, *chief.FIXED_DENY} <= set(deny)
+
+
+def test_every_profiles_file_is_denied_not_only_its_own(profiles):
+    set_, settings = profiles
+    set_({"qwen": {"settings": str(settings)}, "other": {"settings": str(settings.parent / "other.json")}})
+    deny = rules(chief.build_command(P, "task", None, "qwen", (), "x")[1], "--disallowedTools")
+    assert {chief.profile_file_rule(settings), chief.profile_file_rule(settings.parent / "other.json")} <= set(deny)
+
+
+@pytest.mark.parametrize("model", ["opus", None])
+def test_a_worker_without_a_profile_starts_exactly_as_before(profiles, monkeypatch, model):
+    monkeypatch.setattr(chief, "vault_enabled", lambda: False)
+    for mode in ((), ("auto",)):
+        _, cmd, prompt = chief.build_command(P, "task", *mode, model=model, label="x")
+        assert cmd == ["claude", "--bg", "-n", "x", "--permission-mode", "auto", "--plugin-dir", both_plugins()[0], "--plugin-dir", both_plugins()[1],
+                       *(["--model", model] if model else []), "--disallowedTools=" + ",".join([*chief.FIXED_DENY, chief.NO_PUSH]), "--", prompt]
+
+
+@pytest.mark.parametrize("mode", ["auto", "acceptEdits"])
+def test_a_mode_chosen_by_hand_is_respected(profiles, mode):
+    _, cmd, _ = chief.build_command(P, "task", mode, "qwen", (), "x")
+    assert values(cmd, "--permission-mode") == [mode] and values(cmd, "--plugin-dir") == both_plugins()
+    assert rules(cmd, "--allowedTools") is None and "Read(//**/.env)" in rules(cmd, "--disallowedTools")
+
+
+@pytest.mark.parametrize("allow", [(), ("Bash(git commit:*)",)])
+@pytest.mark.parametrize("step", ["ship:build", "ship:review", "release:review"])
+def test_steps_with_their_own_commands_get_no_list(profiles, step, allow):
+    """Publishing and promoting run only what they were given, even when `phase_tools` switched their rules off."""
+    _, cmd, _ = chief.build_command(P, "task", None, "qwen", (), "x", allow=allow, step=step)
+    assert values(cmd, "--permission-mode") == ["acceptEdits"] and rules(cmd, "--allowedTools") == (list(allow) or None)
+    assert values(cmd, "--plugin-dir") == (both_plugins()[:1] if allow else both_plugins())
+    assert "Read(~/.ssh/**)" in rules(cmd, "--disallowedTools")
+
+
+def test_a_phase_with_its_own_rules_keeps_only_those(profiles):
+    _, cmd, _ = chief.build_command(P, "task", None, "qwen", (), "x", allow=["Bash(make:*)"], step="feature:build")
+    assert rules(cmd, "--allowedTools") == ["Bash(make:*)"] and values(cmd, "--plugin-dir") == both_plugins()[:1]
+
+
+def test_the_profile_rules_are_not_cut_by_the_cap(profiles):
+    own = [f"Tool{i}" for i in range(chief.MAX_TOOL_RULES)]
+    deny = rules(chief.build_command(P, "task", None, "qwen", (), "x", deny=own)[1], "--disallowedTools")
+    assert set(own) | {"Read(//**/.env)", "Read(~/.ssh/**)", chief.profile_file_rule(profiles[1])} <= set(deny)
+
+
+@pytest.mark.parametrize("path,rule", [("/u/q.json", "Read(//u/q.json)"), ("C:/u/q.json", "Read(//c/u/q.json)"), ("C:\\u\\q.json", "Read(//c/u/q.json)"),
+                                       ("/u/my file.json", "Read(//u/my file.json)"), ("/a,b.json", None), ("/a[1].json", None), ("/a*.json", None),
+                                       ("/a(1).json", None), ("/a\nb", None), ("/" + "x" * 300, None)])
+def test_a_path_that_cannot_be_a_rule(path, rule):
+    assert chief.profile_file_rule(path) == rule
 
 
 @pytest.mark.parametrize("model", ["opus", None])
@@ -145,6 +205,23 @@ def test_a_launched_profile_worker_is_recorded_with_its_profile(profiles, monkey
     assert w["profile"] == "qwen" and w["model"] == "qwen" and recorded[0]["profile"] == "qwen"
     w = chief.launch_worker("A", "task", "opus")
     assert "profile" not in w
+
+
+@pytest.mark.parametrize("allow", [[], ["Bash(make:*)"]])
+def test_the_record_keeps_only_the_phases_own_rules(profiles, monkeypatch, allow):
+    monkeypatch.setattr(chief, "lookup", lambda *_: P)
+    monkeypatch.setattr(chief, "load_projects", lambda: [P])
+    monkeypatch.setattr(chief, "record_worker", lambda w: None)
+    monkeypatch.setattr(chief.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": "backgrounded · abcdef12", "stderr": ""})())
+    assert chief.launch_worker("A", "task", "qwen", allow=allow).get("allowed_tools", []) == allow
+
+
+@pytest.mark.parametrize("extra,mode", [([], "acceptEdits"), (["--mode", "auto"], "auto")])
+def test_dispatch_shows_the_mode(profiles, monkeypatch, capsys, extra, mode):
+    monkeypatch.setattr(chief, "find", lambda *_: P)
+    monkeypatch.setattr(sys, "argv", ["chief.py", "dispatch", "A", "--task", "x", "--model", "qwen", "--dry-run", *extra])
+    chief.main()
+    assert f"--permission-mode {mode} " in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------- routing per kind and phase

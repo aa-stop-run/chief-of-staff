@@ -61,6 +61,30 @@ def test_a_claude_without_background_sessions_fails(monkeypatch):
     assert c["Claude Code"]["level"] == "fail" and "--bg" in c["Claude Code"]["detail"]
 
 
+# ---- the workers of model profiles
+def _profile_warnings(monkeypatch, version, settings="/u/q.json"):
+    monkeypatch.setitem(chief.CFG, "model_profiles", {"qwen": {"settings": settings}} if settings else {})
+    fake = Fake({**FULL, "claude": (version, FULL["claude"][1])})
+    monkeypatch.setattr(chief.shutil, "which", fake.which)
+    monkeypatch.setattr(chief.subprocess, "run", fake.run)
+    got = [c for c in chief.doctor_checks() if c["name"] == "Model profiles"]
+    assert {c["level"] for c in got} <= {"warn"} and all(c["hint"] for c in got)
+    return [c["detail"] for c in got]
+
+
+@pytest.mark.parametrize("version,old", [("2.1.313 (Claude Code)", True), ("1.9.400 (Claude Code)", True), ("a strange answer", True),
+                                         ("2.1.314 (Claude Code)", False), ("2.2.0 (Claude Code)", False), ("3.0.0", False)])
+def test_an_old_claude_warns_only_with_profiles(monkeypatch, version, old):
+    got = _profile_warnings(monkeypatch, version)
+    assert len(got) == old and all("2.1.314" in d and version.split()[0] in d for d in got)
+    assert _profile_warnings(monkeypatch, version, settings=None) == []
+
+
+def test_a_profile_file_that_cannot_be_protected_is_said(monkeypatch):
+    (got,) = _profile_warnings(monkeypatch, "2.1.358 (Claude Code)", "/u/a,b.json")
+    assert "«qwen»" in got and "/u/a,b.json" in got
+
+
 def test_the_provider_environment_is_reported_by_name_never_by_value(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://user:secret@gateway.example/v1")
     monkeypatch.setenv("ANTHROPIC_MODEL", "my-model")

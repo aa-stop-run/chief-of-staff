@@ -241,7 +241,7 @@ def test_a_new_profile(env):
     assert entry("new") == {"settings": str(profiles.path_of("new")), "api": pr.check_api(API), "health": "http://pc:4000/v1/models", "max_running": 2, "fallback": "qwen"}
     assert cfg()["prices"]["new"] == {"input": 1, "output": 2, "cache_write_5m": 1, "cache_write_1h": 1, "cache_read": 1} and cfg()["keep"] == {"me": 1}
     assert "new" in chief.models() and chief.profile_cached("new") is True
-    _, cmd, _ = chief.build_command({"slug": "a", "name": "A", "path": ".", "hub": ""}, "task", "auto", "new", (), "x")
+    _, cmd, _ = chief.build_command({"slug": "a", "name": "A", "path": ".", "hub": ""}, "task", None, "new", (), "x")
     assert cmd[cmd.index("--settings") + 1] == str(profiles.path_of("new"))
 
 

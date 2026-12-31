@@ -24,7 +24,7 @@ The user's conversation: `status`, `what changed in <project>?`, `launch <projec
 
 ## Dispatching workers
 - Before launching I show the user the project, the task and the model, and wait for a «yes». One clear, bounded task per worker; `--dry-run` first when it is new or ambiguous.
-- Workers run in `--permission-mode auto`, with no push, no deleting what they did not create and no touching secrets (the preamble in `chief.py`). At the end they leave a note in `<vault>/inbox/`.
+- Workers run in `--permission-mode auto` (on a model profile in `acceptEdits`, where risky commands ask on the dashboard), with no push, no deleting what they did not create and no touching secrets (the preamble in `chief.py`). At the end they leave a note in `<vault>/inbox/`.
 - I never launch workers in the vault or in the Chief folder, except the automatic jobs of the vault. Several at once are allowed, also in one project: each implementation has its own `git worktree`.
 
 ## The pipeline, in short

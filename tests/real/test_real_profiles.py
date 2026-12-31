@@ -3,8 +3,8 @@
 A worker is started with the command `chief.build_command` makes and a settings file `profiles` wrote, against a local server that speaks
 just enough of the Messages API. No Anthropic account is involved and no token is spent: the environment is emptied, Claude Code gets a
 configuration folder of its own (so a background service of its own), and every credential around the profile is made up. What must hold:
-only the profile's own key (or `no-auth`) reaches the server, the window is respected, and Bash works in auto mode, whose checks go to
-the profile's own model. The test-slot guard refuses a heavy run on a hand-written profile, a generated one and without a profile.
+only the profile's own key (or `no-auth`) reaches the server, the window is respected, and Bash works without the auto mode: no check is
+asked for, a risky command waits for the user's answer and a push is refused. The test-slot guard refuses a heavy run on a hand-written profile, a generated one and without a profile.
 The server writes down only values it knows; anything else is recorded as UNEXPECTED, never its content."""
 import json
 import os
@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import chief  # noqa: E402
 import profilerules  # noqa: E402
 import profiles  # noqa: E402
+import workerask  # noqa: E402
 
 pytestmark = [pytest.mark.real, pytest.mark.skipif(os.environ.get("CHIEF_REAL_TESTS") != "1", reason="real Claude Code: set CHIEF_REAL_TESTS=1"),
               pytest.mark.skipif(not Path("/proc").is_dir(), reason="it finds what it started through /proc (Linux)")]
@@ -111,7 +112,7 @@ class Box:
         """A worker on a profile with these fields; its session id."""
         monkeypatch.setattr(chief, "CFG", {**chief.CFG, "model_profiles": {"probe": {"settings": str(profiles.path_of("probe")), "api": api}}})
         profiles.write_file("probe", api)
-        name, cmd, _ = chief.build_command({"slug": "p", "name": "P", "path": str(self.project), "hub": ""}, "Make the file.", "auto", "probe", (), "probe")
+        name, cmd, _ = chief.build_command({"slug": "p", "name": "P", "path": str(self.project), "hub": ""}, "Make the file.", None, "probe", (), "probe")
         assert "--plugin-dir" in cmd and any(c.startswith("--disallowedTools=") for c in cmd) and cmd.count("--settings") == 1
         return self.run(cmd)
 
@@ -172,7 +173,7 @@ def test_only_the_profiles_own_credential_arrives_and_bash_works(box, monkeypatc
     print({"requests": len(got), "auth": sorted({m["auth"] for m in got}), "x-api-key": sorted({m["key"] for m in got}), "models": sorted({m["model"] for m in got})})
     assert {m["auth"] for m in got} == {auth} and {m["key"] for m in got} == {key}
     assert not any(m["own"] for m in got) and {m["model"] for m in got} == {"my-model"}
-    assert any(m["check"] for m in got), "the auto mode's check did not go to the profile's server"
+    assert not any(m["check"] for m in got), "the auto mode's check was asked for"
 
 
 def test_the_window_is_respected(box, monkeypatch):
@@ -193,6 +194,29 @@ def test_a_running_worker_keeps_the_address_it_started_with(box, monkeypatch):
     assert any(m["done"] for m in old.messages()) and not new.messages()              # what the confirmation tells the user
 
 
+# ---- the risk hook reaches a real worker, and its question the dashboard ----
+@pytest.mark.parametrize("decision", ["allow", "deny"])
+def test_a_risky_command_asks_on_the_dashboard(box, monkeypatch, decision):
+    """`git reset --hard` really runs when it is allowed: the box's project is a new, empty folder with no repository."""
+    asks, made = chief.STATE / "asks", box.project / "ran.txt"
+    server = Server("git reset --hard; touch ran.txt")
+    worker = box.start(monkeypatch, api(server.url))
+    assert until(lambda: workerask.pending(asks, None)), (server.seen, box.transcript(worker)[-1500:])
+    (asked,) = workerask.pending(asks, None)
+    assert asked["kind"] == "permission" and "git reset --hard" in asked["what"] and not made.exists()
+    workerask.answer(asks, asked["id"], {"decision": decision})
+    assert until(lambda: any(m["done"] for m in server.messages())), (server.seen, box.transcript(worker)[-1500:])
+    assert made.exists() is (decision == "allow") and not any(m["check"] for m in server.messages())
+
+
+def test_a_push_is_refused_without_asking(box, monkeypatch):
+    server = Server("git -C . push; touch ran.txt")
+    worker = box.start(monkeypatch, api(server.url))
+    assert until(lambda: any(m["done"] for m in server.messages()) and '"tool_result"' in box.transcript(worker)), (server.seen, box.transcript(worker)[-1500:])
+    assert "left to the user" in box.transcript(worker).split('"tool_result"', 1)[1]
+    assert not (box.project / "ran.txt").exists() and workerask.pending(chief.STATE / "asks", None) == []
+
+
 # ---- the test-slot guard reaches a real worker, however it is started ----
 def start_guarded(box, monkeypatch, server, kind: str) -> str:
     """A worker in a normal phase (no commands of its own), on a hand-written profile, a generated one or without a profile."""
@@ -203,7 +227,7 @@ def start_guarded(box, monkeypatch, server, kind: str) -> str:
         file = box.dir / "hand.settings.json"
         file.write_text(json.dumps(profiles.settings_for(api(server.url))), encoding="utf-8")
         monkeypatch.setattr(chief, "CFG", {**chief.CFG, "model_profiles": {"probe": {"settings": str(file)}}})
-        return box.run(chief.build_command(project, "Go.", "auto", "probe", (), "probe")[1])
+        return box.run(chief.build_command(project, "Go.", None, "probe", (), "probe")[1])
     # no profile: the only endpoint is the one of the environment, with a made-up key Claude Code was told to accept
     (box.config / "settings.json").write_text("{}", encoding="utf-8")
     for name in ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "ANTHROPIC_CUSTOM_HEADERS"):

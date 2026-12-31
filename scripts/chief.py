@@ -447,6 +447,32 @@ def model_profiles() -> dict:
     return {name: clean for name, clean in read if clean is not None}
 
 
+# A worker on a profile runs in `acceptEdits`: the auto mode's checks need a Claude model (Claude Code refuses them on any other from
+# 2027-02-16). It may run commands, and the risk hook (`risk_plugin`) asks the user about the dangerous ones. The steps that publish or
+# promote get neither: they run only the commands they were given, also when `phase_tools` switched their rules off.
+PROFILE_MODE = "acceptEdits"
+PROFILE_ALLOW = ("Bash", "WebFetch", "WebSearch")
+OWN_COMMAND_STEPS = ("ship:build", "ship:review", "release:review")
+PROFILE_DENY = ("Read(//**/.env)", "Read(~/.ssh/**)")
+MIN_PROFILE_CLAUDE = (2, 1, 314)           # from here on a failing hook refuses, and the hooks on Bash also see the Monitor tool's commands
+
+
+def profile_file_rule(path) -> "str | None":
+    """The rule that keeps a worker from reading a profile's settings file; None when the path cannot be written as a rule."""
+    text = str(path)
+    drive = re.match(r"([A-Za-z]):[\\/]", text)
+    if drive:                                  # Claude Code writes C:\x as //c/x
+        text = "/" + drive[1].lower() + text[2:].replace("\\", "/")
+    rule = f"Read(/{text})"
+    return rule if not re.search(r"[\n,*?\[\]!()\\]", text) and _TOOL_OK.match(rule) else None
+
+
+def profile_deny() -> list:
+    """What no worker on a profile may read: secrets, and the settings file of every profile (it may hold a key)."""
+    own = (profile_file_rule(p["settings"]) for p in model_profiles().values())
+    return [*PROFILE_DENY, *(r for r in own if r)]
+
+
 REVIEW_SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
 
 
@@ -1026,6 +1052,7 @@ def doctor_checks() -> list:
         bg = "--bg" in help_text
         add("ok" if bg else "fail", "Claude Code", claude_v + ("" if bg else " (no background sessions: `--bg` is missing)"),
             "" if bg else "Update Claude Code to a version that supports `claude --bg`.")
+    _doctor_profiles(add, claude_v)
     used = [k for k in PROVIDER_ENV if os.environ.get(k)]
     add("ok", "Model / provider", ("set in the environment: " + ", ".join(used)) if used else
         "Claude Code's own configuration (nothing overridden in the environment)",
@@ -1086,6 +1113,21 @@ def accounts_checks() -> list:
                 + (" (the limits and costs of its workers are not seen)" if "projects" in lacks else ""),
                 f"Run `python scripts/chief.py accounts link \"{a['name']}\"`.")
     return out
+
+
+def _doctor_profiles(add, claude_v: "str | None") -> None:
+    """What makes the workers of model profiles less protected than they should be (nothing without profiles)."""
+    found = model_profiles()
+    if not found:
+        return
+    version = re.search(r"(\d+)\.(\d+)\.(\d+)", claude_v or "")
+    if claude_v and (not version or tuple(map(int, version.groups())) < MIN_PROFILE_CLAUDE):
+        add("warn", "Model profiles", f"Claude Code {claude_v} is older than {'.'.join(map(str, MIN_PROFILE_CLAUDE))}: "
+            "the risky commands of a profile's worker may run without asking", "Update Claude Code.")
+    for name, p in found.items():
+        if profile_file_rule(p["settings"]) is None:
+            add("warn", "Model profiles", f"«{name}»: its settings file is not protected from its workers ({p['settings']})",
+                "Move it to a path without commas, brackets or wildcards.")
 
 
 def _doctor_installs(add) -> None:
@@ -1454,6 +1496,22 @@ def testslot_plugin() -> Path:
     return workerask.write_plugin(STATE / "testslot-plugin", "chief-testslot", "Heavy test runs go through the Chief's test slot", testslot_hook())
 
 
+RISK_HOOK_TIMEOUT_S = 10
+
+
+def risk_hook() -> dict:
+    """The PreToolUse hook that asks the user about the risky commands of a profile's worker (`riskguard.py`). A hook that fails or takes
+    too long refuses the command. The dashboard's port is not here: the hook reads it at each command."""
+    args = [sys.executable, ROOT / "scripts" / "riskguard.py", HOME, *([VAULT / "inbox"] if vault_enabled() else [])]
+    command = " ".join(f'"{Path(a).as_posix()}"' for a in args)
+    return {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": command, "timeout": RISK_HOOK_TIMEOUT_S, "onFailure": "block"}]}]}
+
+
+def risk_plugin() -> Path:
+    """The folder of the plugin that carries it: a plugin, because a worker on a profile may have only one `--settings`."""
+    return workerask.write_plugin(STATE / "profile-plugin", "chief-profile", "Risky commands ask the user on the Chief's dashboard", risk_hook())
+
+
 # What `worker_settings` in projects.json may hold: only what a worker LOADS when it starts. Never permissions, hooks or the environment.
 WORKER_SETTINGS = {"claudeMdExcludes": list, "enabledPlugins": dict, "syncClaudeAiSkills": bool, "disableBundledSkills": bool}
 
@@ -1472,7 +1530,9 @@ def worker_settings_problems() -> list:
     return sorted(set(got) - set(worker_settings())) if isinstance(got, dict) else ["worker_settings"]
 
 
-def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, effort=None, allow=(), deny=()):
+def build_command(p, task, mode=None, model=None, extra_dirs=(), label=None, effort=None, allow=(), deny=(), step=""):
+    """(name, command, prompt) of a worker. `mode`: the permission mode, when somebody chose one; by default `auto`, or `PROFILE_MODE` on a
+    model profile. `step`: the «<type>:<phase>» it is for; it only matters on a profile."""
     base = slug(label)[:40].strip("-") if label else ""
     prefix = base or f"cos-{p['slug']}"
     n = sum(1 for w in load_workers() if w["name"] == prefix or w["name"].startswith(prefix + "-")) + 1
@@ -1488,13 +1548,17 @@ def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, e
     for d in extra_dirs:
         cmd += ["--add-dir", str(d)]
     allow = _tool_list(list(allow))
-    cmd += ["--permission-mode", mode, "--plugin-dir", str(workerask.plugin(STATE))]     # a plugin, so a model profile keeps its only --settings
+    profile = model_profiles().get(model) if model else None
+    # On a profile: every command, with the risk hook. Not when the mode was chosen by hand nor when the phase has its own commands
+    open_list = bool(profile and not mode and not allow and step not in OWN_COMMAND_STEPS)
+    cmd += ["--permission-mode", mode or (PROFILE_MODE if profile else "auto"), "--plugin-dir", str(workerask.plugin(STATE))]     # a plugin, so a model profile keeps its only --settings
     # The test-slot guard, decided on the phase's OWN allow rules only: a phase given its own commands (publish, promote) runs them without
-    # it. Rules added for another reason (a profile's) must join `allow` after this line. A plugin and not --settings: a second
+    # it. The list of a profile is not one of its own rules. A plugin and not --settings: a second
     # --settings makes Claude Code drop a model profile's endpoint (and run on the Anthropic login)
     if not allow:
         cmd += ["--plugin-dir", str(testslot_plugin())]
-    profile = model_profiles().get(model) if model else None
+    if open_list:
+        cmd += ["--plugin-dir", str(risk_plugin())]
     if profile:                                # another endpoint: its own settings file says where and with which model
         cmd += ["--settings", profile["settings"]]
     elif model:
@@ -1503,9 +1567,10 @@ def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, e
         cmd += ["--settings", json.dumps(worker_settings())]
     if effort in EFFORTS:
         cmd += ["--effort", effort]
-    deny = fixed_deny(allow, _tool_list(list(deny)))
-    if allow:                                  # one `=` argument each, then «--»: these options are variadic and must not swallow the prompt
-        cmd += ["--allowedTools=" + ",".join(allow)]
+    deny = fixed_deny(allow, [*_tool_list(list(deny)), *(profile_deny() if profile else [])])
+    allowed = PROFILE_ALLOW if open_list else allow
+    if allowed:                                # one `=` argument each, then «--»: these options are variadic and must not swallow the prompt
+        cmd += ["--allowedTools=" + ",".join(allowed)]
     if deny:
         cmd += ["--disallowedTools=" + ",".join(deny)]
     return name, cmd + ["--", prompt], prompt
@@ -1526,10 +1591,10 @@ def _refused(output: str, path: str, name: str, kind: str) -> None:
             pass
 
 
-def launch_worker(project, task, model=None, extra_dirs=(), mode="auto", label=None, effort=None, allow=(), deny=()):
+def launch_worker(project, task, model=None, extra_dirs=(), mode=None, label=None, effort=None, allow=(), deny=(), step=""):
     """Launch a `claude --bg` worker in the project folder and record it in state/workers.json."""
     with _LAUNCH_LOCK:
-        return _launch_worker_locked(project, task, model, extra_dirs, mode, label, effort, allow, deny)
+        return _launch_worker_locked(project, task, model, extra_dirs, mode, label, effort, allow, deny, step)
 
 
 REMOVED_AGAIN = "the profile «{0}» was removed: choose another model for this request, or add it again"
@@ -1543,7 +1608,7 @@ def _refuse_removed(model) -> None:
         raise RuntimeError((REMOVED_AGAIN if profilerules.NAME_NEW.fullmatch(model) else REMOVED_BY_HAND).format(model))
 
 
-def _launch_worker_locked(project, task, model, extra_dirs, mode, label=None, effort=None, allow=(), deny=()):
+def _launch_worker_locked(project, task, model, extra_dirs, mode, label=None, effort=None, allow=(), deny=(), step=""):
     p = lookup(project, load_projects())
     if not task.strip():
         raise ValueError("empty task")
@@ -1551,7 +1616,7 @@ def _launch_worker_locked(project, task, model, extra_dirs, mode, label=None, ef
     profile = model_profiles().get(model) if model else None
     if profile and not Path(profile["settings"]).is_file():
         raise RuntimeError(f"model profile «{model}»: its settings file does not exist on this machine ({profile['settings']})")
-    name, cmd, _ = build_command(p, task, mode, model, extra_dirs, label, effort, allow, deny)
+    name, cmd, _ = build_command(p, task, mode, model, extra_dirs, label, effort, allow, deny, step)
     account = ACCOUNTS.normal() if profile else pick_account()     # a model profile has its own endpoint: no account's allowance is used
     _ready_account(cmd, p["path"], account)
     r = _claude(cmd, account, cwd=p["path"], capture_output=True, text=True, encoding="utf-8", timeout=120)
@@ -2060,7 +2125,7 @@ def main():
     d.add_argument("project")
     d.add_argument("--task", required=True)
     d.add_argument("--model")
-    d.add_argument("--mode", default="auto")
+    d.add_argument("--mode", help="permission mode of Claude Code (default: auto, or acceptEdits on a model profile)")
     d.add_argument("--dry-run", action="store_true")
     d.set_defaults(f=cmd_dispatch)
     sp.add_parser("workers").set_defaults(f=cmd_workers)

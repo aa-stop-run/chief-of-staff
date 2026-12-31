@@ -55,7 +55,8 @@ def path_of(name: str) -> Path:
 
 def settings_for(api: dict) -> dict:
     """The Claude Code settings of a generated profile. An empty value is an override, not a leftover: without it the user's own login,
-    key, headers, provider or telemetry choice (which switches off the auto mode's checks) would reach the worker."""
+    key, headers, provider or telemetry choice would reach the worker. (The telemetry choice switches off the auto mode's checks, which only
+    a worker dispatched with `--mode auto` still uses.)"""
     model, context, command = api["model"], str(api["context"]), api["key_command"]
     env = {"ANTHROPIC_BASE_URL": api["base_url"], "ANTHROPIC_AUTH_TOKEN": "" if command else "no-auth", "ANTHROPIC_MODEL": model,
            "ANTHROPIC_DEFAULT_FABLE_MODEL": model, "ANTHROPIC_DEFAULT_OPUS_MODEL": model, "ANTHROPIC_DEFAULT_SONNET_MODEL": model,

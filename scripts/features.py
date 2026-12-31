@@ -166,7 +166,7 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
                  auto_review: bool = False, committer=None, publisher=None, note_lang: str = "English", has_vault: bool = True,
                  session=None, on_launch=None, limit=None, route=None, tools=None, route_step=None, tools_for_step=None,
                  live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, polish_checks=None, resume=None, resolve=None, installable=None,
-                 junctions=None, tests_entry=None, accounts=None, api_error=None, asking=None, background=None):
+                 junctions=None, tests_entry=None, accounts=None, api_error=None, asking=None, background=None, is_profile=None):
         """is_active: the worker session exists; is_busy: it is really working (defaults to is_active).
 
         A worker may finish the phase and keep the session open waiting for input: active, but not busy."""
@@ -189,6 +189,7 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
         self._resume = resume            # resume(worker_id, project, prompt, model, dirs, ...) -> worker or None: go on in the same session
         self._polish = polish            # polish() -> (severity, rounds) or None: review findings that still go back before you decide
         self._slots = slots              # slots(model) -> how many workers of that model may run at once (a model profile), or None
+        self._is_profile = is_profile or (lambda model: False)   # is_profile(model) -> is it a model profile, with or without slots?
         self._resolve = resolve          # resolve(model) -> (model to launch, profiles skipped as down); "" = Anthropic
         self._tools_for_step = tools_for_step  # tools_for_step(step, kind) -> (allow, deny); wins over `tools` when given
         self._pipes = {}                 # request id -> (Pipeline, Engine)
@@ -1677,8 +1678,11 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
             model, skipped = self._resolve_model(f, routed)
             if model is False:
                 raise RuntimeError(f"{', '.join(skipped)} unavailable and Anthropic is not a fallback: try again later")
+        rules = self._launch_rules(f, phase, effort)
+        if model and self._is_profile(model):              # what it may run depends on the step it is for
+            rules = {**rules, "step": f"{f.get('kind', 'feature')}:{phase}"}
         try:
-            w = self._launch(f["project"], task, model or None, extra_dirs, label=label, **self._launch_rules(f, phase, effort))
+            w = self._launch(f["project"], task, model or None, extra_dirs, label=label, **rules)
         except SystemExit as e:           # a launcher must never end the server's thread: it is a failed launch like any other
             raise RuntimeError(str(e) or "the launcher exited") from e
         if phase != "qa":                     # the request's own worker (any start path) holds the profile's slot, or none
