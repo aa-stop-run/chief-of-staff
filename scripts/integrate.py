@@ -126,7 +126,7 @@ def _merge(repo, branch: str):
     rc, _, err = _git(repo, "merge", "--no-ff", "-m", f"Merge {branch}", branch)
     if rc == 0:
         return True, ""
-    conflicts = _git(repo, "diff", "--name-only", "--diff-filter=U")[1].splitlines()
+    conflicts = [n for n in _git(repo, "diff", "--name-only", "-z", "--diff-filter=U")[1].split("\0") if n]
     _git(repo, "merge", "--abort")
     if conflicts:
         return False, "the merge has conflicts and was aborted; the project is as it was. Conflicting files: " + ", ".join(conflicts[:8])
@@ -134,18 +134,18 @@ def _merge(repo, branch: str):
 
 
 def run(repo, work, branch: str, expect: dict, secret_paths=None) -> dict:
-    """Do what `plan` showed, after the user's confirmation. {ok, merged, pushed, steps, error}."""
+    """Do what `plan` showed, after the user's confirmation. {ok, merged, pushed, steps, error}, and `head`: the merge made."""
     p = plan(repo, work, branch, secret_paths)
     if not isinstance(expect, dict) or p["expect"] != expect:
         return _fail("the project changed since the plan was shown: look at the new plan before confirming")
     if not p["ok"]:
         return _fail("; ".join(p["problems"]))
-    steps, merged, into = [], False, p["into"]
+    steps, merged, head, into = [], False, "", p["into"]
     if p["mode"] == "merge":
         ok, err = _merge(repo, branch)
         if not ok:
             return _fail(err)
-        merged = True
+        merged, head = True, _git(repo, "rev-parse", "HEAD")[1]
         steps.append(f"merged {branch} into {into}")
     pushed = False
     if p["remote"]:
@@ -154,9 +154,9 @@ def run(repo, work, branch: str, expect: dict, secret_paths=None) -> dict:
         if rc != 0:
             return {**_fail(f"the push to {p['remote']} failed (nothing was forced): " + _last_line(err, "git push failed")
                             + (". The merge is done locally; integrate again to retry the push." if merged else ""), merged, steps),
-                    "push_failed": True}
+                    "push_failed": True, "head": head}
         pushed = True
         steps.append(f"pushed {into} to {p['remote']}")
     ok, info = finish.remove(repo, work, branch)
     steps.append(info if ok else f"the branch is integrated but the clean-up did not finish: {info}")
-    return {"ok": True, "merged": merged, "pushed": pushed, "steps": steps, "error": ""}
+    return {"ok": True, "merged": merged, "pushed": pushed, "steps": steps, "error": "", "head": head}

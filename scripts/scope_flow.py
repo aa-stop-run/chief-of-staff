@@ -24,7 +24,7 @@ class ScopeFlow:
     def _begin_scope(self, fs: list, f: dict) -> None:
         """Write `open-requests.md` and mark the request as being checked, when the check is on, the request is eligible and an
         earlier open request of the same project exists. Otherwise nothing happens."""
-        if not self._scope_check or not scope.eligible(f):
+        if not scope.eligible(f) or not self._scope_check(f["project"]):
             return
         cands = scope.candidates(f, fs, self._landed)
         if not cands:
@@ -36,7 +36,8 @@ class ScopeFlow:
     # ---- applying the worker's decision ----
     def _apply_scopes(self, fs: list) -> bool:
         """Apply the decision of every request whose first worker is checking its scope. Returns whether anything changed."""
-        checking = [f for f in fs if (f.get("scope") or {}).get("checking") and f["status"] == WORKING and not f.get("queued")]
+        checking = [f for f in fs if (f.get("scope") or {}).get("checking") and f["status"] == WORKING
+                    and not f.get("queued") and not f.get("api_wait")]
         changed = False
         for f in checking:
             if self._apply_scope(fs, f):

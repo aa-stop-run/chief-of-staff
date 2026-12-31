@@ -12,7 +12,7 @@ until when, and whether Claude Code will continue it by itself.
 import json
 import re
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -27,7 +27,7 @@ _NOTICE = re.compile(r"Usage limit reached|You've hit your ([\w-]+(?: [\w-]+)?) 
 _MODELS = ("opus", "sonnet", "fable", "mythos", "haiku")
 _TIME = re.compile(r"(?:continuing automatically at|resets)\s+"
                    r"(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\s+"                                     # «resets Mon 12:00am»
-                   r"|(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?"  # «resets Dec 16, 5pm»
+                   r"|(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),?\s+(?:\d{4},?\s+)?(?:at\s+)?)?"  # «resets Dec 16, 5pm», «resets Jan 4, 2027, 1am»
                    r"(\d{1,2})(?::(\d{2}))?\s*([ap]m)(?:\s*\(([A-Za-z_]+(?:/[A-Za-z0-9_+-]+)*)\))?", re.I)   # «(UTC)»
 _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
@@ -92,6 +92,36 @@ def view(path, now: datetime | None = None) -> dict:
         wins[key] = {"percent": round(pct, 1), "level": _level(pct), "expired": bool(expired),
                      "resets_in_s": 0 if (expired or resets is None) else int(resets - ts)}
     return {"connected": True, "age_s": max(0, int((now - updated).total_seconds())), "windows": wins}
+
+
+_USAGE = re.compile(r"^Current (session|week \(all models\)): (\d+(?:\.\d+)?)% used(?:.*?resets (?:([A-Z][a-z]{2}) (\d{1,2}), (?:\d{4}, )?)?(\d{1,2})(?::(\d{2}))?(am|pm) \(UTC\))?", re.M)
+
+
+def _usage_reset(month, day, hour, minute, half, now: datetime) -> "int | None":
+    """The reset time of a `/usage` line (UTC, no year): the next such moment, give or take a day for one that has just passed."""
+    if hour is None:
+        return None
+    try:
+        at = now.replace(hour=int(hour) % 12 + (12 if half == "pm" else 0), minute=int(minute or 0), second=0, microsecond=0)
+        if month is None:
+            return int((at if at > now else at + timedelta(days=1)).timestamp())
+        at = at.replace(month=_MONTHS.index(month.lower()) + 1, day=int(day))
+        if at < now - timedelta(days=1):                                   # «Jan 2» seen in December
+            at = at.replace(year=at.year + 1)
+        elif at > now + timedelta(days=300):                               # «Dec 31» seen on 1 January
+            at = at.replace(year=at.year - 1)
+        return int(at.timestamp())
+    except ValueError:
+        return None
+
+
+def parse_usage(text, now: "datetime | None" = None) -> "dict | None":
+    """What `claude -p /usage` prints (with TZ=UTC), in the shape of a status line payload; None when it has no percentages."""
+    now, out = now or datetime.now(timezone.utc), {}
+    for which, pct, *when in _USAGE.findall(text if isinstance(text, str) else ""):
+        month, day, hour, minute, half = (x or None for x in when)
+        out["five_hour" if which == "session" else "seven_day"] = {"used_percentage": float(pct), "resets_at": _usage_reset(month, day, hour, minute, half, now)}
+    return {"rate_limits": out} if out else None
 
 
 def statusline_text(v: dict) -> str:
@@ -166,18 +196,61 @@ def _notice_text(o: dict):
     return None
 
 
-def tail_notice(path):
-    """The latest limit notice in a session log that the session has not moved on from, or None.
+def _continues(o: dict) -> bool:
+    """Whether a log entry shows that the session carried on: a reply of a real model or a person's message. What Claude Code
+    writes by itself (API errors, «No response requested.», task notifications, tool results, summaries, any unknown origin) does
+    not: the session is still stopped."""
+    message = o.get("message") if isinstance(o.get("message"), dict) else {}
+    if o.get("type") == "assistant":
+        return not (o.get("isApiErrorMessage") or o.get("apiError") or o.get("error") or message.get("model") == "<synthetic>")
+    if o.get("type") != "user" or o.get("isMeta") or o.get("isCompactSummary"):
+        return False
+    origin = o.get("origin")
+    if origin is not None:
+        return isinstance(origin, dict) and origin.get("kind") == "human"
+    content = message.get("content")
+    if isinstance(content, list):
+        blocks = [b for b in content if isinstance(b, dict)]
+        if any(b.get("type") == "tool_result" for b in blocks):
+            return False
+        content = " ".join(str(b.get("text", "")) for b in blocks)
+    return isinstance(content, str) and not content.lstrip().startswith("<task-notification>")
 
-    {at, kind, auto, resume_at, text}. A notice is left behind once anything is said after it (the session continued)."""
+
+def _tail(path) -> list:
+    """The last lines of a session log ([] when it cannot be read)."""
     try:
         size = Path(path).stat().st_size
         with open(path, "rb") as f:
             f.seek(max(0, size - TAIL_BYTES))
             chunk = f.read().decode("utf-8", errors="replace")
     except OSError:
-        return None
-    lines = chunk.splitlines()[1:] if size > TAIL_BYTES else chunk.splitlines()
+        return []
+    return chunk.splitlines()[1:] if size > TAIL_BYTES else chunk.splitlines()
+
+
+def login_lost(path):
+    """When a session stopped because the account's login had expired (naive local time), or None: Claude Code logs an API error
+    «authentication_failed» and the session waits for a /login that a background worker never gets."""
+    for line in reversed(_tail(path)):
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(o, dict):
+            continue
+        if o.get("type") == "assistant" and o.get("isApiErrorMessage") is True and o.get("error") == "authentication_failed":
+            return _local(o.get("timestamp"))
+        if _continues(o):
+            return None
+    return None
+
+
+def tail_notice(path):
+    """The latest limit notice in a session log that the session has not moved on from, or None.
+
+    {at, kind, auto, resume_at, text}. A notice is left behind once the model or a person says something after it (`_continues`)."""
+    lines = _tail(path)
     found = None
     for line in reversed(lines):
         try:
@@ -203,15 +276,17 @@ def tail_notice(path):
         except ValueError:
             continue
         at = _local(o.get("timestamp"))
-        if at and at > notice_at + timedelta(seconds=2) and o.get("type") in ("assistant", "user") and not o.get("isMeta"):
+        if at and at > notice_at + timedelta(seconds=2) and _continues(o):
             return None
     return found
 
 
 class NoticeCache:
-    """tail_notice with a cache keyed on the file's size and modification time, so refreshing the dashboard is cheap."""
+    """tail_notice (or another `read` of a log) with a cache keyed on the file's size and modification time, so refreshing the
+    dashboard is cheap."""
 
-    def __init__(self):
+    def __init__(self, read=None):
+        self._read = read or tail_notice
         self._seen = {}
         self._lock = threading.Lock()
 
@@ -227,7 +302,7 @@ class NoticeCache:
             hit = self._seen.get(str(path))
             if hit and hit[0] == key:
                 return hit[1]
-        n = tail_notice(path)
+        n = self._read(path)
         with self._lock:
             self._seen[str(path)] = (key, n)
         return n

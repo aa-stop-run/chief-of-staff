@@ -55,7 +55,7 @@ def spec_ref(kind: str, lang: str, d: Path):
 
 def render(ref: str, lang: str, ctx: dict) -> str:
     """ctx: title, fid, project, desc, dir (Path of the request's artifacts), rev (artifact version counter of the phase),
-    feedback, note_lang, has_vault."""
+    feedback, note_lang, has_vault; for a diagram also document (its kind, subject and commit) and command (what its worker runs)."""
     if ref not in REFS:
         raise KeyError(f"unknown prompt reference: {ref}")
     kind, phase = ref[len("builtin:"):].split(".")
@@ -83,14 +83,21 @@ def render(ref: str, lang: str, ctx: dict) -> str:
     extra = prompts_kinds.EXTRA.get((lang, kind, phase))
     if extra:
         template += "\n" + extra
+    doc = ctx.get("document") or {}                                  # a diagram's request; the other templates name none of it
     text += template.format(fid=ctx["fid"], spec=spec_ref(kind, lang, d), plan=d / ARTIFACT["plan"],
-                            report=d / ARTIFACT["build"], work=d / "work")
+                            report=d / ARTIFACT["build"], work=d / "work", source=d / "source", command=ctx.get("command") or "",
+                            doc_kind=doc.get("kind", ""), doc_subject=doc.get("subject") or prompts_kinds.DOC_NO_SUBJECT[lang],
+                            doc_commit=doc.get("commit", ""), locale=prompts_kinds.DOC_LOCALE[lang])
     if phase in ("spec", "plan") and (d / ARTIFACT["concept"]).is_file():        # the user approved a solution concept: build on it
         text += P.CONCEPT_BLOCK.format(concept=d / ARTIFACT["concept"])
         review = d / CONCEPT_REVIEW
         found = open_findings(review.read_text(encoding="utf-8", errors="replace")) if review.is_file() else []
         if found:                                   # what the user accepted by approving: the next document must deal with it
             text += P.CONCEPT_RESERVATIONS.format(findings="\n".join(found))
+    if phase == "build" and (d / PLAN_REVIEW).is_file() and not any(d.glob("review*.md")):   # until the code is reviewed, restarts included
+        found = [x for x in open_findings((d / PLAN_REVIEW).read_text(encoding="utf-8", errors="replace")) if "**[LOW]" not in x]
+        if found:
+            text += P.PLAN_RESERVATIONS.format(findings="\n".join(found))
     if phase == "plan" and kind != "release":          # a release plan is a checklist, not a build to be sized
         text += P.PLAN_SIZE.replace("{max}", str(MAX_PLAN_TASKS))
         if kind in fanout.FAN_OUT_KINDS and not ctx.get("part"):       # JSON braces: appended after .format, like PLAN_SIZE

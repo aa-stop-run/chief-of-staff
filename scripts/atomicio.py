@@ -11,13 +11,19 @@ REPLACE_TRIES, REPLACE_WAIT_S = 20, 0.05     # Windows refuses a replace while a
 LOCK_WAIT_S, LOCK_STALE_S = 10.0, 30.0       # how long to wait for the lock; a lock older than this was left by a dead process
 
 
-def write_text(path, text: str, newline: str | None = "\n") -> None:
+def write_text(path, text: str, newline: str | None = "\n", mode: int | None = None) -> None:
     """Replace `path` with `text` atomically. Readers see the old file or the new one, never half of it. Line endings are LF on
-    every system unless the caller asks otherwise, so a state file is the same bytes wherever it was written."""
+    every system unless the caller asks otherwise, so a state file is the same bytes wherever it was written.
+    `mode`: the file's permissions (e.g. 0o600), which it has from the moment it exists, never only after it was written."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(text, encoding="utf-8", newline=newline)
+    if mode is None:
+        tmp.write_text(text, encoding="utf-8", newline=newline)
+    else:
+        tmp.unlink(missing_ok=True)                  # left by a process that died: it would keep its own permissions
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "w", encoding="utf-8", newline=newline) as f:
+            f.write(text)
     for attempt in range(REPLACE_TRIES):
         try:
             tmp.replace(path)

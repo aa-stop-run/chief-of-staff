@@ -33,12 +33,13 @@ class MapError(Exception):
 
 class Mapper:
     def __init__(self, vault, state_path, stage_root, launch, worker_state, commit, release, hub_dirs, busy=None, config=None,
-                 now=time.time, limit=None, note_lang="Portuguese (European)"):
+                 now=time.time, limit=None, note_lang="Portuguese (European)", free=None):
         """launch(prompt, stage)->{id,name}; worker_state(id); commit(path, msg)->(ok, info); release(id); busy()->a reason to wait
         (the curation or the sanitizer is working on the vault) or ""; config()->the user's `vault_map` settings."""
         self.vault, self.state_path, self.stage_root, self.hub_dirs = Path(vault), Path(state_path), Path(stage_root), tuple(hub_dirs)
         self._launch, self._worker_state, self._commit, self._release = launch, worker_state, commit, release
         self._busy, self._config, self._now, self._limit, self._lang = busy, config, now, limit, note_lang
+        self._free = free or (lambda: False)     # free() -> can another Claude account work now? Then a limit is not waited for
         self._lock = threading.RLock()
 
     def _load(self) -> dict:
@@ -46,7 +47,7 @@ class Mapper:
             s = json.loads(self.state_path.read_text(encoding="utf-8"))
         except Exception:  # noqa: BLE001 - a missing or damaged file is a fresh start
             s = {}
-        return {"labels": {}, "run": None, "last": None, "attempts": 0, "paused_until": 0.0, "finished_at": 0.0, "checked_at": 0.0, "poked": True,
+        return {"labels": {}, "unlabelled": {}, "run": None, "last": None, "attempts": 0, "paused_until": 0.0, "finished_at": 0.0, "checked_at": 0.0, "poked": True,
                 "pairs": 0, "hubs": 0, **s}
 
     def _save(self, s: dict) -> None:
@@ -85,8 +86,14 @@ class Mapper:
     def _waiting(self) -> str:
         return (self._busy() if self._busy else "") or ""
 
-    def _changed(self, s: dict, mp: dict) -> list:
-        return [p for p in mp["pairs"] if s["labels"].get(vaultmap.pair_key(p["a"], p["b"]), {}).get("hash") != p["hash"]]
+    def _changed(self, s: dict, mp: dict, again: bool = False) -> list:
+        """The pairs to send to the labeller: new, or with other sentences. One that was read and left without a label (its sentences do
+        not say the relation) is `unlabelled` and is not sent again while they stay the same, unless `again`: otherwise the same
+        few pairs would launch a worker every hour, for ever."""
+        def settled(p):
+            key = vaultmap.pair_key(p["a"], p["b"])
+            return s["labels"].get(key, {}).get("hash") == p["hash"] or (not again and s["unlabelled"].get(key) == p["hash"])
+        return [p for p in mp["pairs"] if not settled(p)]
 
     # ---- a run ----
     def start(self, force: bool = False) -> dict:
@@ -103,12 +110,12 @@ class Mapper:
                 s.update(attempts=0, paused_until=0.0)
             elif s["attempts"] >= MAX_ATTEMPTS:
                 raise MapError(f"stopped after {MAX_ATTEMPTS} failures: use «Update the map»")
-            elif s["paused_until"] > self._now():
+            elif self._waits(s):
                 raise MapError("paused by a usage limit")
             mp = vaultmap.collect(self.vault, self.hub_dirs)
             written = self.write(s, mp, "links of the notes")
             s.update(checked_at=self._now(), poked=False, pairs=len(mp["pairs"]), hubs=len(mp["hubs"]))
-            todo = self._changed(s, mp)[:MAX_PAIRS_PER_RUN]
+            todo = self._changed(s, mp, again=force)[:MAX_PAIRS_PER_RUN]
             if not todo or not self.cfg()["labels"]:
                 note = " (map updated)" if written else ""
                 s["last"] = {"at": self._now(), "ok": True, "info": f"{len(mp['hubs'])} hubs, {len(mp['pairs'])} relations{note}"}
@@ -138,7 +145,7 @@ class Mapper:
             s = self._load()
             if s["run"]:
                 return self._poll(s)
-            if not self.cfg()["enabled"] or s["attempts"] >= MAX_ATTEMPTS or s["paused_until"] > self._now() or self._waiting():
+            if not self.cfg()["enabled"] or s["attempts"] >= MAX_ATTEMPTS or self._waits(s) or self._waiting():
                 return
             if not s["poked"] and self._now() - s["checked_at"] < CHECK_S:
                 return
@@ -146,6 +153,9 @@ class Mapper:
             self.start()
         except MapError:
             pass                                          # recorded in the state
+
+    def _waits(self, s: dict) -> bool:
+        return s["paused_until"] > self._now() and not self._free()
 
     def _notice(self, wid: str):
         if not self._limit or not wid:
@@ -201,6 +211,8 @@ class Mapper:
         else:
             for item in new:
                 s["labels"][item["key"]] = {"label": item["label"], "direction": item["direction"], "hash": run["hashes"].get(item["key"], "")}
+            named = {item["key"] for item in new}
+            s["unlabelled"] = {**{k: h for k, h in s["unlabelled"].items() if k not in named}, **{k: h for k, h in run["hashes"].items() if k not in named}}
             s.update(attempts=0, run=None, finished_at=self._now())
             try:
                 mp = vaultmap.collect(self.vault, self.hub_dirs)

@@ -230,3 +230,16 @@ def test_docker_actions_need_the_token_and_a_known_project(srv):
     assert srv.post("/api/project/docker", {"name": "Storefront", "action": "up"}, token=False)[0] == 403
     status, out = srv.post("/api/project/docker", {"name": "No Such Project", "action": "up"})
     assert status == 400 and out["error"]
+
+
+def test_verify_again_is_refused_in_the_demo_and_needs_the_token(srv):
+    for body in ({"name": "Storefront"}, {"name": "Storefront", "confirm": True, "expect": {}}):
+        status, out = srv.post("/api/project/verify", body)
+        assert status == 400 and "demo" in out["error"]
+    assert srv.post("/api/project/verify", {"name": "Storefront"}, token=False)[0] == 403
+
+
+def test_the_demo_shows_no_diagrams_block_and_refuses(srv):
+    assert project(srv, "Storefront")[1]["diagrams"] is None
+    status, out = srv.post("/api/project/document", {"name": "Storefront", "action": "generate", "lang": "py", "folder": ""})
+    assert (status, out["error"]) == (400, "the code analysis is disabled in the demo")

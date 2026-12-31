@@ -250,6 +250,29 @@ def test_the_plugin_is_written_once_and_calls_this_chief(tmp_path):
     assert wa.plugin(tmp_path / "with space") == d and (d / "hooks" / "hooks.json").stat().st_mtime_ns == stamp
 
 
+def test_the_worker_plugin_content_is_fixed(tmp_path):
+    """The exact files: `write_plugin` is shared with the test-slot guard, and a change there must not reach this plugin by accident."""
+    d = wa.plugin(tmp_path)
+    command = f'"{Path(sys.executable).as_posix()}" "{Path(wa.__file__).resolve().as_posix()}" "{(tmp_path / "asks").as_posix()}"'
+    about = {"name": "chief-worker", "version": "1.0.0", "description": "Asks the user on the Chief's dashboard"}
+    hooks = {"hooks": {"PermissionRequest": [{"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 604800}]}]}}
+    assert d == tmp_path / "worker-plugin"
+    assert (d / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8") == json.dumps(about, indent=1)
+    assert (d / "hooks" / "hooks.json").read_text(encoding="utf-8") == json.dumps(hooks, indent=1)
+
+
+def test_curator_and_sanitizer_are_not_guarded(tmp_path, monkeypatch):
+    class Started:
+        returncode, stdout, stderr = 0, "backgrounded · abc12345", ""
+    seen = {}
+    monkeypatch.setattr(chief.subprocess, "run", lambda cmd, **kw: seen.update(cmd=cmd) or Started)
+    monkeypatch.setattr(chief, "record_worker", lambda w: None)
+    chief.launch_sanitizer("check", tmp_path / "run")
+    for cmd in (chief.curator_command(tmp_path, "x")[0], seen["cmd"]):
+        opts = cmd[:cmd.index("--")]
+        assert [opts[i + 1] for i, c in enumerate(opts) if c == "--plugin-dir"] == [str(chief.STATE / "worker-plugin")]
+
+
 def test_every_worker_is_launched_with_it_a_model_profile_too(tmp_path, monkeypatch):
     monkeypatch.setattr(chief, "STATE", tmp_path)
     monkeypatch.setattr(chief, "model_profiles", lambda: {"qwen": {"settings": "/x/q.json", "local": True, "max_running": 1}})
@@ -307,11 +330,14 @@ def test_the_answer_route(server, tmp_path, monkeypatch):
 def test_only_a_worker_of_this_chief_can_be_stopped(server, monkeypatch):
     from features import FeatureError
     stopped = []
-    monkeypatch.setattr(server.chief, "stop_worker", lambda i: stopped.append(i) or True)
+    monkeypatch.setattr(server.chief, "stop_problem", lambda i: stopped.append(i))
     assert route(server, "/api/workers/7de46424/stop", {}) == {"ok": True}
     with pytest.raises(FeatureError):
         route(server, "/api/workers/11112222/stop", {})
     assert stopped == ["7de46424"]
+    monkeypatch.setattr(server.chief, "stop_problem", lambda i: "what claude said")
+    with pytest.raises(FeatureError, match="could not be stopped: what claude said"):
+        route(server, "/api/workers/7de46424/stop", {})
 
 
 def test_the_terminal_is_shown_readable_and_without_secrets(server, monkeypatch):

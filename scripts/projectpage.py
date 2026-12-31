@@ -112,7 +112,7 @@ def project_row(p: dict, git: dict, feats: list, fixes_n: int, cost_usd: float, 
             "branch": projectview.redact(str(git.get("branch"))) if has_git and git.get("branch") else None,
             "dirty": git.get("dirty") if has_git else None,
             "last_date": git.get("last_date") if has_git else None,
-            "open": len(open_), "attention": rank(["awaiting" if f.get("status") in _CLOSED else f.get("status") for f in open_]),
+            "open": len(open_), "attention": rank(["working" if f.get("testing") else "awaiting" if f.get("status") in _CLOSED else f.get("status") for f in open_]),
             "fixes": fixes_n, "cost_usd": cost_usd,
             "git_age_s": git.get("age_s") if has_git else None, "ambiguous": ambiguous}
 

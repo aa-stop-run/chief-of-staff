@@ -365,7 +365,9 @@ def seed(base: Path, now: datetime | None = None) -> Path:
     state = home / "state"
     _write(home / "projects.json", {
         "vault": vault.as_posix(), "vault_language": "en", "roots": [(base / "projects").as_posix()], "extras": [], "ignore": [],
-        "hide_domains": [], "dashboard_port": DEMO_PORT, "domains": {}, "sensitive_paths": [], "models": ["opus", "sonnet", "haiku"]})
+        "hide_domains": [], "dashboard_port": DEMO_PORT, "domains": {}, "sensitive_paths": [], "models": ["opus", "sonnet", "haiku"],
+        # a local model whose server is off: what Settings says about it can be seen (the file is never made nor read)
+        "model_profiles": {"qwen": {"settings": (home / "qwen.settings.json").as_posix(), "local": True, "health": "http://127.0.0.1:9/", "fallback": ""}}})
     _write(home / "schema.json", {"schema_version": SCHEMA_VERSION})
 
     def art(fid, name, text):
@@ -525,8 +527,8 @@ def seed(base: Path, now: datetime | None = None) -> Path:
 
 
 # ---------------------------------------------------------------- the simulated machine
-PATCHED_CHIEF = ("worker_limit", "request_branches", "sessions_checked", "launch_worker", "stop_worker", "commit_worktree", "open_session", "launch_curator", "clone_project",
-                 "worker_last_message", "request_finish", "request_diff", "cleanup_request", "integrate_request")
+PATCHED_CHIEF = ("worker_limit", "worker_api_error", "request_branches", "sessions_checked", "launch_worker", "stop_worker", "stop_problem", "release_worker", "commit_worktree", "open_session", "launch_curator", "clone_project",
+                 "worker_last_message", "request_finish", "request_diff", "cleanup_request", "integrate_request", "_probe")
 PATCHED_SETTINGS = ("github_status", "plan_connection", "connect_plan", "disconnect_plan")
 
 
@@ -549,6 +551,10 @@ class Runtime:
     def worker_limit(self, worker_id):
         return self.limited.get(worker_id)
 
+    @staticmethod
+    def worker_api_error(worker_id):
+        return None
+
     def set_limit(self, worker_id, on, auto=False, minutes=90):
         if on:
             at = datetime.now() + timedelta(minutes=minutes)
@@ -560,7 +566,7 @@ class Runtime:
     def sessions_checked(self):
         return [{"id": i, "state": s, "kind": "background", "name": i} for i, s in self.live.items()]
 
-    def launch_worker(self, project, task, model=None, extra_dirs=(), mode="auto", label=None, effort=None, allow=(), deny=()):
+    def launch_worker(self, project, task, model=None, extra_dirs=(), mode=None, label=None, effort=None, allow=(), deny=(), step="", cwd=None):
         p = (getattr(self.chief, "lookup", None) or self.chief.find)(project, self.chief.load_projects())
         if not task.strip():
             raise ValueError("empty task")
@@ -578,6 +584,17 @@ class Runtime:
     def stop_worker(self, worker_id):
         self.live.pop(worker_id, None)
         return True
+
+    def release_worker(self, worker_id):
+        self.stop_worker(worker_id)
+
+    def stop_problem(self, worker_id):
+        self.stop_worker(worker_id)
+        return None
+
+    @staticmethod
+    def _probe(url, timeout=0):                 # no network: the sample model profile is always off
+        return False
 
     @staticmethod
     def commit_worktree(path, message):

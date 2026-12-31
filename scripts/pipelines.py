@@ -27,10 +27,15 @@ MARKERS = frozenset({"title", "fid", "project", "desc", "path", "qpath", "spec",
 _COMMON = {"id", "type", "label", "next", "notes"}
 _WORKER = _COMMON | {"phase", "artifact", "mode", "prompt", "skills", "questions", "model", "effort", "permissions",
                      "archive", "report_gate", "inputs", "keep_questions_on_next"}
+# Only the application's own pipelines may use these: `result` is the file that says a step has ended (instead of its artifact);
+# `workdir`: "request" starts the worker in the request's folder instead of the project's.
+BUILTIN_ONLY = frozenset({"result", "workdir"})
+RESULT = re.compile(r"[a-z0-9-]+\.[a-z]+")
+WORKDIRS = ("request",)
 ACCEPTED_KEYS = {
     "pipeline": frozenset({"format", "id", "version", "name", "description", "based_on", "kind", "limits", "inputs", "steps"}),
     "limits": frozenset({"max_total_rounds"}),
-    "worker": frozenset(_WORKER),
+    "worker": frozenset(_WORKER | BUILTIN_ONLY),
     "check": frozenset(_WORKER | {"checks", "verdict", "gates", "on"}),
     "approval": frozenset(_COMMON | {"of", "on_changes", "on_fixes", "confirm", "requires_user"}),
     "prompt": frozenset({"ref", "pt", "en", "extra"}),
@@ -41,9 +46,10 @@ ACCEPTED_KEYS = {
 INPUT_NAMES = ("request", "spec", "plan", "report")
 _SECRET = re.compile(r"(?i)(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|(?:password|passwd|secret|token|api[_-]?key)\s*[=:]\s*\S{6,}|"
                      r"-----BEGIN [A-Z ]*PRIVATE KEY-----)")
-BUILTIN_IDS = ("feature", "fix", "maintenance", "analysis", "ship", "release")
+BUILTIN_IDS = ("feature", "fix", "maintenance", "analysis", "ship", "release", "document")
+HIDDEN = ("document",)                                  # asked for on a page of its own (a project's diagrams): offered nowhere else
 # What the built-in pipelines allow the user to do to a request, kept here so `features.py` never branches on the type:
-NO_AUTOPILOT = ("ship", "release")                      # «run until the review» never applies to a publication or a release
+NO_AUTOPILOT = ("ship", "release", "document")          # «run until the review» never applies to a publication, a release or a diagram
 CONVERTIBLE = ("feature", "fix", "maintenance", "analysis")   # the types a request may be switched between
 
 
@@ -155,13 +161,16 @@ def _targets(step: dict) -> list:
     return out
 
 
-def _check_step(s, where: str) -> None:
+def _check_step(s, where: str, builtin: bool = False) -> None:
     if not isinstance(s, dict):
         raise PipelineError(where, "must be an object")
     kind = s.get("type")
     if kind not in ("worker", "check", "approval"):
         raise PipelineError(where + ".type", "must be worker, check or approval")
     _keys(s, kind, where)
+    own = sorted(BUILTIN_ONLY & set(s))
+    if own and not builtin:
+        raise PipelineError(where, f"unknown key(s): {', '.join(own)}")
     if not STEP_ID.match(str(s.get("id", ""))):
         raise PipelineError(where + ".id", "must match [a-z0-9-]{1,30}")
     notes = s.get("notes")
@@ -186,6 +195,10 @@ def _check_step(s, where: str) -> None:
             raise PipelineError(where + "." + key, f"list of {', '.join(INPUT_NAMES)}")
     if "keep_questions_on_next" in s and not isinstance(s["keep_questions_on_next"], bool):
         raise PipelineError(where + ".keep_questions_on_next", "must be true or false")
+    if "result" in s and not (isinstance(s["result"], str) and RESULT.fullmatch(s["result"])):
+        raise PipelineError(where + ".result", "the name of a file")
+    if "workdir" in s and s["workdir"] not in WORKDIRS:
+        raise PipelineError(where + ".workdir", f"one of {', '.join(WORKDIRS)}")
     if "report_gate" in s:
         _check_gates([s["report_gate"]] if isinstance(s["report_gate"], dict) else s["report_gate"], where + ".report_gate")
     if kind == "check":
@@ -273,7 +286,7 @@ def validate(data: dict, *, filename_id: str | None = None, builtin: bool = Fals
         raise PipelineError("steps", f"at most {MAX_STEPS} steps")
     _no_secrets(data, "pipeline")
     for i, s in enumerate(steps):
-        _check_step(s, f"steps[{i}]")
+        _check_step(s, f"steps[{i}]", builtin)
     _check_graph(steps)
     for s in steps:
         for verdict, t in (s.get("on") or {}).items():

@@ -14,7 +14,10 @@ for sub in ("scripts", "app"):
     if str(ROOT / sub) not in sys.path:
         sys.path.insert(0, str(ROOT / sub))
 import chief  # noqa: E402
+import projectpage  # noqa: E402
 from features import FeatureError  # noqa: E402
+from i18n import translate  # noqa: E402
+from scope_flow import held_reason  # noqa: E402
 
 
 class Double:
@@ -75,13 +78,18 @@ def test_a_feature_error_is_the_usual_error_answer(web):
     assert 400 <= status < 500 and "not a held request" in json.dumps(out)
 
 
-def test_scope_check_is_on_unless_switched_off(monkeypatch):
-    monkeypatch.delitem(chief.CFG, "scope_check", raising=False)
-    assert chief.scope_check() is True
-    monkeypatch.setitem(chief.CFG, "scope_check", False)
-    assert chief.scope_check() is False
-    monkeypatch.setitem(chief.CFG, "scope_check", True)
-    assert chief.scope_check() is True
+@pytest.mark.parametrize("value,lexia,other", [(None, False, False), (False, False, False), ([], False, False), (["LexIA"], True, False),
+                                               (True, True, True), ("LexIA", False, False)])
+def test_scope_check_is_off_unless_the_project_is_chosen(monkeypatch, value, lexia, other):
+    monkeypatch.setitem(chief.CFG, "scope_check", value)
+    assert (chief.scope_check("LexIA"), chief.scope_check("Alfa")) == (lexia, other)
+
+
+@pytest.mark.parametrize("message", [
+    held_reason({"hold": "scope", "follows": ["a-1"]}), "this request is not waiting for another one",
+    "this request was not joined into another one", "this request was already recreated as a-1-r2"])
+def test_its_refusals_have_portuguese(message):
+    assert translate(message, "pt") != message
 
 
 @pytest.fixture
@@ -103,6 +111,20 @@ def test_landed_is_true_for_an_installed_card_or_a_gone_branch(repo_with_branch)
     assert s._landed({"id": "a-1", "path": p}) is True                   # branch gone from the repo
     assert s._landed({"id": "b-1", "path": p}) is False                  # branch still there
     assert s._landed({"id": "b-1"}) is False                             # no path: keeps waiting
+
+
+def test_a_branch_merged_by_hand_has_landed_even_if_it_still_exists(repo_with_branch, monkeypatch):
+    import server as s
+    git = ["git", "-C", str(repo_with_branch), "-c", "user.name=t", "-c", "user.email=t@t"]
+    into = subprocess.run([*git, "branch", "--show-current"], check=True, capture_output=True, text=True).stdout.strip()
+    for cmd in (["checkout", "-q", "feat/b-1"], ["commit", "-q", "--allow-empty", "-m", "work"], ["checkout", "-q", into]):
+        subprocess.run([*git, *cmd], check=True)
+    f = {"id": "b-1", "path": str(repo_with_branch), "history": [{"event": "committed"}]}
+    monkeypatch.setattr(s, "CARD_FACTS", projectpage.TtlCache(ttl_s=30))
+    assert s._landed(f) is False
+    subprocess.run([*git, "merge", "-q", "--no-ff", "-m", "m", "feat/b-1"], check=True)
+    monkeypatch.setattr(s, "CARD_FACTS", projectpage.TtlCache(ttl_s=30))
+    assert s._landed(f) is True
 
 
 def test_landed_keeps_waiting_when_git_cannot_be_read(tmp_path, monkeypatch):

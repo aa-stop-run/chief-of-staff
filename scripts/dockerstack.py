@@ -22,6 +22,7 @@ TIMEOUTS = {"up": 1800, "stop": 300}          # `up` may build images the first 
 STATUS_TIMEOUT = 20
 CACHE_S = 10
 MAX_OUTPUT = 1500
+UNREADABLE = "docker compose could not read the project (exit code {0}): run «docker compose config --quiet» in its folder to see why"
 _WINDOWS_DOCKER = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Docker" / "Docker" / "resources" / "bin" / "docker.exe"
 
 
@@ -45,6 +46,19 @@ def _tail(text: str) -> str:
 def _last_line(text: str) -> str:
     lines = [x for x in (text or "").strip().splitlines() if x.strip()]
     return redact(lines[-1].strip())[:300] if lines else "no detail"
+
+
+def unreadable(path, run, docker: str) -> str:
+    """Why the compose file of `path` cannot be read, or "" when it can. An error of Compose about a file it cannot read may quote
+    values of the environment (a port, say), so its output is never read, only the exit code."""
+    try:
+        r = run([docker, "compose", "config", "--quiet"], cwd=str(path), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.STDOUT, timeout=STATUS_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return "Docker did not answer in time"
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"could not run docker: {type(e).__name__}"
+    return "" if r.returncode == 0 else UNREADABLE.format(r.returncode)
 
 
 def _ps_rows(out: str) -> list:
@@ -170,8 +184,10 @@ class Stacks:
             ps = self._compose(path, ["ps", "-a", "--format", "json"], STATUS_TIMEOUT) if cfg.returncode == 0 else cfg
         except (OSError, subprocess.SubprocessError) as e:
             return {**empty, "error": f"could not run docker: {_last_line(str(e))}"}
-        if cfg.returncode != 0 or ps.returncode != 0:
-            return {**empty, "error": f"Docker did not answer: {_last_line(ps.stderr or cfg.stderr)}"}
+        if cfg.returncode != 0:                       # never its stderr: it may quote values of the environment
+            return {**empty, "error": UNREADABLE.format(cfg.returncode)}
+        if ps.returncode != 0:
+            return {**empty, "error": f"Docker did not answer: {_last_line(ps.stderr)}"}
         try:
             rows = {r.get("Service"): r for r in _ps_rows(ps.stdout)}
         except ValueError:
@@ -219,7 +235,8 @@ class Stacks:
         result = {"ok": False, "output": "could not run docker: unexpected error"}
         try:
             r = self._compose(path, ACTIONS[action], TIMEOUTS[action])
-            result = {"ok": r.returncode == 0, "output": _tail((r.stdout or "") + "\n" + (r.stderr or ""))}
+            why = unreadable(path, self._run, self._docker() or "docker") if r.returncode != 0 else ""
+            result = {"ok": r.returncode == 0, "output": why or _tail((r.stdout or "") + "\n" + (r.stderr or ""))}
         except subprocess.TimeoutExpired:
             result = {"ok": False, "output": f"docker compose {action} took too long and was left running in Docker"}
         except (OSError, subprocess.SubprocessError) as e:

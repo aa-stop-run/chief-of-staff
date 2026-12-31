@@ -157,3 +157,55 @@ def test_one_install_closes_every_request_integrated_before_it(tmp_path):
     by_id = {f["id"]: f for f in fs._load()}
     assert [by_id[i]["landing"] for i in ("a-1", "a-2", "b-1")] == ["closed", "install", "install"]
     assert by_id["a-1"]["history"][-1]["event"] == "installed" and by_id["b-1"]["history"][-1]["event"] != "installed"
+
+
+# ---- how the verification of the install went, on the card ----
+LAST = {"state": "verify-failed", "started": 20.0}
+
+
+@pytest.mark.parametrize("last,state", [(LAST, "verify-failed"), ({**LAST, "state": "unfinished"}, "unfinished"), ({**LAST, "state": "failed"}, ""),
+                                        ({**LAST, "state": "unknown"}, ""), ({**LAST, "state": "moved"}, ""),
+                                        ({**LAST, "state": "unverified", "unchecked": True}, "unverified"), ({**LAST, "state": "unverified"}, ""),
+                                        ({**LAST, "state": "unverified", "unchecked": True, "moved": True}, ""), ({"ok": False, "started": 20.0}, ""), (None, "")])
+def test_the_card_carries_only_the_states_the_user_must_decide(last, state):
+    assert landing.outcome(req(landing="install", landed_at=10.0), last) == state
+
+
+def test_a_request_integrated_after_that_install_is_still_to_install():
+    assert landing.outcome(req(landing="install", landed_at=20.0), LAST) == "verify-failed"
+    assert landing.outcome(req(landing="install", landed_at=20.5), LAST) == ""
+    assert landing.outcome(req(landing="closed", landed_at=1.0), LAST) == "" and landing.outcome(req(), LAST) == ""
+
+
+@pytest.mark.parametrize("verified,event", [(None, "installed"), (True, "installed, verified"), (False, "installed, not verified"),
+                                             ("default", "installed, services running (default verification); it does not prove that the application answers")])
+def test_the_history_says_how_it_ended(tmp_path, verified, event):
+    fs, fid = finished(tmp_path)
+    at = fs.integrate(fid, {})["landed_at"]
+    assert fs.installed("/p/alfa", at, verified) == 1
+    assert stored(fs, fid)["history"][-1]["event"] == event
+
+
+@pytest.mark.parametrize("outcome,event", [("verify-failed", "finished with the verification failed"), ("unfinished", "finished without completing the verification"),
+                                           ("", "finished without installing"), ("anything", "finished without installing"),
+                                           ("unverified", "finished without verification")])
+def test_ending_it_anyway_says_how_the_verification_was(tmp_path, outcome, event):
+    fs, fid = finished(tmp_path)
+    fs.integrate(fid, {})
+    f = fs.skip_landing(fid, "install", outcome)
+    assert f["landing"] == "closed" and f["history"][-1]["event"] == event
+
+
+@pytest.mark.parametrize("last,closes", [({"ok": True, "state": "verified"}, True), ({"ok": True, "state": "unverified"}, True),
+                                         ({"ok": True, "state": "unverified", "unchecked": True}, False),
+                                         ({"ok": True, "state": "unverified", "unchecked": True, "moved": True}, False),
+                                         ({"ok": False, "state": "verify-failed"}, False), ({"ok": True}, True), ({}, False)])
+def test_what_closes_a_card(last, closes):
+    assert landing.closes(last) is closes
+
+
+def test_the_services_of_a_default_verification_are_in_the_history(tmp_path):
+    fs, fid = finished(tmp_path)
+    at = fs.integrate(fid, {})["landed_at"]
+    fs.installed("/p/alfa", at, "default", ["db", "web"])
+    assert stored(fs, fid)["history"][-1]["note"] == "db, web"

@@ -5,6 +5,7 @@
   python scripts/chief.py costs [--project P] [--json]   # estimated AI cost
   python scripts/chief.py session [end]           # the open work session
   python scripts/chief.py plan                    # plan usage (5-hour, 7-day) and how to connect it
+  python scripts/chief.py accounts [link <name>]  # the Claude accounts, their limits, and sharing one configuration
   python scripts/chief.py home                    # where the application and your data live
   python scripts/chief.py projects
   python scripts/chief.py status [project]
@@ -15,11 +16,14 @@
   python scripts/chief.py revise <request> --comment "..."
   python scripts/chief.py ask <request> "question"
   python scripts/chief.py cancel <request>
+  python scripts/chief.py archify install <folder>   # the audited copy of Archify, for the projects' code analysis
 """
 import argparse
+import http.client
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -29,10 +33,17 @@ import unicodedata
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import accountlink
+import accounts
+import accountstate
+import archify
+import apierror
 import atomicio
+import bgservice
 import control
 import finish
 import workerask
@@ -40,6 +51,7 @@ import home
 import masking
 import migrations
 import planusage
+import profilerules
 import trust
 import report
 import usage
@@ -120,6 +132,20 @@ Rules (mandatory):
 5. Your last message starts with [DONE], [BLOCKED] or [QUESTION] and summarises in 5 lines.
 6. If you find follow-up work that deserves its own request (for example a commit or a pull request after an analysis), you may SUGGEST it: python "{chief}/scripts/proposals.py" add --project "{name}" --kind <feature|fix|maintenance|analysis|ship> --title "..." --desc "..." --by "{worker}". It only creates a card on the dashboard that the user accepts or dismisses; you cannot start work with it. Describe what and why; never put secrets in it.
 7. {testslot_rule}
+
+## Task
+{task}
+"""
+
+
+# A diagram's worker (the request type `document`): it starts in its request's folder, not in the project's.
+DOCUMENT_PREAMBLE = """You were launched by the personal Chief of Staff to draw a diagram of the project "{name}".
+Rules (mandatory):
+1. Work only inside {cwd}, where you started. The project's code is in `source/`: read it, never change it.
+2. Do not push, do not delete branches or files you did not create, do not read or touch secrets (.env, keys, tokens) and do not print them.
+3. If you need a decision from the user, write the question as the task says instead of guessing.
+4. Run only the commands the task gives you. Do not create notes or files outside what the task asks for.
+5. Your last message starts with [DONE], [BLOCKED] or [QUESTION] and summarises in 5 lines.
 
 ## Task
 {task}
@@ -228,6 +254,24 @@ def check_new_project_path(raw) -> Path:
     return path
 
 
+CONFIG_LOCK_WAIT_S = 5.0
+CONFIG_BUSY = "projects.json is being changed by another process: try again"
+
+
+@contextmanager
+def config_edit():
+    """Hold projects.json while it is read, changed and written: gives the file's content as it is now (the example's when there is no
+    file yet). The caller writes it (`_write_config`) and updates `CFG` inside the `with`. Raises ValueError, with nothing changed,
+    when the file cannot be read or is held by someone else. Not reentrant; whoever also needs the requests' lock takes that first."""
+    with ExitStack() as held:
+        try:
+            held.enter_context(atomicio.locked(home.config_path(HOME), wait_s=CONFIG_LOCK_WAIT_S))
+        except TimeoutError as e:
+            raise ValueError(CONFIG_BUSY) from e
+        fresh = home.read_strict(HOME)
+        yield home.read_config(HOME) if fresh is None else fresh
+
+
 def _write_config(cfg: dict) -> None:
     """projects.json (in the home) with one key per line, LF line endings, written atomically."""
     body = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in cfg.items())
@@ -265,23 +309,29 @@ _SSH_URL = re.compile(r"git@([a-z0-9.-]+):([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?
 DOMAIN_RE = re.compile(r"^[a-zà-ú0-9][a-zà-ú0-9 _-]{0,29}$")
 
 
-DEFAULT_MODELS = ("opus", "sonnet", "haiku")
+DEFAULT_MODELS = profilerules.DEFAULT_MODELS
 
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")      # what `claude --effort` accepts
 DEFAULT_PHASE_MODELS = {"qa": "sonnet"}                  # read-only questions are cheap work; a request's own model or `phase_models` outrank this
-_MODEL_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,79}$")
+_MODEL_OK = profilerules.MODEL_OK
 
 
-def route(phase: str, request_model: str = "", kind: str = "") -> tuple:
+def config_map(key: str, cfg: "dict | None" = None) -> dict:
+    """The section `key` of a configuration (by default the one in effect); anything that is not an object counts as empty."""
+    value = (CFG if cfg is None else cfg).get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def route(phase: str, request_model: str = "", kind: str = "", cfg: "dict | None" = None) -> tuple:
     """(model, effort) for a worker doing `phase` of a request; None means "whatever Claude Code uses".
 
     Model: `phase_models["<kind>:<phase>"]` (e.g. "feature:build": only the implementations) then `phase_models[phase]` win (for a
     pipeline step, after the step's own model: `route_step`), then the model chosen for the request, then a built-in default (only
     read-only questions: Sonnet). A phase set to "" in `phase_models` follows the request. Effort: `phase_efforts[phase]`, else
-    Claude Code's own default. Invalid values are ignored, never passed to the command line."""
-    pm, pe = CFG.get("phase_models"), CFG.get("phase_efforts")
-    pm, pe = (pm if isinstance(pm, dict) else {}), (pe if isinstance(pe, dict) else {})
+    Claude Code's own default. Invalid values are ignored, never passed to the command line. `cfg`: a configuration to ask about
+    instead of the one in effect (`CFG` is never swapped for it: a worker could be launched meanwhile)."""
+    pm, pe = config_map("phase_models", cfg), config_map("phase_efforts", cfg)
     ok = lambda m: bool(m) and isinstance(m, str) and bool(_MODEL_OK.match(m))   # noqa: E731
     keyed = f"{kind}:{phase}"
     if kind and keyed in pm and (ok(pm[keyed]) or pm[keyed] == ""):          # "" follows the request, as for a plain phase
@@ -306,6 +356,27 @@ DEFAULT_PHASE_TOOLS = {
 }
 # Denied to EVERY worker, whatever its phase and whatever `phase_tools` says: the preamble's «do not push» as a rule and not only
 # as a sentence. A plain `git push` is denied too, unless the phase was explicitly allowed one (the publication of «ship»).
+DIAGRAM_COMMANDS = ("guide", "draft", "build")
+
+
+def diagram_command() -> str:
+    """How a diagram's worker calls Archify: always through the Chief's own command, which takes a request and never a path. The very
+    same text is in its prompt and in its permission rules."""
+    return f'"{Path(sys.executable).as_posix()}" "{(ROOT / "scripts" / "archify.py").as_posix()}" --home "{Path(HOME).as_posix()}"'
+
+
+def default_tools(key: str) -> "dict | None":
+    """The built-in permission rules of `<kind>:<phase>`, or None. The diagram's are made on the spot: they name the data folder."""
+    if key == "document:build":
+        return {"allow": [f"Bash({diagram_command()} {c}:*)" for c in DIAGRAM_COMMANDS]}
+    return DEFAULT_PHASE_TOOLS.get(key)
+
+
+def diagram_rules_ok() -> bool:
+    """Can the paths of this machine be written as permission rules? One that cannot is dropped, and the worker would wait for a click."""
+    return all(_TOOL_OK.match(rule) for rule in default_tools("document:build")["allow"])
+
+
 FIXED_DENY = ("Bash(git push*--force*)", "Bash(git push*-f *)", "Bash(git push*--delete*)", "Bash(git push*--mirror*)",
               "Bash(git remote add:*)", "Bash(git remote set-url:*)", "Bash(gh pr merge:*)", "Bash(gh auth:*)")
 NO_PUSH = "Bash(git push:*)"
@@ -334,21 +405,20 @@ def tools_for(kind: str, stage: str) -> tuple:
     (`{"ship:review": {"allow": [...], "deny": [...]}}`) or the built-in default. Invalid rules are dropped, never passed on."""
     key = f"{kind}:{stage}"
     cfg = CFG.get("phase_tools")
-    entry = cfg[key] if isinstance(cfg, dict) and isinstance(cfg.get(key), dict) else DEFAULT_PHASE_TOOLS.get(key, {})
+    entry = cfg[key] if isinstance(cfg, dict) and isinstance(cfg.get(key), dict) else default_tools(key) or {}
     return _tool_list(entry.get("allow")), _tool_list(entry.get("deny"))
 
 
-def route_step(step: dict, request_model: str = "", kind: str = "") -> tuple:
+def route_step(step: dict, request_model: str = "", kind: str = "", cfg: "dict | None" = None) -> tuple:
     """(model, effort) for a worker doing a pipeline step. Model: the step's own `model` (the pipeline is the more specific
     default), then `phase_models` ("<kind>:<phase>", then the phase), then the request's model, then the built-in default.
     Effort: `phase_efforts` wins, then the step's own `effort`. (A choice made on the request itself wins over all of this:
-    `Features._route_for`.)"""
+    `Features._route_for`.) `cfg` as in `route`."""
     phase = step.get("phase", step.get("id", ""))
-    model, effort = route(phase, request_model, kind)
-    pe = CFG.get("phase_efforts")
+    model, effort = route(phase, request_model, kind, cfg)
     if step.get("model") and _MODEL_OK.match(str(step["model"])):
         model = step["model"]
-    if not (isinstance(pe, dict) and pe.get(phase) in EFFORTS) and step.get("effort") in EFFORTS:
+    if config_map("phase_efforts", cfg).get(phase) not in EFFORTS and step.get("effort") in EFFORTS:
         effort = step["effort"]
     return model, effort
 
@@ -385,7 +455,7 @@ def tools_for_step(step: dict, kind: str = "") -> tuple:
     phase = step.get("phase", step.get("id", ""))
     key = f"{kind}:{phase}"
     cfg = CFG.get("phase_tools")
-    if (isinstance(cfg, dict) and isinstance(cfg.get(key), dict)) or key in DEFAULT_PHASE_TOOLS:
+    if (isinstance(cfg, dict) and isinstance(cfg.get(key), dict)) or default_tools(key) is not None:
         allow, deny = tools_for(kind, phase)
     else:
         allow, deny = engine.effective_permissions(step)
@@ -404,54 +474,76 @@ def models() -> list:
 def model_profiles() -> dict:
     """`model_profiles` in projects.json: models reached through another endpoint (a gateway, a local model), each
     {"settings": <Claude Code settings file>, "local": bool, "max_running": int}. A worker on a profile is started with
-    `claude --settings <file>` instead of `--model`; the file (which holds the endpoint and its key) is never read by the Chief.
+    `claude --settings <file>` instead of `--model`; the file (which holds the endpoint) is never read by the Chief,
+    even when it wrote it (`profiles.py`).
     `local`: it costs nothing (tokens are still counted). `max_running`: at most that many of its workers at once, the others
-    wait. Invalid entries are dropped."""
-    raw = CFG.get("model_profiles")
-    out = {}
-    for name, p in (raw.items() if isinstance(raw, dict) else ()):
-        if not (isinstance(name, str) and _MODEL_OK.match(name) and name not in DEFAULT_MODELS and isinstance(p, dict)):
-            continue                                   # a profile may not take the name of a real model («opus»)
-        settings = p.get("settings")
-        if not (isinstance(settings, str) and settings.strip() and "\n" not in settings):
-            continue
-        settings = str(Path(settings.strip()).expanduser())
-        if not Path(settings).is_absolute():           # checked here, used from the project's folder: only an absolute path is the same
-            continue
-        cap = p.get("max_running")
-        out[name] = {"settings": settings, "local": p.get("local") is True,
-                     "max_running": cap if isinstance(cap, int) and not isinstance(cap, bool) and cap >= 1 else None}
-        health, fallback = p.get("health"), p.get("fallback")
-        if isinstance(health, str) and _HEALTH_URL_OK.match(health.strip()):
-            out[name]["health"] = health.strip()
-        if fallback == "" or (isinstance(fallback, str) and _MODEL_OK.match(fallback)):
-            out[name]["fallback"] = fallback
-    return out
+    wait. Invalid entries are dropped (`profilerules.read_entry` says why, for Settings)."""
+    read = ((name, profilerules.read_entry(name, p)[0]) for name, p in config_map("model_profiles").items())
+    return {name: clean for name, clean in read if clean is not None}
+
+
+# A worker on a profile runs in `acceptEdits`: the auto mode's checks need a Claude model (Claude Code refuses them on any other from
+# 2027-02-16). It may run commands, and the risk hook (`risk_plugin`) asks the user about the dangerous ones. The steps that publish or
+# promote get neither: they run only the commands they were given, also when `phase_tools` switched their rules off.
+PROFILE_MODE = "acceptEdits"
+PROFILE_ALLOW = ("Bash", "WebFetch", "WebSearch")
+OWN_COMMAND_STEPS = ("ship:build", "ship:review", "release:review", "document:build")
+PROFILE_DENY = ("Read(//**/.env)", "Read(~/.ssh/**)")
+MIN_PROFILE_CLAUDE = (2, 1, 314)           # from here on a failing hook refuses, and the hooks on Bash also see the Monitor tool's commands
+
+
+def profile_file_rule(path) -> "str | None":
+    """The rule that keeps a worker from reading a profile's settings file; None when the path cannot be written as a rule."""
+    text = str(path)
+    drive = re.match(r"([A-Za-z]):[\\/]", text)
+    if drive:                                  # Claude Code writes C:\x as //c/x
+        text = "/" + drive[1].lower() + text[2:].replace("\\", "/")
+    rule = f"Read(/{text})"
+    return rule if not re.search(r"[\n,*?\[\]!()\\]", text) and _TOOL_OK.match(rule) else None
+
+
+def profile_deny() -> list:
+    """What no worker on a profile may read: secrets, and the settings file of every profile (it may hold a key)."""
+    own = (profile_file_rule(p["settings"]) for p in model_profiles().values())
+    return [*PROFILE_DENY, *(r for r in own if r)]
 
 
 REVIEW_SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
 
 
-def scope_check() -> bool:
-    """Whether a new request is checked against the project's earlier open requests (on unless `scope_check` is false)."""
-    return CFG.get("scope_check") is not False
+def scope_check(project: str) -> bool:
+    """`scope_check` in projects.json: is a new request of this project compared with its earlier open requests first? Off unless the
+    list names the project; `true` turns it on for every project."""
+    chosen = CFG.get("scope_check")
+    return chosen is True or (isinstance(chosen, list) and project in chosen)
+
+
+def _until_clean(key: str, severity: str, rounds: int) -> "tuple | None":
+    """(severity, rounds) of one of the two «until clean» settings of projects.json; None when it is off."""
+    cfg = CFG.get(key)
+    cfg = cfg if isinstance(cfg, dict) else {}
+    sev = str(cfg.get("severity", severity)).strip().upper()
+    if sev in ("OFF", "NONE", ""):
+        return None
+    if sev not in REVIEW_SEVERITIES:
+        sev = severity
+    n = cfg.get("max_rounds", rounds)
+    n = n if isinstance(n, int) and not isinstance(n, bool) else rounds
+    n = min(n, 10)
+    return (sev, n) if n > 0 else None
+
+
+def validation_polish() -> "tuple | None":
+    """`validation_until_clean` in projects.json: which findings of the independent validation of a CONCEPT or a PLAN send it back by
+    themselves, and how many times (default HIGH, 1). The others are shown to the user, who decides, and are told to the next phase."""
+    return _until_clean("validation_until_clean", "HIGH", 1)
 
 
 def review_polish() -> "tuple | None":
     """`review_until_clean` in projects.json: a review that passes but still lists findings at or above `severity` sends them
     back to the implementer by itself, up to `max_rounds` times, before the user is asked (default MEDIUM, 3; at most 10).
     `"severity": "off"` or 0 rounds turns it off."""
-    cfg = CFG.get("review_until_clean")
-    cfg = cfg if isinstance(cfg, dict) else {}
-    sev = str(cfg.get("severity", "MEDIUM")).strip().upper()
-    if sev in ("OFF", "NONE", ""):
-        return None
-    if sev not in REVIEW_SEVERITIES:
-        sev = "MEDIUM"
-    n = cfg.get("max_rounds", 3)
-    n = n if isinstance(n, int) and not isinstance(n, bool) else 3
-    n = min(n, 10)
-    return (sev, n) if n > 0 else None
+    return _until_clean("review_until_clean", "MEDIUM", 3)
 
 
 def profile_slots(model) -> "int | None":
@@ -463,7 +555,7 @@ def profile_slots(model) -> "int | None":
 # A profile's `health` URL says whether its server is on: a plain GET, any HTTP answer (a 401 included) is "up"; refused, timed
 # out or unresolvable is "down". Results are kept HEALTH_TTL_S per URL. `fallback` names the profile to use when it is down ("" =
 # Anthropic: the request's own model or Claude Code's default). A busy profile is never a reason to switch: its phases wait.
-_HEALTH_URL_OK = re.compile(r"^https?://[^\s/@]+(/\S*)?$")
+_HEALTH_URL_OK = profilerules.HEALTH_URL_OK
 HEALTH_TIMEOUT_S = 3.0
 HEALTH_TTL_S = 30
 MAX_CHAIN = 5
@@ -482,24 +574,44 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)   # no proxy: it would answer for a dead server
 
 
-def _probe_once(url: str, timeout: float) -> bool:
+def _answer_code(url: str, timeout: float) -> "int | None":
+    """The HTTP status `url` answers with, or None without an answer."""
     try:
-        with _OPENER.open(urllib.request.Request(url, method="GET"), timeout=timeout):
-            return True
+        with _OPENER.open(urllib.request.Request(url, method="GET"), timeout=timeout) as r:
+            return r.status
     except urllib.error.HTTPError as e:
-        return e.code not in _GATEWAY_DOWN             # it answered: a 401 or 404 still means the server is there
-    except (urllib.error.URLError, OSError, ValueError):
-        return False                                   # refused, timed out (socket.timeout is an OSError), bad address
+        return e.code
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+        return None                                    # refused, timed out (socket.timeout is an OSError), bad address, not HTTP
+
+
+def answer_is_up(code: "int | None") -> bool:
+    """It answered: a 401 or 404 still means the server is there."""
+    return code is not None and code not in _GATEWAY_DOWN
+
+
+def _probe_once(url: str, timeout: float) -> bool:
+    return answer_is_up(_answer_code(url, timeout))
+
+
+def _deadline(ask, url: str, timeout: float):
+    """`ask(url, timeout)`, or None when it takes longer. The deadline is hard: it runs in its own thread, so a name lookup that hangs
+    (which urllib's timeout does not bound) ends too."""
+    out = []
+    t = threading.Thread(target=lambda: out.append(ask(url, timeout)), daemon=True)
+    t.start()
+    t.join(timeout + 0.5)
+    return out[0] if out else None
 
 
 def _probe(url: str, timeout: float = HEALTH_TIMEOUT_S) -> bool:
-    """Whether a server answers `url` within `timeout` seconds (no credentials, no proxy, no redirects followed). The deadline
-    is hard: the check runs in its own thread, so a name lookup that hangs (which urllib's timeout does not bound) is "down"."""
-    out = []
-    t = threading.Thread(target=lambda: out.append(_probe_once(url, timeout)), daemon=True)
-    t.start()
-    t.join(timeout + 0.5)
-    return bool(out and out[0])
+    """Whether a server answers `url` within `timeout` seconds (no credentials, no proxy, no redirects followed)."""
+    return bool(_deadline(_probe_once, url, timeout))
+
+
+def _probe_code(url: str, timeout: float = HEALTH_TIMEOUT_S) -> "int | None":
+    """The same question, answered with the HTTP status: Settings shows it when a profile is saved."""
+    return _deadline(_answer_code, url, timeout)
 
 
 def profile_up(name: str) -> bool:
@@ -518,6 +630,17 @@ def profile_up(name: str) -> bool:
     return up
 
 
+def profile_cached(name: str) -> "bool | None":
+    """What `profile_up` would say without asking anybody: True without a `health` URL, the cached result while it is fresh, None
+    when there is none. For screens and forecasts; a launch always uses `profile_up`."""
+    url = (model_profiles().get(name) or {}).get("health")
+    if not url:
+        return True
+    with _HEALTH_LOCK:
+        hit = _HEALTH.get(url)
+    return hit[1] if hit and time.time() - hit[0] < HEALTH_TTL_S else None
+
+
 def refresh_health() -> None:
     """Probe, in parallel, every profile `health` URL whose result is older than half its life. The server's ticker calls it
     outside any lock, so resolving a launch only reads the cache (a cold cache still probes once, at most HEALTH_TIMEOUT_S)."""
@@ -534,31 +657,44 @@ def refresh_health() -> None:
             _HEALTH[url] = (time.time(), up)
 
 
-def anthropic_fallback() -> bool:
+def anthropic_fallback(cfg: "dict | None" = None) -> bool:
     """`anthropic_fallback` in projects.json (default true): whether a phase routed to a profile whose whole chain is down may
     run on Anthropic. False: it waits until a profile of its chain answers (Anthropic only runs the phases routed to it)."""
-    return CFG.get("anthropic_fallback") is not False
+    return (CFG if cfg is None else cfg).get("anthropic_fallback") is not False
 
 
-def resolve_profile(model) -> tuple:
+def walk_chain(model, cfg, up) -> tuple:
+    """(target, profiles skipped as down, profile with no answer) for a model: the one walk of a `fallback` chain, used to launch
+    (`resolve_profile`) and to say beforehand what would happen. `up(name)` answers True, False or None (not known): on None the walk
+    stops there and the target, None, means nothing."""
+    profiles = model_profiles()
+    if not (isinstance(model, str) and model in profiles):
+        return model, [], ""
+    skipped, name = [], model
+    while name in profiles and name not in skipped and len(skipped) < MAX_CHAIN:
+        answer = up(name)
+        if answer is None:
+            return None, skipped, name
+        if answer:
+            return name, skipped, ""
+        skipped.append(name)
+        name = profiles[name].get("fallback", "")
+    if not anthropic_fallback(cfg):
+        return False, skipped, ""
+    if name and name not in profiles and name in models():   # a model of the menu (e.g. "sonnet") ends the chain on itself
+        return name, skipped, ""
+    return "", skipped, ""
+
+
+def resolve_profile(model, cfg: "dict | None" = None, up=None) -> tuple:
     """(model to launch, profiles skipped because they are down). A model that is not a profile comes back unchanged. For a
     profile, the first of its `fallback` chain that is up; "" when none is (Anthropic), also when a down profile has no fallback,
     names an unknown profile or the chain loops or grows past MAX_CHAIN. With `anthropic_fallback` off, the chain never ends on
-    Anthropic (neither "" nor a model of the menu): the model is False, meaning «no model can take it now: wait»."""
-    profiles = model_profiles()
-    if not (isinstance(model, str) and model in profiles):
-        return model, []
-    skipped, name = [], model
-    while name in profiles and name not in skipped and len(skipped) < MAX_CHAIN:
-        if profile_up(name):
-            return name, skipped
-        skipped.append(name)
-        name = profiles[name].get("fallback", "")
-    if not anthropic_fallback():
-        return False, skipped
-    if name and name not in profiles and name in models():   # a model of the menu (e.g. "sonnet") ends the chain on itself
-        return name, skipped
-    return "", skipped
+    Anthropic (neither "" nor a model of the menu): the model is False, meaning «no model can take it now: wait». `cfg` and `up`
+    (default `profile_up`) are for forecasts; with an `up` that may not know, the caller must notice its None itself: here the model
+    is then None too."""
+    target, skipped, _ = walk_chain(model, cfg, up or profile_up)
+    return target, skipped
 
 
 def clone_hosts() -> list:
@@ -575,10 +711,10 @@ def clean_domain(raw) -> str:
 
 def _store_domain(name: str, domain: str) -> None:
     global CFG
-    fresh = home.read_config(HOME)
-    domains = {**(fresh.get("domains") or {}), name: domain}
-    _write_config({**fresh, "domains": domains})
-    CFG = {**CFG, "domains": domains}
+    with config_edit() as fresh:
+        domains = {**(fresh.get("domains") or {}), name: domain}
+        _write_config({**fresh, "domains": domains})
+        CFG = {**CFG, "domains": domains}
 
 
 def parse_clone_url(raw) -> tuple[str, str]:
@@ -603,6 +739,7 @@ def clone_project(raw, domain=None) -> dict:
     Never asks for or stores credentials and never pushes; the category is optional."""
     url, name = parse_clone_url(raw)
     domain = clean_domain(domain)
+    home.read_strict(HOME)                   # an unreadable projects.json could not keep the category: refused before anything is made
     dest = Path(CFG["roots"][0]) / name
     if name in CFG["ignore"]:
         raise ValueError("that name is in the ignore list (projects.json)")
@@ -639,9 +776,9 @@ def add_project(raw, domain=None, remote=None) -> dict:
     path = check_new_project_path(raw)
     domain = clean_domain(domain)
     stored = str(path).replace("\\", "/")
-    fresh = home.read_config(HOME)
-    _write_config({**fresh, "extras": [*fresh.get("extras", []), stored]})
-    CFG = {**CFG, "extras": [*CFG["extras"], stored]}
+    with config_edit() as fresh:
+        _write_config({**fresh, "extras": [*fresh.get("extras", []), stored]})
+        CFG = {**CFG, "extras": [*CFG["extras"], stored]}
     _draft_note(path, stored, DRAFT_TEXT["via_dashboard"])
     p = next(p for p in load_projects() if norm(p["path"]) == norm(path))
     if remote:
@@ -680,6 +817,7 @@ def create_project(raw, domain=None) -> dict:
     Inside a root it is listed by itself; a draft in the inbox asks for the project hub. Nothing is pushed or created elsewhere."""
     name = check_new_project_name(raw)
     domain = clean_domain(domain)
+    home.read_strict(HOME)                   # as in clone_project
     roots = CFG.get("roots") or []
     if not roots or not Path(roots[0]).is_dir():
         raise ValueError("the first projects folder in Settings does not exist on this machine: fix it there first")
@@ -770,18 +908,128 @@ def inbox_notes():
     return [f for f in d.glob("*.md") if f.name != SCHEMA["readme"]] if d.is_dir() else []
 
 
-def sessions_checked():
-    """Background sessions, or None if claude could not be queried."""
+# ---- the user's Claude accounts (`accounts` in projects.json): every `claude` command runs in the folder of one of them ----
+def _claude(cmd: list, account: "dict | None", utc: bool = False, **kw):
+    """Run a `claude` command on an account. Without accounts nothing is passed: the command inherits the environment, as always.
+    `utc`: the times it prints are in UTC."""
+    own = accounts.env(account, os.environ)
+    if utc:
+        own = {**(own or os.environ), "TZ": "UTC"}
+    return subprocess.run(cmd, creationflags=NO_WINDOW, **({} if own is None else {"env": own}), **kw)
+
+
+def _accounts() -> list:
+    return accounts.load(CFG)
+
+
+ACCOUNTS = accountstate.AccountState(_accounts, lambda: load_workers(), lambda name: account_view(name), _claude)
+
+
+def accounts_status(fresh: bool = False) -> list:
+    """[{"name", "blocked_until", "logged_out"}] of every configured account, in order of preference."""
+    return ACCOUNTS.status(fresh)
+
+
+def pick_account() -> "dict | None":
+    return ACCOUNTS.pick()
+
+
+def launch_account() -> "dict | None":
+    """The account a worker starts on. RuntimeError when only one kept for the user (`max_week_percent`) is left."""
+    account = pick_account()
+    if account and account["name"] in ACCOUNTS.reserved():
+        raise RuntimeError(f"the rest of the week of «{account['name']}» is kept for you and no other account can work")
+    return account
+
+
+def can_launch(model=None) -> bool:
+    """Could a worker of this model start now, or is only an account kept for the user left?"""
+    account = None if model in model_profiles() else pick_account()
+    return account is None or account["name"] not in ACCOUNTS.reserved()
+
+
+def leave_account(worker_id: str) -> "str | None":
+    """The account this worker has to go on in, because the rest of the week of its own is kept for the user; else None."""
+    return ACCOUNTS.leave(worker_id)
+
+
+def account_free() -> bool:
+    """Is there an account that can work now? False without accounts: then only the reset of a limit is waited for."""
+    return ACCOUNTS.free() is not None
+
+
+def other_account(worker_id: str) -> "str | None":
+    return ACCOUNTS.other(worker_id)
+
+
+def login_lost(worker_id: str) -> bool:
+    return ACCOUNTS.lost_login(worker_id)
+
+
+def account_of(worker_id: str) -> "dict | None":
+    """The account a worker was launched on. One recorded without it (from before, or on a model profile): the normal account."""
+    w = next((x for x in load_workers() if x.get("id") == worker_id), None) or {}
+    return ACCOUNTS.named(w.get("account"))
+
+
+def _ready_account(cmd: list, cwd, account: "dict | None") -> None:
+    """Before a launch on an account with a folder of its own: the folders of this launch the user already trusts are trusted there too."""
+    if not account or not account["config_dir"]:
+        return
+    folders = [cwd, *(cmd[i + 1] for i, x in enumerate(cmd[:-1]) if x == "--add-dir")]
     try:
-        r = subprocess.run(["claude", "agents", "--json", "--all"], capture_output=True, text=True, timeout=30,
-                           encoding="utf-8", creationflags=NO_WINDOW)
+        trust.mirror(folders, trust.config_path(), account["config_dir"] / ".claude.json")
+    except trust.TrustError as e:                    # the launch itself then says what is missing
+        print(f"[accounts] {account['name']}: {e}", file=sys.stderr)
+
+
+def _agents_of(account: "dict | None"):
+    """One account's background sessions, or None if claude could not be queried."""
+    try:
+        r = _claude(["claude", "agents", "--json", "--all"], account, capture_output=True, text=True, timeout=30, encoding="utf-8")
         return [s for s in json.loads(r.stdout) if s.get("kind") == "background"]
     except Exception:
         return None
 
 
+_LAST_AGENTS = {}          # account name -> (when, its last list)
+
+
+def _agents_or_last(account: dict):
+    """An account's sessions; while it does not answer, its last list plus what was launched on it since (taken as working), so that its
+    trouble does not stop the requests of the other account. None when it has never answered."""
+    listed, last = _agents_of(account), _LAST_AGENTS.get(account["name"])
+    if listed is not None:
+        _LAST_AGENTS[account["name"]] = (datetime.now().isoformat(timespec="seconds"), listed)
+        return listed
+    if last is None:
+        return None
+    known = {s.get("id") for s in last[1]}
+    return last[1] + [{"id": w["id"], "kind": "background", "state": "working"} for w in load_workers()
+                      if w.get("id") not in known and str(w.get("resumed_at") or w.get("started") or "") >= last[0] and ACCOUNTS.named(w.get("account"))["name"] == account["name"]]
+
+
+def sessions_checked():
+    """Background sessions of every account, or None if claude could not be queried."""
+    accs = _accounts()
+    if len(accs) < 2:
+        return _agents_of(accs[0] if accs else None)
+    with ThreadPoolExecutor(max_workers=len(accs)) as pool:
+        lists = list(pool.map(_agents_or_last, accs))
+    if any(x is None for x in lists):
+        return None
+    # A session that went on in another account is still listed, stopped, in the one it left: only the account on its record counts.
+    home = {w.get("id"): ACCOUNTS.named(w.get("account"))["name"] for w in load_workers()}
+    return [s for a, x in zip(accs, lists) for s in x if home.get(s.get("id"), a["name"]) == a["name"]]
+
+
 def sessions():
     return sessions_checked() or []
+
+
+def has_background_work(s: dict) -> bool:
+    """Has this session's main thread stopped while a background sub-agent it started still runs? (`session_state` calls it `idle`.)"""
+    return s.get("state") in BUSY and s.get("status") == "idle"
 
 
 def session_state(s: dict) -> str:
@@ -790,7 +1038,7 @@ def session_state(s: dict) -> str:
     written, and waiting for the sub-agent would hold the request for as long as it lives. That is `idle` here, which is what a
     session left open after its work is. A session without a `state` falls back to its `status`."""
     st = s.get("state")
-    if st in BUSY and s.get("status") == "idle":
+    if has_background_work(s):
         return "idle"
     return st if st is not None else {"busy": "working", "idle": "idle"}.get(s.get("status"), "finished")
 
@@ -865,6 +1113,7 @@ def doctor_checks() -> list:
         bg = "--bg" in help_text
         add("ok" if bg else "fail", "Claude Code", claude_v + ("" if bg else " (no background sessions: `--bg` is missing)"),
             "" if bg else "Update Claude Code to a version that supports `claude --bg`.")
+    _doctor_profiles(add, claude_v)
     used = [k for k in PROVIDER_ENV if os.environ.get(k)]
     add("ok", "Model / provider", ("set in the environment: " + ", ".join(used)) if used else
         "Claude Code's own configuration (nothing overridden in the environment)",
@@ -873,7 +1122,14 @@ def doctor_checks() -> list:
     add("ok" if gh_v else "warn", "GitHub CLI (gh)", gh_v or "not found",
         "" if gh_v else "Optional (cloning private repos, showing the GitHub account): https://cli.github.com")
     node_v = _first_line(["node", "--version"]) if shutil.which("node") else None
-    add("ok" if node_v else "warn", "Node.js", node_v or "not found", "" if node_v else "Optional, only for running the tests: https://nodejs.org")
+    add("ok" if node_v else "warn", "Node.js", node_v or "not found", "" if node_v else "Optional: running the tests and the code analysis: https://nodejs.org")
+    why = archify.problem(HOME)
+    bad = why in (archify.MISSING, archify.CHANGED)          # without Node it is the line above that says so
+    add("warn" if bad else "ok", "Archify", why.split(":")[0] if bad else f"{archify.VERSION} (the pinned copy)",
+        "Optional, for the code analysis on a project's page: python scripts/chief.py archify install <folder of the audited copy>" if bad else "")
+    browser = archify.chrome()
+    add("ok" if browser else "warn", "Chrome (diagrams)", browser or "not found",
+        "" if browser else "Optional, only for diagrams: the code analysis works without it. Install Chrome, or set CHROME_PATH.")
     try:
         import pytest  # noqa: F401
         add("ok", "pytest", "installed")
@@ -891,7 +1147,82 @@ def doctor_checks() -> list:
                 "The curation cannot start until it is: use «Trust this folder» in the dashboard, or run `claude` once in that folder and accept the prompt.")
     else:
         add("warn", "Vault", f"{CFG['vault']} (folder not found)", "Fix the path in Settings, or leave it empty to work without a vault.")
+    out += accounts_checks()
+    _doctor_installs(add)
+    if worker_settings_problems():
+        add("warn", "Worker settings", "not used: " + ", ".join(worker_settings_problems()), "In projects.json, `worker_settings` takes: " + ", ".join(WORKER_SETTINGS))
     return out
+
+
+def accounts_checks() -> list:
+    """What `doctor` says of the Claude accounts (nothing without `accounts`)."""
+    out = []
+
+    def add(level, detail, hint=""):
+        out.append({"level": level, "name": "Claude account", "detail": detail, "hint": hint})
+    if accounts.problem(CFG):
+        add("warn", f"`accounts` in projects.json is not used: {accounts.problem(CFG)}", "Fix it: until then every worker runs on the normal account.")
+    states = accounts_status()
+    for a, s in zip(_accounts(), states):
+        folder = a["config_dir"]
+        enter = f"CLAUDE_CONFIG_DIR={folder} claude" if folder else "claude"
+        add("warn" if s["logged_out"] else "ok", f"{a['name']}: {'logged out' if s['logged_out'] else 'logged in'}",
+            f"Run `{enter}` and log in (/login)." if s["logged_out"] else "")
+        lacks = accountlink.missing(usage.claude_dir(), folder) if folder else []
+        if lacks:
+            add("warn", f"{a['name']} does not share: {', '.join(lacks)}"
+                + (" (the limits and costs of its workers are not seen)" if "projects" in lacks else ""),
+                f"Run `python scripts/chief.py accounts link \"{a['name']}\"`.")
+    return out
+
+
+def _doctor_profiles(add, claude_v: "str | None") -> None:
+    """What makes the workers of model profiles less protected than they should be (nothing without profiles)."""
+    found = model_profiles()
+    if not found:
+        return
+    version = re.search(r"(\d+)\.(\d+)\.(\d+)", claude_v or "")
+    if claude_v and (not version or tuple(map(int, version.groups())) < MIN_PROFILE_CLAUDE):
+        add("warn", "Model profiles", f"Claude Code {claude_v} is older than {'.'.join(map(str, MIN_PROFILE_CLAUDE))}: "
+            "the risky commands of a profile's worker may run without asking", "Update Claude Code.")
+    for name, p in found.items():
+        if profile_file_rule(p["settings"]) is None:
+            add("warn", "Model profiles", f"«{name}»: its settings file is not protected from its workers ({p['settings']})",
+                "Move it to a path without commas, brackets or wildcards.")
+
+
+def _doctor_installs(add) -> None:
+    """One warning per project that «Install on this server» can install and has no `verify` of its own."""
+    import install
+    cfg, unreadable = install.read_config(HOME)     # read now, as an install does: CFG may be older than a hand edit
+    if unreadable:
+        add("warn", "Install verification", unreadable, "Until it is fixed, «Install» is refused.")
+        return
+    for p in load_projects():
+        path = p.get("path")
+        if not path or not (Path(path) / ".git").exists():
+            continue
+        entry, err = install.config_for(cfg, p["name"])
+        check = f"Install verification: {p['name']}"
+        kind = install.effective(path, entry, err)["verification"]
+        if err:
+            add("warn", check, err, "Until it is fixed, «Install» is refused.")
+        elif kind == "default":
+            add("warn", check, "only the default one (its services stay up; it does not prove that the application answers)",
+                _verify_hint(cfg, p["name"]))
+        elif kind == "none":
+            add("warn", check, "none: the Chief does not know whether the service started", _verify_hint(cfg, p["name"]))
+
+
+def _verify_hint(cfg: dict, project: str) -> str:
+    """Where to write the `verify`. A second "install" key, or a second entry of the project, would silently replace the first."""
+    import install
+    section, name = cfg.get("install"), json.dumps(project)
+    if not isinstance(section, dict):
+        return f'Add to projects.json: "install": {{{name}: {{{install.VERIFY_EXAMPLE}}}}}'
+    if project not in section:
+        return f'Add inside "install" in projects.json: {name}: {{{install.VERIFY_EXAMPLE}}}'
+    return f"Add to its install entry in projects.json: {install.VERIFY_EXAMPLE}"
 
 
 def cmd_doctor(_):
@@ -915,6 +1246,15 @@ def worker_limit(worker_id: str):
     """The usage-limit notice currently stopping a worker (read from the end of its Claude Code log), or None."""
     w = next((x for x in load_workers() if x.get("id") == worker_id), None)
     return _NOTICES.notice(usage.find_transcript(worker_id, w.get("cwd", ""))) if w else None
+
+
+_API_ERRORS = planusage.NoticeCache(apierror.tail_error)
+
+
+def worker_api_error(worker_id: str):
+    """The API error a worker's session stopped at (`apierror.tail_error`, read from the end of its Claude Code log), or None."""
+    w = next((x for x in load_workers() if x.get("id") == worker_id), None)
+    return _API_ERRORS.notice(usage.find_transcript(worker_id, w.get("cwd", ""))) if w else None
 
 
 _LAST_WORDS = workerlog.LastMessages()
@@ -978,8 +1318,59 @@ def reconcile_workers(projects: list) -> int:
     return changed
 
 
+def account_view(name: str) -> dict:
+    """One account's percentages (the file from before there were accounts is not read: nobody knows whose numbers it has)."""
+    return planusage.view(STATE / accounts.usage_file(name))
+
+
+USAGE_TIMEOUT_S = 60
+
+
+def refresh_usage() -> None:
+    """Ask Claude Code itself for each account's percentages (`/usage`: no model is called, no token used). Background workers have no
+    status line, so an account that only works for the Chief would never have numbers. No answer keeps the last ones."""
+    for account in _accounts():
+        try:
+            r = _claude(["claude", "-p", "/usage", "--output-format", "json", "--no-session-persistence", "--settings", '{"disableAllHooks":true}'], account, utc=True, cwd=str(STATE),
+                        stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", timeout=USAGE_TIMEOUT_S)
+            payload = planusage.parse_usage(json.loads(r.stdout).get("result"))
+        except (OSError, ValueError, AttributeError, TypeError, subprocess.SubprocessError):
+            continue
+        if payload:
+            planusage.record_statusline(payload, STATE / accounts.usage_file(account["name"]))
+
+
+def attach_commands(worker_ids) -> dict:
+    """{worker id: command} to open the session of a worker that runs on an account with its own folder: a plain `claude attach` only
+    finds the sessions of the normal account."""
+    out = {}
+    for w in load_workers():
+        account = ACCOUNTS.named(w.get("account")) if w.get("id") in worker_ids else None
+        if account and account["config_dir"]:
+            folder = f"$env:CLAUDE_CONFIG_DIR='{account['config_dir']}';" if os.name == "nt" else f"CLAUDE_CONFIG_DIR={shlex.quote(str(account['config_dir']))}"
+            out[w["id"]] = f"{folder} claude attach {w['id']}"
+    return out
+
+
+def _statusline_file(name: "str | None") -> "Path | None":
+    """Where this status line's numbers go: with accounts, the file of the account named, else of the one whose folder is in use."""
+    accs = _accounts()
+    if not accs:
+        return None if name else STATE / planusage.STATUS_FILE
+    account = next((a for a in accs if a["name"] == name), None) if name else accounts.by_folder(accs, os.environ.get("CLAUDE_CONFIG_DIR"))
+    return STATE / accounts.usage_file(account["name"]) if account else None
+
+
 def plan_view() -> dict:
-    return planusage.view(STATE / planusage.STATUS_FILE)
+    """The allowance of the account in use; with accounts configured, also every account's state (`accounts`)."""
+    states = accounts_status()
+    if not states:
+        return planusage.view(STATE / planusage.STATUS_FILE)
+    now, active, kept = datetime.now(), pick_account()["name"], {a["name"]: a.get("max_week") for a in _accounts()}
+    rows = [{"name": s["name"], "active": s["name"] == active, "logged_out": s["logged_out"], "reserved": s["reserved"], "max_week": kept.get(s["name"]),
+             "blocked_in_s": max(0, int((s["blocked_until"] - now).total_seconds())) if s["blocked_until"] else None, **account_view(s["name"])}
+            for s in states]
+    return {**account_view(active), "accounts": rows}
 
 
 def plan_setup() -> dict:
@@ -1018,10 +1409,12 @@ def cmd_costs(a):
 
 def cmd_statusline(a):
     """The command Claude Code runs as its status line: save the plan percentages it is given and print them. Never fails."""
-    raw = ""
+    raw, target = "", None
     try:
+        target = _statusline_file(a.account)
         raw = sys.stdin.read()
-        planusage.record_statusline(json.loads(raw), STATE / planusage.STATUS_FILE)
+        if target:
+            planusage.record_statusline(json.loads(raw), target)
     except Exception:  # noqa: BLE001 - a status line must never break the user's session
         pass
     shown = ""
@@ -1033,10 +1426,46 @@ def cmd_statusline(a):
         except (OSError, subprocess.SubprocessError):
             shown = ""
     try:
-        text = planusage.statusline_text(plan_view())
+        text = planusage.statusline_text(planusage.view(target)) if target else ""
     except Exception:  # noqa: BLE001
         text = ""
     print(" ".join(x for x in (shown, text) if x))
+
+
+def _account_line(a: dict) -> str:
+    ends = f"resets in {report.duration(a['blocked_in_s'])}" if a["blocked_in_s"] is not None else ""
+    state = "logged out" if a["logged_out"] else f"kept for you from {a['max_week']}% of the week, {ends}" if a.get("reserved") else \
+        f"at the limit, {ends}" if ends else "can work"
+    return f"{a['name']}: {state}" + (" (in use)" if a["active"] else "") + ("" if a["connected"] else ", no numbers yet")
+
+
+ACCOUNTS_HELP = """One Claude account: the one Claude Code is logged in to. To use a second one when the first reaches its limit, add to projects.json:
+
+  "accounts": [{"name": "Account 1"}, {"name": "Account 2", "config_dir": "~/.claude-2"}]
+
+then run `python scripts/chief.py accounts link "Account 2"`, log in there once (CLAUDE_CONFIG_DIR=~/.claude-2 claude) and restart the dashboard."""
+
+
+def cmd_accounts(a):
+    """List the accounts and their state, or link one to the first one's configuration."""
+    if accounts.problem(CFG):
+        sys.exit(f"`accounts` in projects.json is not used: {accounts.problem(CFG)}")
+    if a.action == "link":
+        account = next((x for x in _accounts() if x["name"] == a.name), None)
+        if not account or not account["config_dir"]:
+            sys.exit("give the name of an account with a `config_dir` in projects.json")
+        out = accountlink.link(usage.claude_dir(), account["config_dir"])
+        for key, text in (("linked", "linked"), ("already", "already linked"), ("kept", "left as it is, something else is there"),
+                          ("failed", "this machine does not allow the link (on Windows: turn on Developer Mode)")):
+            if out[key]:
+                print(f"{text}: {', '.join(out[key])}")
+        print(f"Log in to it yourself, once: CLAUDE_CONFIG_DIR={account['config_dir']} claude")
+        return
+    if not _accounts():
+        print(ACCOUNTS_HELP)
+        return
+    for one in plan_view()["accounts"]:
+        print(_account_line(one))
 
 
 def cmd_plan(_):
@@ -1046,12 +1475,15 @@ def cmd_plan(_):
         print("Plan usage is not connected. Add this to ~/.claude/settings.json (the Chief never edits it):\n")
         print(json.dumps(plan_setup()["snippet"], indent=2))
         print("\nThen it shows up once an interactive Claude Code session has answered, and the dashboard shows the two meters.")
-    for key, label in (("five_hour", "5-hour"), ("seven_day", "7-day")):
-        w = v["windows"].get(key)
-        if w:
-            print(f"{label:7} {w['percent']:5.1f}% used" + ("  (window has reset)" if w["expired"] else f"  resets in {report.duration(w['resets_in_s'])}"))
-    if v["connected"]:
-        print(f"as of {report.duration(v['age_s'])} ago")
+    for one in v.get("accounts") or [v]:
+        if one.get("name"):
+            print(_account_line(one))
+        for key, label in (("five_hour", "5-hour"), ("seven_day", "7-day")):
+            w = one["windows"].get(key)
+            if w:
+                print(f"{label:7} {w['percent']:5.1f}% used" + ("  (window has reset)" if w["expired"] else f"  resets in {report.duration(w['resets_in_s'])}"))
+        if one["connected"]:
+            print(f"as of {report.duration(one['age_s'])} ago")
     print(f"Chief workers, estimated: last 5 hours {report.money(usage.spend_in_window(data, now - timedelta(hours=5), now))}"
           f" · last 7 days {report.money(usage.spend_in_window(data, now - timedelta(days=7), now))}")
 
@@ -1076,6 +1508,13 @@ def cmd_session(a):
 
 def _ledger_data() -> dict:
     return usage.Ledger(STATE / "usage.json").load()
+
+
+def cmd_archify(a):
+    try:
+        print(f"Archify {archify.VERSION} is installed in {archify.install(HOME, a.folder)}")
+    except archify.ArchifyError as e:
+        sys.exit(f"not installed: {e}")
 
 
 def cmd_home(_):
@@ -1109,41 +1548,94 @@ def testslot_wrapper() -> str:
     return f'"{Path(sys.executable).as_posix()}" "{(ROOT / "scripts" / "testslot.py").as_posix()}" --home "{Path(HOME).as_posix()}"'
 
 
-def testslot_hook() -> str:
-    """Claude Code settings (as JSON text, for `--settings`) with the PreToolUse hook that refuses heavy test runs outside a slot."""
-    return json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": testslot_wrapper() + " guard"}]}]}})
+def testslot_hook() -> dict:
+    """The PreToolUse hook that refuses heavy test runs outside a slot, as the `hooks` of a Claude Code plugin."""
+    return {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": testslot_wrapper() + " guard"}]}]}
 
 
-def build_command(p, task, mode="auto", model=None, extra_dirs=(), label=None, effort=None, allow=(), deny=()):
+def testslot_plugin() -> Path:
+    """The folder of the plugin that carries the guard. A plugin of its own, not part of `worker-plugin`: that one also goes to the
+    curator, the sanitizer and the phases with their own commands, which are not guarded."""
+    return workerask.write_plugin(STATE / "testslot-plugin", "chief-testslot", "Heavy test runs go through the Chief's test slot", testslot_hook())
+
+
+RISK_HOOK_TIMEOUT_S = 10
+
+
+def risk_hook() -> dict:
+    """The PreToolUse hook that asks the user about the risky commands of a profile's worker (`riskguard.py`). A hook that fails or takes
+    too long refuses the command. The dashboard's port is not here: the hook reads it at each command."""
+    args = [sys.executable, ROOT / "scripts" / "riskguard.py", HOME, *([VAULT / "inbox"] if vault_enabled() else [])]
+    command = " ".join(f'"{Path(a).as_posix()}"' for a in args)
+    return {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": command, "timeout": RISK_HOOK_TIMEOUT_S, "onFailure": "block"}]}]}
+
+
+def risk_plugin() -> Path:
+    """The folder of the plugin that carries it: a plugin, because a worker on a profile may have only one `--settings`."""
+    return workerask.write_plugin(STATE / "profile-plugin", "chief-profile", "Risky commands ask the user on the Chief's dashboard", risk_hook())
+
+
+# What `worker_settings` in projects.json may hold: only what a worker LOADS when it starts. Never permissions, hooks or the environment.
+WORKER_SETTINGS = {"claudeMdExcludes": list, "enabledPlugins": dict, "syncClaudeAiSkills": bool, "disableBundledSkills": bool}
+
+
+def worker_settings() -> dict:
+    """Claude Code settings for the project workers alone (the user's own sessions and the vault jobs keep theirs). Anything else is left out."""
+    got = CFG.get("worker_settings")
+    return {k: v for k, v in got.items() if isinstance(v, WORKER_SETTINGS.get(k, ()))} if isinstance(got, dict) else {}
+
+
+def worker_settings_problems() -> list:
+    """The names in `worker_settings` that are not used, for `doctor`."""
+    got = CFG.get("worker_settings")
+    if got is None:
+        return []
+    return sorted(set(got) - set(worker_settings())) if isinstance(got, dict) else ["worker_settings"]
+
+
+def build_command(p, task, mode=None, model=None, extra_dirs=(), label=None, effort=None, allow=(), deny=(), step="", cwd=None):
+    """(name, command, prompt) of a worker. `mode`: the permission mode, when somebody chose one; by default `auto`, or `PROFILE_MODE` on a
+    model profile. `step`: the «<type>:<phase>» it is for; it only matters on a profile.
+    `cwd`: start in this folder instead of the project's (a diagram's request): its own preamble, and neither the vault nor other folders."""
     base = slug(label)[:40].strip("-") if label else ""
     prefix = base or f"cos-{p['slug']}"
     n = sum(1 for w in load_workers() if w["name"] == prefix or w["name"].startswith(prefix + "-")) + 1
     name = f"{prefix}-{n}" if not base or n > 1 else base
-    prompt = (PREAMBLE if vault_enabled() else PREAMBLE_NO_VAULT).format(name=p["name"], cwd=p["path"], hub=p["hub"] or "(no note in the vault)",
+    preamble = DOCUMENT_PREAMBLE if cwd else PREAMBLE if vault_enabled() else PREAMBLE_NO_VAULT
+    prompt = preamble.format(name=p["name"], cwd=cwd or p["path"], hub=p["hub"] or "(no note in the vault)",
                              vault=str(VAULT).replace("\\", "/"), readme=SCHEMA["readme"],
                              note_lang=SCHEMA["name"], task=task.strip(),
                              chief=str(ROOT).replace("\\", "/"), worker=name,
                              testslot_rule=TESTSLOT_RULE.format(wrapper=testslot_wrapper()))
     cmd = ["claude", "--bg", "-n", name]
-    if vault_enabled():                       # the vault is optional
+    if vault_enabled() and not cwd:           # the vault is optional
         cmd += ["--add-dir", str(VAULT)]
     for d in extra_dirs:
         cmd += ["--add-dir", str(d)]
-    cmd += ["--permission-mode", mode, "--plugin-dir", str(workerask.plugin(STATE))]     # a plugin, so a model profile keeps its only --settings
+    allow = _tool_list(list(allow))
     profile = model_profiles().get(model) if model else None
+    # On a profile: every command, with the risk hook. Not when the mode was chosen by hand nor when the phase has its own commands
+    open_list = bool(profile and not mode and not allow and step not in OWN_COMMAND_STEPS)
+    cmd += ["--permission-mode", mode or (PROFILE_MODE if profile else "auto"), "--plugin-dir", str(workerask.plugin(STATE))]     # a plugin, so a model profile keeps its only --settings
+    # The test-slot guard, decided on the phase's OWN allow rules only: a phase given its own commands (publish, promote) runs them without
+    # it. The list of a profile is not one of its own rules. A plugin and not --settings: a second
+    # --settings makes Claude Code drop a model profile's endpoint (and run on the Anthropic login)
+    if not allow:
+        cmd += ["--plugin-dir", str(testslot_plugin())]
+    if open_list:
+        cmd += ["--plugin-dir", str(risk_plugin())]
     if profile:                                # another endpoint: its own settings file says where and with which model
         cmd += ["--settings", profile["settings"]]
     elif model:
         cmd += ["--model", model]
-    if not profile and not _tool_list(list(allow)):   # a phase given its own commands (publish, promote) runs them without the guard;
-        # a profile worker neither: a second --settings makes Claude Code drop the profile's endpoint (and run on the Anthropic login)
-        cmd += ["--settings", testslot_hook()]
+    if not profile and worker_settings():      # never with a profile: only ONE --settings, see above
+        cmd += ["--settings", json.dumps(worker_settings())]
     if effort in EFFORTS:
         cmd += ["--effort", effort]
-    allow = _tool_list(list(allow))
-    deny = fixed_deny(allow, _tool_list(list(deny)))
-    if allow:                                  # one `=` argument each, then «--»: these options are variadic and must not swallow the prompt
-        cmd += ["--allowedTools=" + ",".join(allow)]
+    deny = fixed_deny(allow, [*_tool_list(list(deny)), *(profile_deny() if profile else [])])
+    allowed = PROFILE_ALLOW if open_list else allow
+    if allowed:                                # one `=` argument each, then «--»: these options are variadic and must not swallow the prompt
+        cmd += ["--allowedTools=" + ",".join(allowed)]
     if deny:
         cmd += ["--disallowedTools=" + ",".join(deny)]
     return name, cmd + ["--", prompt], prompt
@@ -1164,40 +1656,106 @@ def _refused(output: str, path: str, name: str, kind: str) -> None:
             pass
 
 
-def launch_worker(project, task, model=None, extra_dirs=(), mode="auto", label=None, effort=None, allow=(), deny=()):
-    """Launch a `claude --bg` worker in the project folder and record it in state/workers.json."""
+def launch_worker(project, task, model=None, extra_dirs=(), mode=None, label=None, effort=None, allow=(), deny=(), step="", cwd=None):
+    """Launch a `claude --bg` worker in the project folder (or in `cwd`) and record it in state/workers.json."""
     with _LAUNCH_LOCK:
-        return _launch_worker_locked(project, task, model, extra_dirs, mode, label, effort, allow, deny)
+        return _launch_worker_locked(project, task, model, extra_dirs, mode, label, effort, allow, deny, step, cwd)
 
 
-def _launch_worker_locked(project, task, model, extra_dirs, mode, label=None, effort=None, allow=(), deny=()):
+REMOVED_AGAIN = "the profile «{0}» was removed: choose another model for this request, or add it again"
+REMOVED_BY_HAND = "the profile «{0}» was removed: choose another model for this request, or write it again in model_profiles"
+
+
+def _refuse_removed(model) -> None:
+    """A profile that was removed in Settings is still named by closed requests: launched with `--model <name>` it would go to Anthropic."""
+    removed = CFG.get("removed_profiles")
+    if isinstance(model, str) and isinstance(removed, list) and model in removed and model not in model_profiles() and not profilerules.is_real_model(model):
+        raise RuntimeError((REMOVED_AGAIN if profilerules.NAME_NEW.fullmatch(model) else REMOVED_BY_HAND).format(model))
+
+
+def _launch_worker_locked(project, task, model, extra_dirs, mode, label=None, effort=None, allow=(), deny=(), step="", cwd=None):
     p = lookup(project, load_projects())
     if not task.strip():
         raise ValueError("empty task")
+    _refuse_removed(model)
     profile = model_profiles().get(model) if model else None
     if profile and not Path(profile["settings"]).is_file():
         raise RuntimeError(f"model profile «{model}»: its settings file does not exist on this machine ({profile['settings']})")
-    name, cmd, _ = build_command(p, task, mode, model, extra_dirs, label, effort, allow, deny)
-    r = subprocess.run(cmd, cwd=p["path"], capture_output=True, text=True, encoding="utf-8", timeout=120,
-                       creationflags=NO_WINDOW)
+    name, cmd, _ = build_command(p, task, mode, model, extra_dirs, label, effort, allow, deny, step, cwd)
+    where = str(cwd or p["path"])
+    account = ACCOUNTS.normal() if profile else launch_account()     # a model profile has its own endpoint: no account's allowance is used
+    _ready_account(cmd, where, account)
+    r = _claude(cmd, account, cwd=where, capture_output=True, text=True, encoding="utf-8", timeout=120)
     m = re.search(r"backgrounded\s*·\s*([0-9a-f]{6,})", r.stdout + r.stderr)
     if not m:
-        _refused(r.stdout + r.stderr, p["path"], p["name"], "project")
+        _refused(r.stdout + r.stderr, where, p["name"], "project")
         raise RuntimeError("claude --bg did not start, or its output changed (expected «backgrounded · <id>»; "
                            "run `python scripts/chief.py doctor`): " + (r.stdout + r.stderr)[-600:])
     w = {"name": name, "id": m[1], "project": p["name"], "cwd": p["path"], "task": task.strip()[:2000],
          "started": datetime.now().isoformat(timespec="seconds"), "model": model or "default",
          "session": work_sessions().current_id()}
+    if cwd:
+        w["run_in"] = where                                  # `cwd` stays the project's, which says whose worker it is
     if effort in EFFORTS:
         w["effort"] = effort
     if profile:
         w["profile"] = model                                 # its cost is filed under the profile, not the gateway's model name
+    elif account:
+        w["account"] = account["name"]
     if _tool_list(list(allow)):
         w["allowed_tools"] = _tool_list(list(allow))       # what this worker was explicitly allowed to run, for the record
     if label and label.startswith("extraction-"):
         w["phase"] = "extraction"
     record_worker(w)
     return w
+
+
+def _has_work(log) -> bool:
+    """Whether a session's log has at least one reply of a real model: something worth going on from."""
+    return bool(log) and bool(usage.read_messages(log))
+
+
+def resume_worker(worker_id, project, prompt, model=None, extra_dirs=(), effort=None, allow=(), deny=()) -> "dict | None":
+    """Go on in the session of a worker that a usage limit or an expired login stopped, under the same id, on the account that can work
+    now. None when it cannot: unknown, on a model profile, nothing done yet, another model or effort now, or not confirmed ended.
+
+    Claude Code keeps the options of a session it knows and starts a COPY if any is given; an account that never had the session
+    knows none, so there they are all given again (without them it would run with the default permissions)."""
+    w = next((x for x in load_workers() if x.get("id") == worker_id), None)
+    if not w or w.get("profile") or model in model_profiles() or w.get("model") != (model or "default") or w.get("effort") != (effort if effort in EFFORTS else None):
+        return None
+    log = usage.find_transcript(worker_id, w.get("cwd", ""))
+    if not _has_work(log):
+        return None
+    why = ACCOUNTS.stopped_by(w)                                # read before the session goes on: its log will not show it any more
+    if not end_worker(worker_id):
+        return None
+    p, account, home = lookup(project, load_projects()), launch_account(), account_of(worker_id)
+    same, where = (account or {}).get("name") == (home or {}).get("name"), w.get("run_in") or w["cwd"]
+    known = same and any(s.get("id") == worker_id for s in _agents_of(account) or [])
+    resume = ["--resume", Path(log).stem]
+    if known:
+        cmd = ["claude", "--bg", *resume, "--", prompt]
+    else:
+        full = build_command(p, prompt, "auto", model, () if w.get("run_in") else extra_dirs, None, effort, allow, deny, cwd=w.get("run_in"))[1]
+        cmd = [*full[:2], *resume, "-n", w["name"], *full[4:-1], prompt]
+        _ready_account(cmd, where, account)
+    with _LAUNCH_LOCK:
+        r = _claude(cmd, account, cwd=where, capture_output=True, text=True, encoding="utf-8", timeout=120)
+    m = re.search(r"backgrounded\s*·\s*([0-9a-f]{6,})", r.stdout + r.stderr)
+    if not m:
+        return None
+    back = {**w, "resumed": w.get("resumed", 0) + 1, "resumed_at": datetime.now().isoformat(timespec="seconds"),
+            **({"account": account["name"]} if account else {})}
+    if not same and why:
+        back["left"] = [*(w.get("left") or []), {"account": home["name"], **why}]      # the account it left is still at its limit
+    if m[1] != worker_id:                                    # Claude Code went on in a copy: a worker of its own
+        back["id"] = m[1]
+        record_worker(back)
+    else:
+        with atomicio.locked(STATE / "workers.json"):
+            _save_workers([back if x.get("id") == worker_id else x for x in load_workers()])
+    return back
 
 
 def _save_workers(workers: list) -> None:
@@ -1282,10 +1840,18 @@ CURATION_PROJECT = "Vault curation"      # the "project" the curator's workers (
 BG_NO_ISOLATION = '{"worktree": {"bgIsolation": "none"}}'
 
 
+def _vault_job_options(job: str) -> list:
+    """`--model` and `--effort` of a job of the vault (`curation`, `sanitize`) from `phase_models` and `phase_efforts`."""
+    model, effort = config_map("phase_models").get(job), config_map("phase_efforts").get(job)
+    model = model if isinstance(model, str) and _MODEL_OK.match(model) else None
+    _refuse_removed(model)
+    return [*(("--model", model) if model else ()), *(("--effort", effort) if effort in EFFORTS else ())]
+
+
 def curator_command(vault, prompt):
     """The curator's launch: (command, folder). It starts INSIDE the vault (which Claude Code must trust), so its edits are plain edits of
     its own working folder: started elsewhere with `--add-dir`, a session may refuse to write the vault and work in a copy instead."""
-    return ["claude", "--bg", "-n", "cos-curation", "--permission-mode", "auto", "--plugin-dir", str(workerask.plugin(STATE)), "--settings", BG_NO_ISOLATION,
+    return ["claude", *_vault_job_options("curation"), "--bg", "-n", "cos-curation", "--permission-mode", "auto", "--plugin-dir", str(workerask.plugin(STATE)), "--settings", BG_NO_ISOLATION,
             "--disallowedTools=" + ",".join(fixed_deny()), "--", prompt], str(vault)
 
 
@@ -1294,8 +1860,10 @@ def launch_curator(prompt):
     if not vault_enabled():
         raise RuntimeError("no vault configured")
     cmd, cwd = curator_command(VAULT, prompt)
+    account = launch_account()
+    _ready_account(cmd, cwd, account)
     with _LAUNCH_LOCK:
-        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=120, creationflags=NO_WINDOW)
+        r = _claude(cmd, account, cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=120)
     m = re.search(r"backgrounded\s*·\s*([0-9a-f]{6,})", r.stdout + r.stderr)
     if not m:
         _refused(r.stdout + r.stderr, str(VAULT), "Vault", "vault")
@@ -1303,7 +1871,7 @@ def launch_curator(prompt):
     with _LAUNCH_LOCK:                                   # recorded so that its cost is counted too
         record_worker({"name": "cos-curation", "id": m[1], "project": CURATION_PROJECT, "cwd": str(VAULT), "task": "Vault curation",
                        "started": datetime.now().isoformat(timespec="seconds"), "model": "default", "phase": "curation",
-                       "session": work_sessions().current_id()})
+                       "session": work_sessions().current_id(), **({"account": account["name"]} if account else {})})
     return {"id": m[1], "name": "cos-curation"}
 
 
@@ -1311,11 +1879,13 @@ def launch_sanitizer(prompt, stage):
     """Launch the vault audit: a read-only `claude --bg` started in the folder that holds the throw-away `stage` folders of copies (never
     the vault). The same folder every time, so Claude Code's trust has to be given once."""
     cmd = ["claude", "--bg", "-n", "cos-sanitize", "--permission-mode", "auto", "--plugin-dir", str(workerask.plugin(STATE)), "--settings", BG_NO_ISOLATION, "--disallowedTools=" + ",".join(fixed_deny()), "--", prompt]
-    model = (CFG.get("phase_models") or {}).get("sanitize")
-    if isinstance(model, str) and re.fullmatch(r"[\w.\-\[\]]{1,64}", model):
-        cmd[1:1] = ["--model", model]
+    options = _vault_job_options("sanitize")
+    model = options[1] if "--model" in options else None
+    cmd[1:1] = options
+    account, cwd = launch_account(), str(Path(stage).parent)
+    _ready_account(cmd, cwd, account)
     with _LAUNCH_LOCK:
-        r = subprocess.run(cmd, cwd=str(Path(stage).parent), capture_output=True, text=True, encoding="utf-8", timeout=120, creationflags=NO_WINDOW)
+        r = _claude(cmd, account, cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=120)
     m = re.search(r"backgrounded\s*·\s*([0-9a-f]{6,})", r.stdout + r.stderr)
     if not m:
         _refused(r.stdout + r.stderr, str(Path(stage).parent), "Vault audit", "sanitize")
@@ -1323,7 +1893,7 @@ def launch_sanitizer(prompt, stage):
     with _LAUNCH_LOCK:
         record_worker({"name": "cos-sanitize", "id": m[1], "project": CURATION_PROJECT, "cwd": str(Path(stage).parent), "task": "Vault audit",
                        "started": datetime.now().isoformat(timespec="seconds"), "model": model or "default", "phase": "sanitize",
-                       "session": work_sessions().current_id()})
+                       "session": work_sessions().current_id(), **({"account": account["name"]} if account else {})})
     return {"id": m[1], "name": "cos-sanitize"}
 
 
@@ -1448,16 +2018,65 @@ def commit_worktree(path, message):
         return False, str(e)
 
 
-def stop_worker(worker_id):
-    """Stop a worker session (`claude stop`; the conversation is kept). Never raises: returns whether it worked."""
+def stop_problem(worker_id, service: bool = True) -> "str | None":
+    """Stop a worker session (`claude stop`; the conversation is kept). None when it worked, else the reason; never raises.
+
+    A session still listed as open whose process already ended can only be stopped with Claude Code's service up (`bgservice`),
+    which takes some seconds; `service=False` does not try that."""
     if not SESSION_RE.match(worker_id or ""):
-        return False
+        return "invalid id"
+    account = account_of(worker_id)
+
+    def run(cmd):
+        return _claude(cmd, account, capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace")
+
+    def stop() -> "str | None":
+        r = run(["claude", "stop", worker_id])
+        if getattr(r, "returncode", 0) == 0:
+            return None
+        return masking.mask((r.stderr or r.stdout or "").strip())[0][-300:] or "claude stop failed"
+
     try:
-        r = subprocess.run(["claude", "stop", worker_id], capture_output=True, text=True, timeout=30,
-                           creationflags=NO_WINDOW)
-    except (OSError, subprocess.SubprocessError):
+        problem = stop()
+        if problem is None or not service or not any(s.get("id") == worker_id and session_state(s) in ACTIVE for s in _agents_of(account) or []):
+            return problem
+        with _LAUNCH_LOCK:                                   # no worker of the Chief starts in a service about to be closed
+            return bgservice.stop_with_service(stop, run, accounts.env(account, os.environ), NO_WINDOW)
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e) or type(e).__name__
+
+
+def stop_worker(worker_id) -> bool:
+    """`stop_problem` as a yes or no: whether the worker was stopped. The reason goes to the server's log."""
+    problem = stop_problem(worker_id)
+    if problem:
+        print(f"[workers] {worker_id} was not stopped: {problem}", file=sys.stderr)
+    return problem is None
+
+
+def release_worker(worker_id) -> None:
+    """Stop a worker a request no longer needs. Called with the requests locked, so what takes long goes on in the background."""
+    if stop_problem(worker_id, service=False) is not None:
+        threading.Thread(target=stop_worker, args=(worker_id,), daemon=True).start()
+
+
+END_CHECKS, END_WAIT_S = 4, 0.5
+
+
+def end_worker(worker_id: str) -> bool:
+    """Stop a worker and make sure its session has ended (False when that cannot be confirmed): before its phase starts again on another
+    account, so that the old one cannot wake up when its limit resets and write to the same files."""
+    recorded = next((w.get("account") for w in load_workers() if w.get("id") == worker_id), None)
+    if recorded and recorded not in {a["name"] for a in _accounts()}:         # renamed or removed: its session cannot be looked at
         return False
-    return getattr(r, "returncode", 0) == 0
+    stopped, account = stop_worker(worker_id), account_of(worker_id)
+    for _ in range(END_CHECKS):
+        listed = _agents_of(account)
+        mine = [s for s in listed or [] if s.get("id") == worker_id]
+        if listed is not None and (all(session_state(s) not in ACTIVE for s in mine) if mine else stopped):
+            return True
+        time.sleep(END_WAIT_S)
+    return False
 
 
 _CURSOR_RIGHT, _CURSOR_MOVE = re.compile(r"\x1b\[\d*C"), re.compile(r"\x1b\[\d*(?:;\d*)?[HfBE]")
@@ -1471,8 +2090,7 @@ def worker_terminal(worker_id) -> "str | None":
     if not any(w.get("id") == worker_id for w in load_workers()):
         return None
     try:
-        r = subprocess.run(["claude", "logs", worker_id], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
-                           creationflags=NO_WINDOW)
+        r = _claude(["claude", "logs", worker_id], account_of(worker_id), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
     if r.returncode != 0:
@@ -1547,13 +2165,22 @@ def main():
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("home", help="where the application and the user's data live").set_defaults(f=cmd_home)
     sp.add_parser("doctor", help="check the dependencies and the configuration").set_defaults(f=cmd_doctor)
+    ar = sp.add_parser("archify", help="install the audited copy of Archify (the code analysis on a project's page)")
+    ar.add_argument("action", choices=("install",))
+    ar.add_argument("folder", help="the folder with SKILL.md and bin/")
+    ar.set_defaults(f=cmd_archify)
     c = sp.add_parser("costs", help="estimated AI cost per work session, project and model")
     c.add_argument("--project")
     c.add_argument("--json", action="store_true")
     c.set_defaults(f=cmd_costs)
     st = sp.add_parser("statusline", help="the Claude Code status line command that feeds the plan percentages to the Chief")
     st.add_argument("--then", help="another status line command to run first (its output is shown before ours)")
+    st.add_argument("--account", help="whose numbers these are (a name in `accounts`), when they come from another machine; by default the account in use")
     st.set_defaults(f=cmd_statusline)
+    ac = sp.add_parser("accounts", help="the Claude accounts and their state; `link <name>` shares the first one's configuration with another")
+    ac.add_argument("action", nargs="?", choices=("show", "link"), default="show")
+    ac.add_argument("name", nargs="?")
+    ac.set_defaults(f=cmd_accounts)
     sp.add_parser("plan", help="plan usage (5-hour and 7-day) and how to connect it").set_defaults(f=cmd_plan)
     se = sp.add_parser("session", help="show the open work session, or end it")
     se.add_argument("action", nargs="?", choices=("show", "end"), default="show")
@@ -1566,7 +2193,7 @@ def main():
     d.add_argument("project")
     d.add_argument("--task", required=True)
     d.add_argument("--model")
-    d.add_argument("--mode", default="auto")
+    d.add_argument("--mode", help="permission mode of Claude Code (default: auto, or acceptEdits on a model profile)")
     d.add_argument("--dry-run", action="store_true")
     d.set_defaults(f=cmd_dispatch)
     sp.add_parser("workers").set_defaults(f=cmd_workers)

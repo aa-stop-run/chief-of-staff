@@ -108,7 +108,7 @@ def test_an_install_closes_the_step_only_when_it_worked(server, monkeypatch, ok,
     calls, docker = [], []
     monkeypatch.setattr(server.INSTALLS, "status", lambda p: {"busy": None, "last": {"ok": ok, "started": 5.0}})
     monkeypatch.setattr(server.STACKS, "invalidate", docker.append)
-    monkeypatch.setattr(server.FEATURES, "installed", lambda p, at: calls.append((p, at)) or 1)
+    monkeypatch.setattr(server.FEATURES, "installed", lambda p, at, verified=None: calls.append((p, at)) or 1)
     server.INSTALLS.on_done("/p/alfa")
     assert calls == closed and docker == ["/p/alfa"]
 

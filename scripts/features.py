@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import traceback
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -33,6 +34,9 @@ import prompts_pt
 import pipelines_store
 import prompts_qa
 import splitplan
+from api_retry import ApiRetryFlow
+from document_flow import CHECKED_AGAIN, CHECKING, REFUSAL, DocumentFlow
+from junction_flow import JunctionFlow
 from scope_flow import ScopeFlow, held_reason
 from feature_checks import (AWAITING, CANCELLED, CHECK_EVENTS, CONCEPT_REVIEW, DONE, FAILED, GATE_REASONS, PLAN_REVIEW, SUBCHECK_OF, SUBCHECKS, WORKING,  # noqa: F401,E501
                            CheckFlow, COMMIT_TYPES, FeatureError, _now, _slug, commit_message)  # noqa: F401
@@ -72,6 +76,7 @@ GATE_REFUSALS = {
         "missing": "the report has no “Ready to publish” section: ask for changes so the worker writes it",
         "notexecuted": "the report says the commit was not made: ask for changes or cancel",
         "badpush": "the report's push command is not allowed: only “git push -u <remote name> <branch>” on a branch that is not main or master"},
+    "document_verified": {"missing": "the diagram is not verified: wait for the check, verify it again or ask for changes"},
     "release_plan": {
         "missing": "the promotion plan lacks a required section (Candidate, Regression tests, Promotion steps, Post-checks, Rollback): ask for changes",
         "nosha": "the promotion plan has no “Candidate commit: <sha>” line: ask for changes"},
@@ -154,12 +159,19 @@ def _queue_key(q: dict) -> tuple:
     return (q.get("since") or "", q.get("seq") or 0)
 
 
-class Features(CheckFlow, ScopeFlow):
+def _shown_stage(phase: str) -> str:
+    """The stage the history shows for `phase`: a validation happens inside the phase it validates."""
+    return SUBCHECKS[phase]["parent"] if phase in SUBCHECKS else phase
+
+
+class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow, ScopeFlow):
     def __init__(self, root, launcher, is_active, grace_s: int = 0, is_busy=None, on_release=None,
                  auto_review: bool = False, committer=None, publisher=None, note_lang: str = "English", has_vault: bool = True,
                  session=None, on_launch=None, limit=None, route=None, tools=None, route_step=None, tools_for_step=None,
-                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, resolve=None, installable=None,
-                 scope_check: bool = False, landed=None, touched=None):
+                 live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, polish_checks=None, resume=None, resolve=None, installable=None,
+                 junctions=None, tests_entry=None, accounts=None, api_error=None, asking=None, background=None, is_profile=None,
+                 document_command=None, keep_document=None, make_source=None, verifier=None,
+                 scope_check=None, landed=None, touched=None):
         """is_active: the worker session exists; is_busy: it is really working (defaults to is_active).
 
         A worker may finish the phase and keep the session open waiting for input: active, but not busy."""
@@ -178,8 +190,11 @@ class Features(CheckFlow, ScopeFlow):
         self._tools = tools              # tools(kind, stage) -> (allow, deny): narrow permission rules for the phases that run git commands
         self._route = route              # route(phase, request_model) -> (model, effort): which model and effort a phase runs with
         self._route_step = route_step    # route_step(step, request_model, kind) -> (model, effort); wins over `route` when given
+        self._polish_checks = polish_checks or polish   # the same for the validations of the concept and the plan
+        self._resume = resume            # resume(worker_id, project, prompt, model, dirs, ...) -> worker or None: go on in the same session
         self._polish = polish            # polish() -> (severity, rounds) or None: review findings that still go back before you decide
         self._slots = slots              # slots(model) -> how many workers of that model may run at once (a model profile), or None
+        self._is_profile = is_profile or (lambda model: False)   # is_profile(model) -> is it a model profile, with or without slots?
         self._resolve = resolve          # resolve(model) -> (model to launch, profiles skipped as down); "" = Anthropic
         self._tools_for_step = tools_for_step  # tools_for_step(step, kind) -> (allow, deny); wins over `tools` when given
         self._pipes = {}                 # request id -> (Pipeline, Engine)
@@ -190,7 +205,19 @@ class Features(CheckFlow, ScopeFlow):
         self._cleaner = cleaner          # cleaner(project_path, worktree, branch, force) -> (ok, info): removes what a request left in git
         self._integrator = integrator    # integrator(project_path, worktree, branch, expect|None) -> plan dict (None) or result dict
         self._installable = installable or (lambda path: False)   # installable(project_path) -> can the project be installed on this machine?
-        self._scope_check = scope_check  # a new request is compared with the earlier open requests of its project by its first worker
+        self._junctions = junctions      # junction.Junctions: tests the junction before «Integrate»; None = integrate without it (the demo)
+        self._tests_entry = tests_entry or (lambda project: ({}, ""))    # tests_entry(project name) -> (its test command, why it is invalid)
+        self._accounts = accounts        # .other(worker_id) -> a free account's name or None, .lost_login(worker_id), .end(worker_id) -> ended?
+        self._api_error = api_error      # api_error(worker_id) -> the API error its session stopped at (apierror.tail_error), or None
+        self._asking = asking or (lambda wid: False)   # asking(worker_id) -> does it wait for the user's answer or permission?
+        self._background = background or (lambda wid: False)   # background(worker_id) -> idle, but does a sub-agent it started still run?
+        self._document_command = document_command or (lambda: "")      # () -> how a diagram's worker calls Archify (chief.diagram_command)
+        self._keep = keep_document       # keep_document(request, html, record): the checked diagram becomes the project's; raises when it cannot
+        self._make_source = make_source  # make_source(project_path, commit, dest): the copy of the code a diagram is drawn from
+        self._verifier = verifier        # diagramrun.Verifier: .cancel(request id) stops the check of its diagram
+        self._making = {}                # (project, type, subject) -> id of a diagram's request that is being created
+        self._sources_after = {}         # request id -> when its copy of the code may be tried to be removed again
+        self._scope_check = scope_check or (lambda project: False)   # scope_check(project) -> are its new requests compared with its open ones?
         self._landed = landed or (lambda f: f.get("landing") in ("install", "closed"))   # landed(f) -> nothing is left to do for a done request
         self._touched = touched or (lambda f: [])   # touched(f) -> the files an open request changes or plans to change
         self._lock = threading.RLock()
@@ -239,21 +266,28 @@ class Features(CheckFlow, ScopeFlow):
             return fs
 
     def _refresh(self, fs: list) -> bool:
-        changed = self._apply_scopes(fs)          # a new request's scope decision first: it may join, hold or relaunch it
+        changed = self._note_api_errors(fs)       # first: a phase that waits to start again has not failed
+        changed = self._apply_scopes(fs) or changed       # then a new request's scope decision: it may join, hold or relaunch it
         for f in fs:
             if self._settle_qa(f):
                 changed = True
+            if f.get("api_wait"):
+                continue
             if f["status"] not in (WORKING, FAILED) or (f["status"] == WORKING and (self._recent(f) or f.get("queued"))):
                 continue
             if f["status"] == FAILED and not self._live_known():
                 continue            # the sessions cannot be listed right now: «active» would be a guess, and the request would flip
             new = self._settle(f)
+            if new == WORKING and f["status"] == FAILED and (f.get("api_error") or {}).get("worker") == f["worker_id"]:
+                continue            # it failed at an API error: a session still open does not make it «working» again
             if new != f["status"]:
                 f["status"] = new
                 self._log(f, {AWAITING: "finished", FAILED: "failed", WORKING: "worker still active"}[new], f["stage"])
                 changed = True
                 if new == AWAITING:
                     f.pop("limit_resumes", None)                    # the phase is done: a later limit is a new episode
+                    f.pop("login_restarts", None)
+                    self._forget_api_error(f)
                 ended_check = new == AWAITING and self._ends_check(f)
                 if new == AWAITING and not ended_check and self._apply_additions(fs, f):
                     continue                                        # relaunched with what was added: nothing moves on over it
@@ -276,6 +310,8 @@ class Features(CheckFlow, ScopeFlow):
                 continue
             if f.get("limit_gave_up") and f["limit_gave_up"] == f.get("worker_id"):
                 continue                                   # its log still shows the notice: the request already gave up on it
+            if self._just_continued(f):
+                continue                                   # its log may still end at the notice it has just gone on from
             n = self._limit(f.get("worker_id", ""))
             if n and n.get("resume_at"):
                 new = {"until": n["resume_at"], "kind": n.get("kind", "session"), "auto": bool(n.get("auto"))}
@@ -294,6 +330,8 @@ class Features(CheckFlow, ScopeFlow):
         itself). Each request is restarted at most MAX_LIMIT_RESUMES times. Returns the ids restarted."""
         now = now or datetime.now()
         restarted, dirty = [], False
+        if not self._can_launch(None):                                         # only an account kept for the user is left: they wait
+            return []
         with self._lock:
             fs = self._load()
             for f in fs:
@@ -312,18 +350,123 @@ class Features(CheckFlow, ScopeFlow):
                 f.pop("paused", None)
                 dirty = True
                 self._log(f, "resumed after usage limit", f["stage"], f"try {f['limit_resumes']} of {MAX_LIMIT_RESUMES}")
-                try:
-                    if self._checking(f):
-                        self._start_subcheck(fs, f, self._checking(f))
-                    else:
-                        self._start(fs, f, self._pending_feedback(f))
+                if self._start_again(fs, f):
                     restarted.append(f["id"])
-                except FeatureError as e:
-                    f["status"] = FAILED
-                    self._log(f, "resume failed", f["stage"], str(e))
             if dirty:
                 self._save(fs)
         return restarted
+
+    def _can_launch(self, model) -> bool:
+        ready = getattr(self._accounts, "ready", None)
+        return ready is None or ready(model)
+
+    def _just_continued(self, f: dict) -> bool:
+        return f.get("continued") == f.get("worker_id") and self._recent(f)
+
+    def _continue(self, f: dict) -> bool:
+        """Go on in the session a limit cut, keeping what it had read and done. False: it cannot (no work in it yet, another model or
+        effort now, a session that may still be alive): the phase starts again."""
+        if not self._resume or f.get("queued") or not f.get("worker_id"):
+            return False
+        phase = self._checking(f) or f["stage"]
+        routed, effort = self._route_for(f, phase)
+        model, skipped = self._resolve_model(f, routed)
+        if model is False or skipped:
+            return False
+        try:
+            w = self._resume(f["worker_id"], f["project"], self._prompts(f).RESUMED, model or None, [str(self._dir(f["id"]))],
+                             **self._launch_rules(f, phase, effort))
+        except Exception as e:  # noqa: BLE001 - going on is a saving: without it the phase starts again as it always did
+            _warn(f"could not continue worker {f['worker_id']}: {e}")
+            return False
+        if not w:
+            return False
+        f.pop("switched_from", None)                     # the same session on another account: its next limit may move it again
+        f.update(status=WORKING, worker_id=w["id"], worker_name=w.get("name", ""), continued=w["id"])
+        self._tag(w, f, phase)
+        self._log(f, "worker continued", f["stage"], w.get("name", ""))
+        return True
+
+    def _start_again(self, fs: list, f: dict) -> bool:
+        """The phase (or the check) that was running: in the same session when it can go on, else from the start with the same
+        instructions."""
+        f.pop("api_wait", None)
+        f.pop("api_error", None)
+        try:
+            if self._continue(f):
+                return True
+            if self._checking(f):
+                self._start_subcheck(fs, f, self._checking(f))
+            else:
+                self._start(fs, f, self._pending_feedback(f))
+            return True
+        except Exception as e:  # noqa: BLE001 - one request that cannot start must not lose what was done for the others
+            f["status"] = FAILED
+            self._log(f, "resume failed", f["stage"], str(e))
+            return False
+
+    # ---- several Claude accounts: a phase stopped by one account's limit goes on in another ----
+    def switch_accounts(self, only_reserve: bool = False) -> list:
+        """Restart, on another account, the phases that a usage limit or an expired login stopped, and those still running on an account
+        whose rest of the week is kept for the user. The old session must have ended
+        first: it would wake up at its reset and write to the same files. A publication or promotion is never repeated by itself: it
+        waits. Finding a free account and ending the session take seconds, so they run without the lock; what was seen is checked again
+        with it. `only_reserve`: just the last kind. Returns the ids restarted."""
+        if not self._accounts:
+            return []
+        with self._lock:
+            fs = self._load()
+            stopped = [(f["id"], f["worker_id"], why) for f in fs if (why := self._stopped_by_account(f)) and (why == "reserve" or not only_reserve)]
+            leaving = {wid for _, wid, why in stopped if why == "reserve"}
+            for f in fs:
+                if f.get("worker_id") in leaving:
+                    f["leaving"] = f["worker_id"]                  # remembered: if its end is not confirmed now, it is moved later
+            if leaving:
+                self._save(fs)
+        restarted = []
+        for fid, wid, why in stopped:
+            name = self._accounts.leave(wid) if why == "reserve" else self._accounts.other(wid)
+            if name and self._accounts.end(wid) and self._go_on_in(fid, wid, name):
+                restarted.append(fid)
+        return restarted
+
+    def _stopped_by_account(self, f: dict) -> str:
+        """"limit" or "login" when the request's worker stopped for that and its phase may go on in another account, "reserve" when it
+        works on an account it has to leave (or the Chief was already ending it for that: `leaving`), else ""."""
+        wid = f.get("worker_id", "")
+        if not wid or f["status"] not in (WORKING, FAILED) or f.get("queued") or f.get("switched_from") == wid or self._just_continued(f):
+            return ""
+        why = "limit" if f.get("paused") and self._limit and self._limit(wid) else \
+            "login" if (f["status"] == WORKING or (f.get("api_error") or {}).get("worker") == wid) and self._accounts.lost_login(wid) else \
+            "reserve" if not self._has_result(f) and (f.get("leaving") == wid or self._must_leave(f, wid)) else ""
+        if not why or (why == "login" and f.get("login_restarts", 0) >= MAX_LIMIT_RESUMES):
+            return ""
+        risky = (self._stage_step(f) or {}).get("mode") in pipelines.RISKY_MODES and not self._checking(f)
+        return "" if risky else why
+
+    def _must_leave(self, f: dict, wid: str) -> bool:
+        """Does this worker use an account that is now kept for the user? One waiting for an answer uses nothing: it stays until it works."""
+        leave = getattr(self._accounts, "leave", None)
+        return bool(leave and f["status"] == WORKING and not f.get("paused") and not f.get("api_wait")
+                    and (self._is_busy(wid) or self._background(wid)) and not self._asking(wid) and leave(wid))
+
+    def _go_on_in(self, fid: str, wid: str, name: str) -> bool:
+        with self._lock:
+            fs = self._load()
+            f = next((x for x in fs if x["id"] == fid), None)
+            why = self._stopped_by_account(f) if f and f.get("worker_id") == wid else ""
+            if not why:                                            # approved, cancelled or restarted meanwhile
+                return False
+            f.pop("paused", None)
+            f.pop("leaving", None)
+            f["switched_from"] = wid                               # one attempt per worker: a launch that fails is not repeated every tick
+            if why == "login":
+                f["login_restarts"] = f.get("login_restarts", 0) + 1
+            self._log(f, "switched account", f["stage"], name + {"login": ": the login had expired", "reserve": ": the rest of the week is kept for you"}.get(why, ""))
+            self._save(fs)
+            done = self._start_again(fs, f)
+            self._save(fs)
+            return done
 
     def _give_up_after_limits(self, f: dict) -> None:
         """The phase was restarted MAX_LIMIT_RESUMES times after usage limits: it fails, with the reason, and the session left at
@@ -678,11 +821,17 @@ class Features(CheckFlow, ScopeFlow):
     def _settle(self, f: dict) -> str:
         """The phase's real state: artifact written and worker stopped = waiting for a decision."""
         wid = f["worker_id"]
-        name = SUBCHECKS[self._checking(f)]["artifact"] if self._checking(f) else ARTIFACT[f["stage"]]
-        has = (self._dir(f["id"]) / name).is_file()
-        if has and not self._is_busy(wid):
+        if self._has_result(f) and not self._is_busy(wid):
             return AWAITING
         return WORKING if self._is_active(wid) else FAILED
+
+    def _has_result(self, f: dict) -> bool:
+        """Has the file of the phase (or of the check that is running) been written? A step with a `result` of its own ends with that
+        file, or with a question for the user; its report alone says nothing."""
+        if self._delivers(f):
+            return (self._dir(f["id"]) / self._delivers(f)).is_file() or self._asks(f["id"])
+        name = SUBCHECKS[self._checking(f)]["artifact"] if self._checking(f) else ARTIFACT[f["stage"]]
+        return (self._dir(f["id"]) / name).is_file()
 
     def _recent(self, f: dict) -> bool:
         if not self._grace or not f["history"]:
@@ -726,21 +875,23 @@ class Features(CheckFlow, ScopeFlow):
         return out
 
     def _settle_qa(self, f: dict) -> bool:
-        """Moves a question whose worker has stopped to answered (the answer file exists) or failed (it does not)."""
+        """Moves a question whose worker has stopped to answered (the answer file exists) or failed (it does not); one that stopped at
+        a temporary API error waits to be asked again (`retry_api_errors`)."""
         changed = False
         for e in f.get("qa", []):
-            if e["status"] != "working":
+            if e["status"] != "working" or not self._live_known():
                 continue
-            wid = e["worker_id"]
-            if self._answer_file(f["id"], e["n"]).is_file() and not self._is_busy(wid):
+            wid, waited = e["worker_id"], e.get("api_wait")
+            if self._is_busy(wid):
+                e.pop("api_wait", None)
+            elif self._answer_file(f["id"], e["n"]).is_file():
                 e["status"] = "answered"
+                e.pop("api_wait", None)
                 self._release(wid)
-            elif not self._is_busy(wid) and not self._grace_left(e["at"]):
+            elif not self._grace_left(e.get("launched") or e["at"]) and not self._note_question_error(e):
                 e["status"] = "failed"          # stopped, idle or waiting for input, and no answer: it will not come
                 self._release(wid)
-            else:
-                continue
-            changed = True
+            changed = changed or e["status"] != "working" or e.get("api_wait") != waited
         return changed
 
     def _grace_left(self, at: str) -> bool:
@@ -779,18 +930,22 @@ class Features(CheckFlow, ScopeFlow):
             if any(e["status"] == "working" for e in f.get("qa", [])):
                 raise FeatureError("the previous question is still being answered")
             n = max((e["n"] for e in f.get("qa", [])), default=0) + 1
-            d = self._dir(fid)
-            (d / QA_DIR).mkdir(parents=True, exist_ok=True)
             try:
-                w = self._spawn(f, "qa", self._qa_task(f, n, question), [str(d)], f"{_slug(f['title'])[:24].strip('-')}-q{n}")
+                w = self._launch_question(f, n, question)
             except Exception as e:
                 raise FeatureError(f"could not launch the worker: {e}") from e
-            self._tag(w, f, "qa")
             entry = {"n": n, "q": question, "at": _now(), "worker_id": w["id"], "worker_name": w.get("name", ""),
                      "status": "working"}
             f.setdefault("qa", []).append(entry)
             self._save(fs)
             return entry
+
+    def _launch_question(self, f: dict, n: int, question: str) -> dict:
+        d = self._dir(f["id"])
+        (d / QA_DIR).mkdir(parents=True, exist_ok=True)
+        w = self._spawn(f, "qa", self._qa_task(f, n, question), [str(d)], f"{_slug(f['title'])[:24].strip('-')}-q{n}")
+        self._tag(w, f, "qa")
+        return w
 
     # ---- actions ----
     def create(self, project: str, title: str, desc: str, model, lang: str = "en", kind: str = "feature",
@@ -799,6 +954,8 @@ class Features(CheckFlow, ScopeFlow):
         `parent`: the id of the request this one follows (a part split from a plan, the fix an analysis asked for).
         `pipeline`: the id of one of the user's own pipelines; the request then has that pipeline's type, whatever `kind` says.
         `phase_models`: {phase: model} the user chose for this request; it wins over every default for those phases."""
+        if kind in pipelines.HIDDEN:
+            raise FeatureError("a diagram is asked for on the project's page")
         custom = self._user_pipeline(pipeline) if pipeline else None
         title, desc, kind = self._validate_request_fields(project, title, desc, model, lang, custom.data["kind"] if custom else kind)
         steps = custom.steps if custom else pipelines.load(pipelines.builtin_dir() / f"{kind}.json", builtin=True).steps
@@ -896,6 +1053,9 @@ class Features(CheckFlow, ScopeFlow):
             fs = self._load()
             f = self._get(fs, fid)
             self._need(f, AWAITING)
+            if self._recheck(f):
+                self._save(fs)
+                raise FeatureError(CHECKED_AGAIN)
             if self._take_additions(f):
                 self._log(f, "scope added", f["stage"], "carried in the description")
             self._approve(fs, f, by_user=True)
@@ -911,6 +1071,9 @@ class Features(CheckFlow, ScopeFlow):
             decision = self._split_decision(f)
             if decision["action"] == "fan_out":
                 parts = self._split_parts(fs, f, decision["split"])
+        if self._delivers(f):                         # kept before the request closes: one that could not be kept stays open
+            self._keep_document(f)
+            self._log(f, "diagram kept", f["stage"])
         if by_user:
             self._log(f, "approved", f["stage"])
         self._publish(f, f["stage"])
@@ -948,7 +1111,7 @@ class Features(CheckFlow, ScopeFlow):
         """The click on «Approve» authorises what the report says: the step's named gates must accept it."""
         gate = (step or {}).get("report_gate")
         d = self._dir(f["id"])
-        ctx = gates.GateCtx(d, (d / "work").is_dir())
+        ctx = gates.GateCtx(d, (d / "work").is_dir(), self._checked(f))
         for g in ([gate] if isinstance(gate, dict) else (gate or [])):
             res = gates.run(g["use"], g.get("args", {}), ctx)
             if res.code != "ok":
@@ -1021,20 +1184,25 @@ class Features(CheckFlow, ScopeFlow):
     def _request_changes(self, fs: list, f: dict, comment: str, note: str) -> None:
         """Relaunch the phase a request waits on with `comment`; its check's automatic rounds start again."""
         f.pop("commit", None)
+        refused = self._refused_words(f)
+        self._drop_document(f)
         self._log(f, "changes requested", f["stage"], note)
         check = self._step_by_phase(f, SUBCHECK_OF.get(f["stage"], ""))
         if check:
             for v in ("blocked", "unknown", "clean"):
                 self._rounds(f).pop(f"{check['id']}:{v}", None)
             self._mirror(f)
-        self._start(fs, f, comment)
+        self._start(fs, f, "\n\n".join(x for x in (comment, refused) if x))
 
     def retry(self, fid: str) -> dict:
         with self._lock:
             fs = self._load()
             f = self._get(fs, fid)
             self._need(f, FAILED)
+            self._close_unsafe(f)
+            self._forget_api_error(f)
             f.pop("limit_resumes", None)                            # the user's own restart: automatic restarts may run again
+            f.pop("login_restarts", None)
             f.pop("limit_gave_up", None)
             if self._checking(f):
                 self._start_subcheck(fs, f, self._checking(f))
@@ -1075,11 +1243,14 @@ class Features(CheckFlow, ScopeFlow):
             f["status"] = CANCELLED
             f.pop("held", None)
             f.pop("queued", None)
+            f.pop("api_wait", None)
             f["closed"] = self._closed()
+            self._drop_document(f)
             self._log(f, "cancelled", f["stage"])
             for e in f.get("qa", []):             # a question still being answered stops with its request
                 if e["status"] == "working":
                     e["status"] = "failed"
+                    e.pop("api_wait", None)
                     self._release(e["worker_id"])
             self._save(fs)
             self._release(f["worker_id"])
@@ -1145,6 +1316,7 @@ class Features(CheckFlow, ScopeFlow):
                 if before["phase_models"] is None:
                     f.pop("phase_models", None)
                 raise
+            self._forget_api_error(f)
             self._save(fs)
             return f
 
@@ -1186,6 +1358,7 @@ class Features(CheckFlow, ScopeFlow):
                 raise FeatureError("only a finished or cancelled request can be cleaned up")
             if not self._cleaner or not f.get("path"):
                 raise FeatureError("this request's project folder is not known: remove the worktree by hand")
+            self._drop_junction(f)
             ok, info = self._cleaner(f["path"], self._dir(fid) / "work", f"feat/{fid}", bool(force))
             self._log(f, "cleaned up" if ok else "clean-up failed", f["stage"], info)
             self._save(fs)
@@ -1193,68 +1366,37 @@ class Features(CheckFlow, ScopeFlow):
                 raise FeatureError(info)
             return f
 
-    # ---- integrate: merge the branch, push, clean up, after the user's confirmation of the exact plan ----
-    def integrate_plan(self, fid: str) -> dict:
-        """What «Integrate» would do for a finished request (reads only; nothing is changed)."""
-        with self._lock:
-            f = self._integrable(self._get(self._load(), fid))
-            return self._integrator(f["path"], self._dir(fid) / "work", f"feat/{fid}", None)
-
-    def integrate(self, fid: str, expect: dict) -> dict:
-        """The user confirmed the plan they were shown (`expect` is that plan's state): do it. Raises FeatureError with the reason
-        when it could not; the history records both outcomes."""
-        with self._lock:
-            fs = self._load()
-            f = self._integrable(self._get(fs, fid))
-            res = self._integrator(f["path"], self._dir(fid) / "work", f"feat/{fid}", expect)
-            if res["ok"]:
-                self._log(f, "integrated", f["stage"], "; ".join(res["steps"]))
-                f["landing"] = landing.INSTALL if self._installable(f["path"]) else landing.CLOSED
-                f["landed_at"] = time.time()
-                f.pop("push_failed", None)
-            else:
-                if res.get("push_failed"):
-                    f["push_failed"] = True        # merged here, not on the remote: the push can be retried
-                done = ("; ".join(res["steps"]) + "; ") if res["steps"] else ""
-                self._log(f, "integration failed", f["stage"], done + res["error"])
-            self._save(fs)
-            if not res["ok"]:
-                raise FeatureError(res["error"])
-            return f
-
-    def _integrable(self, f: dict) -> dict:
-        if f["status"] != DONE:
-            raise FeatureError("only a finished request can be integrated")
-        if not self._integrator or not f.get("path"):
-            raise FeatureError("this request's project folder is not known")
-        if not any(h["event"] == "committed" for h in f["history"]):
-            raise FeatureError("the pipeline did not commit this request: there is nothing to integrate")
-        return f
-
     # ---- landing: the card stays until its work is integrated and installed, or the user ends it there (scripts/landing.py) ----
-    def skip_landing(self, fid: str, step: str) -> dict:
-        """The user ends a finished request without its missing step. Nothing is removed from the project's repo."""
+    def skip_landing(self, fid: str, step: str, outcome: str = "") -> dict:
+        """The user ends a finished request without its missing step. Nothing is removed from the project's repo. `outcome`: how the
+        verification of its install went (`landing.outcome`), for the history."""
         with self._lock:
             fs = self._load()
             f = self._get(fs, fid)
             waiting = landing.INSTALL if f.get("landing") == landing.INSTALL else landing.INTEGRATE
             if not landing.candidate(f) or step != waiting:
                 raise FeatureError("this request is not waiting for that step: reload the page")
+            self._drop_junction(f)
             f["landing"] = landing.CLOSED
-            self._log(f, "finished without installing" if step == landing.INSTALL else "finished without integrating", f["stage"])
+            ended = landing.OUTCOMES.get(outcome, "finished without installing") if step == landing.INSTALL else "finished without integrating"
+            self._log(f, ended, f["stage"])
             self._save(fs)
             return f
 
-    def installed(self, path: str, started: float) -> int:
+    def installed(self, path: str, started: float, verified: bool | str | None = None, services=()) -> int:
         """The project in `path` was installed by an install that began at `started`: close every request integrated before it.
-        One integrated later is not in what was installed, so it keeps waiting. Returns how many were closed."""
+        One integrated later is not in what was installed, so it keeps waiting. `verified`: did the service
+        answer afterwards (None: not known; "default": only the default verification, `services` stayed up), for the history.
+        Returns how many were closed."""
         where = _folder_key(path)
         with self._lock:
             fs = self._load()
             hit = [f for f in fs if f.get("landing") == landing.INSTALL and _folder_key(f.get("path")) == where and f.get("landed_at", 0) <= started]
             for f in hit:
                 f["landing"] = landing.CLOSED
-                self._log(f, "installed", f["stage"])
+                event = {None: "installed", True: "installed, verified", False: "installed, not verified",
+                         "default": "installed, services running (default verification); it does not prove that the application answers"}
+                self._log(f, event[verified], f["stage"], ", ".join(services))
             if hit:
                 self._save(fs)
             return len(hit)
@@ -1303,10 +1445,11 @@ class Features(CheckFlow, ScopeFlow):
         return n
 
     # ---- internals ----
-    @staticmethod
-    def _need(f: dict, status: str) -> None:
+    def _need(self, f: dict, status: str) -> None:
         if f.get("held") and status == AWAITING:
             raise FeatureError(held_reason(f))
+        if status == AWAITING and self.verifying(f):
+            raise FeatureError(CHECKING)
         if f["status"] != status:
             raise FeatureError(f"current state «{f['status']}»; this action needs «{status}»")
 
@@ -1319,17 +1462,8 @@ class Features(CheckFlow, ScopeFlow):
         d = self._dir(f["id"])
         d.mkdir(parents=True, exist_ok=True)
         stage = f["stage"]
-        routed = self._route_for(f, stage)[0] if (self._slots or self._resolve) else None   # only a host with model profiles
-        model, skipped = self._resolve_model(f, routed)
-        if model is False:                       # every profile of its chain is down and Anthropic is not a fallback: it waits
-            if not f.get("queued"):
-                self._log(f, "model unavailable", stage, f"{', '.join(skipped)} unavailable → waiting")
-            self._wait_for(f, stage, routed, feedback, routed)
-            return
-        if skipped:
-            self._log(f, "model unavailable", stage, f"{', '.join(skipped)} unavailable → {model or 'Anthropic'}")
-        if self._slot_taken(fs, f, model):
-            self._wait_for(f, stage, model, feedback, routed)
+        ready, model = self._model_or_wait(fs, f, stage, feedback)
+        if not ready:
             return
         old = d / ARTIFACT[stage]
         moved = None
@@ -1350,15 +1484,19 @@ class Features(CheckFlow, ScopeFlow):
                 n += 1
             moved_q = d / f"questions.{stage}.v{n}.json"
             old_q.replace(moved_q)
+        put_back = self._put_aside(f)
         try:
-            w = self._spawn(f, stage, self._task(f, feedback), [str(d)], f"{_slug(f['title'])[:30].strip('-')}-{stage}",
-                            model=model if (self._slots or self._resolve) else _ROUTE)
+            w = self._spawn(f, stage, self._task(f, self._with_refusal(f, feedback)), [str(d)], f"{_slug(f['title'])[:30].strip('-')}-{stage}",
+                            model=model)
         except Exception as e:
+            put_back()
             if moved_q:
                 moved_q.replace(old_q)
             if moved:
                 moved.replace(old)
             raise FeatureError(f"could not launch the worker: {e}") from e
+        if self._delivers(f):                           # it was told why; from now on the file is about its own tries
+            (d / REFUSAL).unlink(missing_ok=True)
         self._tag(w, f, stage)
         f.pop("queued", None)
         previous = f["worker_id"]
@@ -1375,18 +1513,40 @@ class Features(CheckFlow, ScopeFlow):
         """When and in which work session a request was closed (finished or cancelled)."""
         return {"at": _now(), "session": self._session_id()}
 
-    def _route_for(self, f: dict, phase: str) -> tuple:
+    def _route_for(self, f: dict, phase: str, cfg=None) -> tuple:
         """(model, effort) the routing gives one phase of a request (by default the request's own model and Claude Code's
-        default effort, which is what every phase used before)."""
+        default effort, which is what every phase used before). `cfg`: a configuration to ask about instead of the one in effect."""
+        given = {} if cfg is None else {"cfg": cfg}
         step = None if phase == "qa" else self._step_by_phase(f, phase)
         if self._route_step and step:
-            model, effort = self._route_step(step, f["model"] or "", f.get("kind", "feature"))
+            model, effort = self._route_step(step, f["model"] or "", f.get("kind", "feature"), **given)
         else:
-            model, effort = self._route(phase, f["model"] or "") if self._route else (f["model"] or None, None)
-        chosen = (f.get("phase_models") or {}).get(phase) if phase != "qa" else None
-        return (chosen or model), effort                 # the user's choice on this request wins over every default
+            model, effort = self._route(phase, f["model"] or "", **given) if self._route else (f["model"] or None, None)
+        # The user's choice on this request wins over every default; «Ask the worker» follows the one for the current phase.
+        chosen = (f.get("phase_models") or {}).get(f.get("stage") if phase == "qa" else phase)
+        return (chosen or model), effort
 
     # ---- a model with few slots (a local model profile): its phases wait for a free one ----
+    def _model_or_wait(self, fs: list, f: dict, phase: str, feedback: str) -> tuple:
+        """(True, the model `phase` starts on now), or (False, None) when it was left waiting: every server of its chain is off and
+        Anthropic is not a fallback, or its model has no free slot. `phase`: a main phase, or a validation (SUBCHECKS)."""
+        if not (self._slots or self._resolve):       # a host without model profiles: `_spawn` routes it, nothing ever waits
+            return True, _ROUTE
+        at = _shown_stage(phase)
+        routed = self._route_for(f, phase)[0]
+        model, skipped = self._resolve_model(f, routed)
+        if model is False:                       # every profile of its chain is down and Anthropic is not a fallback: it waits
+            if not f.get("queued"):
+                self._log(f, "model unavailable", at, f"{', '.join(skipped)} unavailable → waiting")
+            self._wait_for(f, phase, routed, feedback, routed, down=skipped)
+            return False, None
+        if skipped:
+            self._log(f, "model unavailable", at, f"{', '.join(skipped)} unavailable → {model or 'Anthropic'}")
+        if self._slot_taken(fs, f, model):
+            self._wait_for(f, phase, model, feedback, routed)
+            return False, None
+        return True, model
+
     def _slot_taken(self, fs: list, f: dict, model) -> bool:
         cap = self._slots(model) if self._slots and model else None
         if not cap:
@@ -1396,30 +1556,118 @@ class Features(CheckFlow, ScopeFlow):
                and _queue_key(g["queued"]) < mine for g in fs):
             return True                                                    # first come, first served
         busy = sum(1 for g in fs if g is not f and g["status"] == WORKING and not g.get("queued") and not g.get("paused")
-                   and g.get("profile") == model)          # a request sitting at a usage limit uses nothing
+                   and not g.get("api_wait") and g.get("profile") == model)   # one stopped by a limit or an API error uses nothing
         return busy >= cap
 
-    def _resolve_model(self, f: dict, model) -> tuple:
+    def _resolve_model(self, f: dict, model, cfg=None, up=None) -> tuple:
         """(model to launch, profiles skipped because their server is down). A profile whose chain is all down falls back to
         Anthropic: the request's own model (resolved too, so a request on a down profile gets Claude Code's default). False: no
-        model can take it now (the resolver allows no fallback to Anthropic); the phase waits."""
+        model can take it now (the resolver allows no fallback to Anthropic); the phase waits. `cfg` and `up` (what says whether a
+        profile is on) are for forecasts, see `queue_effect`."""
         if not (self._resolve and model):
             return model, []
-        target, skipped = self._resolve(model)
+        given = {k: v for k, v in (("cfg", cfg), ("up", up)) if v is not None}
+        target, skipped = self._resolve(model, **given)
         if target is False:
             return False, skipped
         if target == "":
-            target = (self._resolve(f["model"])[0] if f.get("model") else None) or None
+            target = (self._resolve(f["model"], **given)[0] if f.get("model") else None) or None
         return target, skipped
 
-    def _wait_for(self, f: dict, stage: str, model: str, feedback: str, routed=None) -> None:
-        """The phase waits for a free slot of `model`; the ticker (start_queued) starts it. Nothing is launched or moved."""
+    # ---- what a change of the configuration would do to the phases that are waiting ----
+    @contextmanager
+    def holding(self):
+        """Keep every request as it is while something is decided about them (e.g. saving the routing). The configuration's file lock
+        is always taken inside this one, never the other way round."""
+        with self._lock:
+            yield
+
+    def _destination(self, f: dict, stage: str, cfg: dict, up) -> tuple:
+        """(routed model, where it ends up, profile with no known state) for a waiting phase under `cfg`. With a profile in the third
+        place the second means nothing: `_resolve_model` cannot tell «not known» from Claude Code's own model (both None)."""
+        unchecked = []
+
+        def ask(name):
+            answer = up(name)
+            if answer is None:
+                unchecked.append(name)
+            return answer
+        routed = self._route_for(f, stage, cfg)[0]
+        target, _ = self._resolve_model(f, routed, cfg, ask)
+        return routed, target, unchecked[0] if unchecked else ""
+
+    def queue_effect(self, before: dict, after: dict, up) -> list:
+        """The waiting phases that would end up somewhere else if the configuration changed from `before` to `after`: [{"id", "to",
+        "unknown"}]. `to`: a model, None (Claude Code's own) or False (it waits); with `unknown`, the profile whose state `up` does not
+        know. Only reads; each profile is asked about once, so both sides see the same servers."""
+        seen = {}
+
+        def snapshot(name):
+            if name not in seen:
+                seen[name] = up(name)
+            return seen[name]
+        switched = (before.get("anthropic_fallback") is False) != (after.get("anthropic_fallback") is False)
+        out = []
+        with self._lock:
+            for f in self._load():
+                if f["status"] != WORKING or not f.get("queued"):
+                    continue
+                stage = f["queued"].get("stage", f["stage"])
+                was, old, old_unknown = self._destination(f, stage, before, snapshot)
+                now, new, unknown = self._destination(f, stage, after, snapshot)
+                # without a known state the destination cannot be compared: it counts when this change touches the phase
+                moves = (was != now or switched) if (old_unknown or unknown) else old != new
+                if moves:
+                    out.append({"id": f["id"], "to": unknown or new, "unknown": bool(unknown)})
+        return out
+
+    # ---- who needs a model profile (before it is changed or removed in Settings) ----
+    def profile_uses(self, name: str) -> list:
+        """The open requests that name the profile, held parts and failed ones included: [{"id", "title"}]."""
+        out = []
+        with self._lock:
+            for f in self._load():
+                if f["status"] in (DONE, CANCELLED):
+                    continue
+                q = f.get("queued") or {}
+                named = [f.get("model"), f.get("profile"), q.get("model"), q.get("routed"), *(f.get("phase_models") or {}).values(),
+                         *(step.get("model") for step in self._pipe(f)[0].steps)]
+                if name in named:
+                    out.append({"id": f["id"], "title": f["title"]})
+        return out
+
+    def waiting_on(self, name: str) -> list:
+        """The waiting phases whose way to a model passes by the profile `name`, so a change of its `fallback` may move them:
+        [{"id", "title"}]. The launch's own routing is followed with every server taken as off; none is asked."""
+        out = []
+        with self._lock:
+            for f in self._load():
+                if f["status"] != WORKING or not f.get("queued"):
+                    continue
+                passed = []
+
+                def off(profile, passed=passed):
+                    passed.append(profile)
+                    return False
+                self._destination(f, f["queued"].get("stage", f["stage"]), None, off)
+                if name in passed:
+                    out.append({"id": f["id"], "title": f["title"]})
+        return out
+
+    def _wait_for(self, f: dict, stage: str, model: str, feedback: str, routed=None, down=None) -> None:
+        """The phase waits for a free slot of `model`, or (`down`: the profiles that did not answer) for one of its servers to come
+        back; the ticker (start_queued) starts it. Nothing is launched or moved."""
         if not (f.get("queued") or {}).get("model") == model:
-            self._log(f, f"waiting for {model}", stage)
+            self._log(f, f"waiting for {model}", _shown_stage(stage))
         old = f.get("queued") or {}
         f["queued"] = {"stage": stage, "model": model, "routed": routed or model, "feedback": feedback,
                        "since": old.get("since") or _now(), "seq": old.get("seq") or next(_QUEUE_SEQ)}
-        f["feedback"] = {"stage": stage, "text": feedback}     # «Try again» repeats it even if the wait ends in a failure
+        if down:
+            f["queued"]["down"] = list(down)               # the card says the servers are off, not that no slot is free
+        if stage in SUBCHECKS:
+            self._sv(f, stage)["checking"] = True              # it is the validation that waits: the feedback stays the phase's own
+        else:
+            f["feedback"] = {"stage": stage, "text": feedback}     # «Try again» repeats it even if the wait ends in a failure
         f["status"] = WORKING
         f.pop("profile", None)
         if f.get("worker_id"):                     # the previous phase's session: it has nothing left to do while this waits
@@ -1441,20 +1689,40 @@ class Features(CheckFlow, ScopeFlow):
                     dirty = True
                     continue
                 q = f["queued"]
-                target = self._resolve_model(f, q.get("routed") or q.get("model"))[0]   # its server may have gone down meanwhile
+                routed = self._route_for(f, q.get("stage", f["stage"]))[0]  # routed again: the user may have changed its model
+                if routed != q.get("routed"):
+                    q["routed"] = routed
+                    dirty = True
+                target, skipped = self._resolve_model(f, routed)   # and resolved again: its server may have gone down meanwhile
                 if target is False:                   # still no server of its chain answers: it keeps its place and waits
+                    if q.get("down") != skipped:
+                        q["down"] = list(skipped)
+                        dirty = True
                     continue
+                if not self._can_launch(target):      # only an account kept for the user is left: it waits
+                    continue
+                if q.pop("down", None) is not None:   # a server of its chain answers again: now it only waits for a slot
+                    dirty = True
                 if self._slot_taken(fs, f, target):
                     if target != q.get("model"):          # it now waits for another model (its server went off, or came back)
-                        self._log(f, f"waiting for {target}", q.get("stage", f["stage"]))
+                        self._log(f, f"waiting for {target}", f["stage"])
                         q["model"] = target
                         dirty = True
                     continue
                 dirty = True
+                check = q.get("stage") if q.get("stage") in SUBCHECKS else None
                 try:
-                    self._start(fs, f, q.get("feedback") or "")
+                    if check:
+                        self._start_subcheck(fs, f, check)
+                    else:
+                        self._start(fs, f, q.get("feedback") or "")
                 except FeatureError as e:
                     f.pop("queued", None)
+                    if check:                             # the phase is finished: it waits for the user, without validation
+                        self._sv(f, check)["checking"] = False
+                        f["status"] = AWAITING
+                        self._log(f, SUBCHECKS[check]["failed"], f["stage"], str(e))
+                        continue
                     f["status"] = FAILED
                     self._log(f, "could not start after waiting", f["stage"], str(e))
                     continue
@@ -1464,15 +1732,9 @@ class Features(CheckFlow, ScopeFlow):
                 self._save(fs)
         return started
 
-    def _spawn(self, f: dict, phase: str, task: str, extra_dirs: list, label: str, model=_ROUTE) -> dict:
-        """Launch the worker for one phase of a request with the model and effort the routing gives that phase. `model`: the one
-        the caller already resolved; by default the phase is routed and resolved here («Ask the worker»)."""
+    def _launch_rules(self, f: dict, phase: str, effort) -> dict:
+        """The effort and the permission rules one phase of a request is launched with."""
         step = None if phase == "qa" else self._step_by_phase(f, phase)
-        routed, effort = self._route_for(f, phase)
-        if model is _ROUTE:
-            model, skipped = self._resolve_model(f, routed)
-            if model is False:
-                raise RuntimeError(f"{', '.join(skipped)} unavailable and Anthropic is not a fallback: try again later")
         extra = {"effort": effort} if effort else {}
         kind = f.get("kind", "feature")
         if self._tools_for_step and step:
@@ -1483,8 +1745,25 @@ class Features(CheckFlow, ScopeFlow):
             extra["allow"] = list(allow)
         if deny:
             extra["deny"] = list(deny)
+        return extra
+
+    def _spawn(self, f: dict, phase: str, task: str, extra_dirs: list, label: str, model=_ROUTE) -> dict:
+        """Launch the worker for one phase of a request with the model and effort the routing gives that phase. `model`: the one
+        the caller already resolved; by default the phase is routed and resolved here («Ask the worker»)."""
+        routed, effort = self._route_for(f, phase)
+        if model is _ROUTE:
+            model, skipped = self._resolve_model(f, routed)
+            if model is False:
+                raise RuntimeError(f"{', '.join(skipped)} unavailable and Anthropic is not a fallback: try again later")
+        step = None if phase == "qa" else self._step_by_phase(f, phase)
+        place = {}
+        if (step or {}).get("workdir") == "request":       # it starts there, and needs no other folder
+            extra_dirs, place = [], {"cwd": str(self._dir(f["id"]))}
+        rules = self._launch_rules(f, phase, effort)
+        if model and self._is_profile(model):              # what it may run depends on the step it is for
+            rules = {**rules, "step": f"{f.get('kind', 'feature')}:{phase}"}
         try:
-            w = self._launch(f["project"], task, model or None, extra_dirs, label=label, **extra)
+            w = self._launch(f["project"], task, model or None, extra_dirs, label=label, **place, **rules)
         except SystemExit as e:           # a launcher must never end the server's thread: it is a failed launch like any other
             raise RuntimeError(str(e) or "the launcher exited") from e
         if phase != "qa":                     # the request's own worker (any start path) holds the profile's slot, or none
@@ -1559,7 +1838,7 @@ class Features(CheckFlow, ScopeFlow):
         text = prompt_refs.render(ref, self._lang(f), {
             "title": f["title"], "fid": f["id"], "project": f["project"], "desc": f["desc"], "dir": self._dir(f["id"]),
             "rev": f["rev"].get(f["stage"], 0), "feedback": feedback, "note_lang": self._note_lang, "has_vault": self._has_vault,
-            "part": bool(f.get("part")), "base": f.get("base", "")})
+            "part": bool(f.get("part")), "base": f.get("base", ""), "document": f.get("document"), "command": self._document_command()})
         if (f.get("scope") or {}).get("checking"):
             text += self._prompts(f).SCOPE_BLOCK.format(dir=self._dir(f["id"]))
         return text

@@ -37,13 +37,14 @@ class SanitizeError(Exception):
 
 class Sanitizer:
     def __init__(self, vault, state_path, stage_root, launch, worker_state, commit, release, schema, curator=None, config=None,
-                 now=time.time, limit=None, collect=projectfacts.collect, drafts=None, note_lang="English", known_paths=None):
+                 now=time.time, limit=None, collect=projectfacts.collect, drafts=None, note_lang="English", known_paths=None, free=None):
         """launch(prompt, add_dir)->{id,name}; worker_state(id)->claude state or None; commit(path, msg)->(ok, info); release(id);
         curator()->{running, blocked, ...} (the curation's status: the two never work on the vault together); config()->the user's
         `sanitizer` settings; drafts()->(count, oldest age in seconds) of the inbox; limit(id)->a usage-limit notice or None."""
         self.vault, self.state_path, self.stage_root, self.schema = Path(vault), Path(state_path), Path(stage_root), schema
         self._launch, self._worker_state, self._commit, self._release = launch, worker_state, commit, release
         self._curator, self._config, self._now, self._limit, self._collect = curator, config, now, limit, collect
+        self._free = free or (lambda: False)     # free() -> can another Claude account work now? Then a limit is not waited for
         self._drafts, self._note_lang, self._known = drafts, note_lang, known_paths
         self._lock = threading.RLock()
 
@@ -154,7 +155,7 @@ class Sanitizer:
             return False, "the sanitizer is off"
         if s["run"]:
             return False, "a check is running"
-        if s["paused_until"] > self._now():
+        if s["paused_until"] > self._now() and not self._free():
             return False, "paused by a usage limit"
         if s["attempts"] >= MAX_ATTEMPTS:
             return False, f"stopped after {MAX_ATTEMPTS} consecutive failures: use «Check the vault now»"
@@ -387,6 +388,19 @@ class Sanitizer:
             self._save(s)
             return {"draft": path.name}
 
+    def _rebase(self, s: dict, applied: dict, text: str, new_hash: str) -> None:
+        """The Chief's own change to a note must not refuse the note's other open findings made on the same text: each one whose `old` still
+        occurs once in `text` moves to `new_hash`; the others are withdrawn and the note leaves the ledger, so the next check looks at it."""
+        out = []
+        for f in s["findings"]:
+            if f["status"] != "open" or f["note"] != applied["note"] or not f.get("replace") or f.get("base_hash") != applied["base_hash"]:
+                out.append(f)
+            elif text.count(f["replace"]["old"]) == 1:
+                out.append({**f, "base_hash": new_hash})
+            else:
+                s["ledger"].pop(f["note"], None)
+        s["findings"] = out
+
     def apply(self, fid: str) -> dict:
         """Apply a finding's exact replacement to the note: checkpoint commit, the change, a result commit, a line in wiki/log.md."""
         with self._lock:
@@ -407,12 +421,14 @@ class Sanitizer:
                 s["findings"] = [x for x in s["findings"] if x["id"] != fid]
                 self._save(s)
                 raise SanitizeError(str(e)) from e
+            text = vaultcheck.read_note(self.vault, f["note"])
             vaultcheck.log_entry(self.vault, "vault sanitizer: 1 note fixed", [f["note"]])
             ok, info = self._commit(self.vault, f"vault sanitizer: {f['note']} ({f['kind']})")
             f["status"] = "applied"
             if f["note"] in s["ledger"]:
                 s["ledger"][f["note"]]["hash"] = new_hash
             s["findings"] = [x for x in s["findings"] if x["id"] != fid]
+            self._rebase(s, f, text, new_hash)             # after the ledger's new hash: it may take the note out of the ledger
             self._save(s)
             return {"note": f["note"], "commit": info if ok else ""}
 

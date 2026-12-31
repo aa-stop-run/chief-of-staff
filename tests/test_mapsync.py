@@ -156,3 +156,16 @@ def test_a_usage_limit_pauses_without_counting_a_failure(env):
     env.m.tick()
     st = env.m.status()
     assert not st["running"] and st["attempts"] == 0 and "usage limit" in st["last"]["info"]
+
+
+def test_limit_pause_ends_when_another_account_is_free(env):
+    env.m._limit = lambda wid: {"resume_at": "2030-01-01T00:00:00"}
+    env.m.start(force=True)
+    env.t += 120
+    env.m.tick()
+    env.t += 4000
+    env.m.tick()
+    assert len(env.launched) == 1
+    env.m._free = lambda: True
+    env.m.tick()
+    assert len(env.launched) == 2

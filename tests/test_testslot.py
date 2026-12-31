@@ -1,11 +1,13 @@
 """Test slots (scripts/testslot.py): heavy test runs wait for a free slot and enough memory, and a slot is always released."""
 import json
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import chief  # noqa: E402
 import testslot  # noqa: E402
 
 
@@ -118,12 +120,62 @@ def test_the_guard_answer():
 
 
 # ---------------------------------------------------------------- wired into every worker launch
+ALFA = {"name": "Alfa", "path": "/w", "hub": "", "slug": "alfa"}
+
+
+def plugin_dirs(cmd):
+    opts = cmd[:cmd.index("--")]
+    return [opts[i + 1] for i, c in enumerate(opts) if c == "--plugin-dir"]
+
+
 def test_workers_get_the_rule_and_the_guard():
-    import chief
-    p = {"name": "Alfa", "path": "/w", "hub": "", "slug": "alfa"}
-    _, cmd, prompt = chief.build_command(p, "do x", "auto", "opus")
-    hook = json.loads(cmd[cmd.index("--settings") + 1])
-    assert hook["hooks"]["PreToolUse"][0]["hooks"][0]["command"].endswith(" guard") and cmd.index("--settings") < cmd.index("--")
+    _, cmd, prompt = chief.build_command(ALFA, "do x", "auto", "opus")
+    assert plugin_dirs(cmd) == [str(chief.STATE / "worker-plugin"), str(chief.STATE / "testslot-plugin")]
     assert "7. Heavy test runs" in prompt and "testslot.py" in prompt and "run -- bash -c" in prompt
-    _, cmd, _ = chief.build_command(p, "publish", "auto", None, allow=["Bash(git push -u:*)"])
-    assert "--settings" not in cmd                       # a phase with its own commands (publish, promote) is not guarded
+
+
+@pytest.mark.parametrize("model", [None, "opus", "qwen"])
+def test_a_phase_with_its_own_commands_is_not_guarded(monkeypatch, model):
+    """Publish, promote: they run the commands they were given."""
+    monkeypatch.setattr(chief, "model_profiles", lambda: {"qwen": {"settings": "/x/q.json", "local": True, "max_running": 1}})
+    _, cmd, _ = chief.build_command(ALFA, "publish", None, model, allow=["Bash(git push -u:*)"])
+    assert plugin_dirs(cmd) == [str(chief.STATE / "worker-plugin")]
+
+
+def test_invalid_allow_rules_do_not_switch_the_guard_off():
+    _, cmd, _ = chief.build_command(ALFA, "do x", "auto", "opus", allow=["rm -rf /", 7])
+    assert str(chief.STATE / "testslot-plugin") in plugin_dirs(cmd)
+
+
+def test_the_guard_plugin_command_really_refuses(tmp_path, monkeypatch):
+    monkeypatch.setattr(chief, "HOME", tmp_path / "with space")
+    monkeypatch.setattr(chief, "STATE", tmp_path / "with space" / "state")
+    d = chief.testslot_plugin()
+    assert d == chief.STATE / "testslot-plugin"
+    assert json.loads((d / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["name"] == "chief-testslot"
+    hooks = json.loads((d / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+    assert list(hooks) == ["PreToolUse"]
+    (entry,) = hooks["PreToolUse"]
+    command = entry["hooks"][0]["command"]
+    assert entry["matcher"] == "Bash" and command.endswith(" guard")
+
+    def ask(what):
+        r = subprocess.run(command, shell=True, input=json.dumps({"tool_input": {"command": what}}), capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0, r.stderr
+        return r.stdout.strip()
+    assert json.loads(ask("pytest"))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert ask("ls") == ""
+
+
+def test_the_guard_plugin_is_written_once_and_repaired():
+    d = chief.testslot_plugin()
+    files = [d / ".claude-plugin" / "plugin.json", d / "hooks" / "hooks.json"]
+    good, stamps = files[1].read_text(encoding="utf-8"), [f.stat().st_mtime_ns for f in files]
+    chief.testslot_plugin()
+    assert [f.stat().st_mtime_ns for f in files] == stamps
+    files[1].write_text("{}", encoding="utf-8")
+    chief.testslot_plugin()
+    assert files[1].read_text(encoding="utf-8") == good
+    files[1].unlink()
+    chief.testslot_plugin()
+    assert files[1].read_text(encoding="utf-8") == good

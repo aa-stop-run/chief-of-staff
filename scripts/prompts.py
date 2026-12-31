@@ -233,6 +233,12 @@ MEDIUM = ambiguity or risk; LOW = style.
 If there are no findings write "None."
 End with [DONE]."""
 
+RESUMED = ("You were stopped in the middle of this task by a usage limit (or an expired login) and can go on now. Continue the SAME task from "
+           "where you were: the instructions, files, rules and final message asked for at the start still hold. Do not start again and do not read "
+           "again what you already read. First look at what is already written or changed: the last action may have happened although you never saw "
+           "its result, so check before repeating it.")
+PLAN_RESERVATIONS = ("\n\nThe independent validation of the plan left these findings open, and the user approved the plan without having them "
+                     "fixed. Deal with each one while you implement, without going beyond the spec, or say in the report why not:\n{findings}")
 CONCEPT_RESERVATIONS = ("\n\nThe independent validation of the concept left these findings open, and the user approved the concept "
                         "without having them fixed. Address each one in your document (or record it as a risk or an open question):\n{findings}")
 FEEDBACK_CONCEPT = ("The independent concept validation (file {path}) blocked it. Read it and fix the concept: the CRITICAL and HIGH "

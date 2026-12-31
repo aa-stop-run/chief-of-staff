@@ -350,11 +350,62 @@ def test_all_down_without_anthropic_fallback_the_phase_waits_and_starts_when_one
     assert calls[-1] == ("one-build", "qwen-laptop") and _get(fs, a["id"])["profile"] == "qwen-laptop"
 
 
+def test_a_waiting_phase_says_which_servers_are_down_and_forgets_it_when_one_is_back(tmp_path):
+    """The card said «no slot is free yet» while both servers were off (seen on the server on 2026-12-23)."""
+    table = {"qwen": (False, ["qwen", "qwen-laptop"])}
+    fs, fake, calls = _world(tmp_path, table)
+    a = _to_build(fs, fake, tmp_path, "One")
+    assert a["queued"]["down"] == ["qwen", "qwen-laptop"]
+    table["qwen"] = ("qwen", [])                                     # back, but its slots are taken
+    fs._slots = lambda model: 0 if model == "qwen" else None
+    fs._slot_taken = lambda fs_, f, model: model == "qwen"
+    assert fs.start_queued() == []
+    assert "down" not in _get(fs, a["id"])["queued"]
+
+
+def test_a_phase_that_went_down_while_waiting_says_so(tmp_path):
+    table = {}
+    fs, fake, calls = _world(tmp_path, table, cap={"qwen": 1})
+    _to_build(fs, fake, tmp_path, "One")                             # holds qwen's slot
+    b = _to_build(fs, fake, tmp_path, "Two")
+    assert "down" not in b["queued"]
+    table["qwen"] = (False, ["qwen", "qwen-laptop"])
+    assert fs.start_queued() == []
+    assert _get(fs, b["id"])["queued"]["down"] == ["qwen", "qwen-laptop"]
+
+
 def test_a_request_on_a_down_profile_does_not_fall_back_to_anthropic(tmp_path):
     down = (False, ["qwen", "qwen-laptop"])
     fs, fake, calls = _world(tmp_path, {"qwen": down})
     f = fs.create("Alfa", "One", "x", "qwen", kind="maintenance")
     assert not calls and _get(fs, f["id"]).get("queued")            # its first phase waits too
+
+
+def test_ask_the_worker_follows_the_model_chosen_on_the_card_for_the_current_phase(tmp_path):
+    """Seen on the server: a request moved to opus refused «Ask the worker» because the `qa` routing still said qwen (down)."""
+    down = {"qwen": (False, ["qwen", "qwen-laptop"])}
+    calls, fake = [], Fake()
+
+    def launch(project, task, model, extra_dirs, label=None, **kw):
+        calls.append((label, model))
+        return fake.launch(project, task, model, extra_dirs, label=label)
+    fs = Features(tmp_path, launch, fake.is_active, route=lambda phase, m="": ("qwen" if phase == "qa" else (m or None), None),
+                  resolve=lambda m: down.get(m, (m, [])), slots={"qwen": 2}.get)
+    f = fs.create("Alfa", "One", "x", None, kind="maintenance", phase_models={"plan": "opus"})
+    fs.ask(f["id"], "What is it about?")
+    assert calls[-1][1] == "opus"
+
+
+def test_ask_the_worker_keeps_the_qa_routing_when_the_card_chose_nothing_for_the_phase(tmp_path):
+    calls, fake = [], Fake()
+
+    def launch(project, task, model, extra_dirs, label=None, **kw):
+        calls.append((label, model))
+        return fake.launch(project, task, model, extra_dirs, label=label)
+    fs = Features(tmp_path, launch, fake.is_active, route=lambda phase, m="": ("haiku" if phase == "qa" else (m or None), None))
+    f = fs.create("Alfa", "One", "x", None, kind="maintenance", phase_models={"build": "opus"})   # not its phase now
+    fs.ask(f["id"], "What is it about?")
+    assert calls[-1][1] == "haiku"
 
 
 def test_ask_the_worker_refuses_when_no_profile_is_up(tmp_path):
@@ -367,3 +418,79 @@ def test_ask_the_worker_refuses_when_no_profile_is_up(tmp_path):
     with pytest.raises(FeatureError, match="unavailable"):
         fs2.ask(f["id"], "What is it about?")
     assert len(calls) == n
+
+
+# ---------------------------------------------------------------- the same walk for a screen: only what the cache knows
+def _chain(set_, s):
+    set_({"qwen": {"settings": s, "health": HEALTH, "fallback": "qwen-laptop"},
+          "qwen-laptop": {"settings": s, "health": "http://laptop:8080/v1/models", "fallback": "sonnet"}, "always": {"settings": s}})
+
+
+def test_profile_cached_has_three_answers_and_never_probes(profiles, monkeypatch):
+    set_, s = profiles
+    _chain(set_, s)
+    monkeypatch.setattr(chief, "_probe", lambda *a, **k: pytest.fail("probed"))
+    now = time.time()
+    assert chief.profile_cached("always") is True and chief.profile_cached("qwen") is None
+    chief._HEALTH[HEALTH] = (now, False)
+    assert chief.profile_cached("qwen") is False
+    chief._HEALTH[HEALTH] = (now, True)
+    assert chief.profile_cached("qwen") is True
+    chief._HEALTH[HEALTH] = (now - chief.HEALTH_TTL_S - 1, True)
+    assert chief.profile_cached("qwen") is None                       # too old to be trusted
+
+
+def test_walk_chain_stops_at_the_first_server_nobody_has_asked(profiles):
+    set_, s = profiles
+    _chain(set_, s)
+    assert chief.walk_chain("qwen", {}, {"qwen": False}.get) == (None, ["qwen"], "qwen-laptop")
+    assert chief.walk_chain("qwen", {}, {"qwen": False, "qwen-laptop": True}.get) == ("qwen-laptop", ["qwen"], "")
+    assert chief.walk_chain("qwen", {}, lambda n: False) == ("sonnet", ["qwen", "qwen-laptop"], "")
+    assert chief.walk_chain("qwen", {"anthropic_fallback": False}, lambda n: False) == (False, ["qwen", "qwen-laptop"], "")
+    assert chief.walk_chain("opus", {}, lambda n: pytest.fail("asked")) == ("opus", [], "")
+
+
+def test_resolve_profile_takes_a_configuration_and_a_source_of_health(profiles):
+    set_, s = profiles
+    _chain(set_, s)
+    assert chief.resolve_profile("qwen", up=lambda n: None) == (None, [])
+    assert chief.resolve_profile("qwen", {"anthropic_fallback": False}, lambda n: False) == (False, ["qwen", "qwen-laptop"])
+    assert chief.resolve_profile("qwen", {}, lambda n: False) == ("sonnet", ["qwen", "qwen-laptop"])
+
+
+# ---------------------------------------------------------------- the code behind the yes or no
+@pytest.mark.parametrize("code,up", [(200, True), (302, True), (401, True), (404, True), (503, False)])
+def test_probe_code_and_up_agree(code, up):
+    import http.server
+    import threading
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(code)
+            self.send_header("Location", "http://127.0.0.1:1/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{srv.server_port}/"
+        assert chief._probe_code(url) == code and chief._probe(url) is up and chief.answer_is_up(code) is up
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_no_answer_has_no_code():
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    assert chief._probe_code(f"http://127.0.0.1:{port}/", 1) is None                  # bound, not listening: refused
+    s.listen(1)                                                                       # it takes the connection and never answers
+    began = __import__("time").monotonic()
+    assert chief._probe_code(f"http://127.0.0.1:{port}/", 0.3) is None and chief._probe(f"http://127.0.0.1:{port}/", 0.3) is False
+    assert __import__("time").monotonic() - began < 3 and chief.answer_is_up(None) is False
+    s.close()

@@ -45,7 +45,7 @@ def _usable(data) -> list:
 def list_entries(home) -> list:
     """Every pipeline, the user's first: [{id, origin, valid, reason, runnable, kind, name}]. `runnable`: it can be chosen for a request."""
     rows = []
-    for e in pipelines.list_all(home):
+    for e in (x for x in pipelines.list_all(home) if x.id not in pipelines.HIDDEN):
         row = {"id": e.id, "origin": e.origin, "valid": e.valid, "reason": e.reason, "runnable": False, "kind": "", "name": ""}
         if e.origin == "user" and e.valid:
             data = get(home, e.id)["data"]
@@ -56,6 +56,8 @@ def list_entries(home) -> list:
 
 def get(home, pid: str) -> dict:
     """One pipeline for the editor: {id, origin, valid, reason, digest, data}. An invalid user file still returns its data."""
+    if pid in pipelines.HIDDEN:
+        raise StoreError("notfound", f"no pipeline «{pid}»")
     builtin_path = pipelines.builtin_dir() / f"{pid}.json"
     if pid in pipelines.BUILTIN_IDS and builtin_path.is_file():
         p = pipelines.load(builtin_path, builtin=True)

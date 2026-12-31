@@ -45,6 +45,19 @@ def test_empty_override_switches_the_default_off(monkeypatch):
     assert allow == [] and all(d in deny for d in engine.FIXED_DENY)
 
 
+@pytest.mark.with_concept
+def test_only_ship_and_diagram_phases_get_allow_rules_by_default(monkeypatch):
+    """`build_command` reads these rules to decide the test-slot guard: a default added here would switch it off without a word. A
+    diagram's worker runs no tests: its three commands are all it may run."""
+    monkeypatch.setattr(chief, "ROOT", Path("/opt/chief"))          # a rule longer than 200 characters is dropped, and the tests' folders are long
+    monkeypatch.setattr(chief, "HOME", Path("/data"))
+    monkeypatch.setitem(chief.CFG, "phase_tools", {})
+    got = {f"{kind}:{s['phase']}" for kind in pipelines.BUILTIN_IDS
+           for s in pipelines.load(pipelines.builtin_dir() / f"{kind}.json", builtin=True).data["steps"]
+           if s["type"] in ("worker", "check") and chief.tools_for_step(s, kind)[0]}
+    assert got == {"ship:build", "ship:review", "document:build"}
+
+
 def with_notes(value, index=0):
     d = copy.deepcopy(good())
     d["steps"][index]["notes"] = value

@@ -189,3 +189,30 @@ def test_the_card_uses_the_words_and_not_the_literals():
     for literal in ('tt("Fix {n} finding{s}"', 'tt("Ask for fixes")', 'tt("Findings: choose what to fix'):
         assert literal not in body, literal
     assert "reviewWords(" in body and "reviewWords(" in SRC[SRC.index("function findingsHtml"):SRC.index("function reviewPanel")]
+
+
+def test_a_queued_phase_says_its_servers_are_off_rather_than_that_no_slot_is_free():
+    assert call("queuedWords({model:'qwen'})") == ["Waiting for {m}: no slot is free yet; it starts in order of arrival.", {"m": "qwen"}]
+    assert call("queuedWords({model:'qwen',down:['qwen','qwen-portatil']})") == [
+        "Waiting: {m} off; it starts when one of them answers again.", {"m": "qwen, qwen-portatil"}]
+    assert call("queuedWords({model:'qwen',down:[]})")[0].startswith("Waiting for {m}")
+
+
+NAMES = "(k,ph)=>({'plan-validation':'Independent plan validation','concept-validation':'Independent concept validation'}[ph]||'?')"
+
+
+def test_a_waiting_validation_is_named():
+    def label(f):
+        return call(f"queuedLabel({json.dumps(f)},'Plan',{NAMES})")
+    assert label({"stage": "plan", "queued": {"stage": "plan-validation"}}) == "Independent plan validation"
+    assert label({"stage": "concept", "queued": {"stage": "concept-validation"}}) == "Independent concept validation"
+    assert label({"stage": "plan", "queued": {"stage": "plan"}}) == "Plan" and label({"stage": "plan", "queued": {}}) == "Plan"
+    assert 'f.queued?tt("{l}: waiting in the queue",{l:queuedLabel(f,l,PHASE_NAME)})' in SRC
+    for en, pt in (("Independent plan validation", "Validação independente do plano"),
+                   ("Independent concept validation", "Validação independente do conceito"), ("{l}: waiting in the queue", "{l}: à espera na fila")):
+        assert f'"{en}":"{pt}"' in SRC
+
+
+def test_a_card_without_a_worker_offers_no_attach_command():
+    """A validation that could not start after waiting leaves the request with no session to talk to."""
+    assert 'const attach=f.worker_id?tt("To talk to the worker: {cmd}"' in SRC

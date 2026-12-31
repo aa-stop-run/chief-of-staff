@@ -26,7 +26,9 @@ class FakeDocker:
     def __call__(self, cmd, **kw):
         self.calls.append((cmd, kw))
         assert cmd[0] == "docker" and kw.get("cwd") and kw.get("timeout")
-        if not self.daemon:
+        if cmd[1:] == ["compose", "config", "--quiet"]:
+            return R(0)
+        if not self.daemon and cmd[1:] != ["compose", "config", "--services"]:      # reading the file needs no daemon
             return R(1, "", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n")
         if cmd[1] == "ps":                     # plain `docker ps -a`, for containers started from another folder
             return R(0, "\n".join(json.dumps(r) for r in self.elsewhere) + "\n")
@@ -360,3 +362,28 @@ def test_start_and_stop_are_refused_when_the_services_run_from_another_folder(pr
 
 def test_no_other_folder_means_no_elsewhere(proj):
     assert stacks(FakeDocker()).status(str(proj))["elsewhere"] == []
+
+
+def test_a_compose_that_cannot_be_read_never_shows_its_error(proj):
+    def run(cmd, **kw):
+        if cmd[1] == "ps" or cmd[2:4] == ["config", "--no-interpolate"]:
+            return R(1)
+        return R(1, "", "invalid containerPort: s3cr3t-value")
+    s = stacks(run)
+    st = s.start(str(proj), "up")
+    assert st["error"] == dockerstack.UNREADABLE.format(1) == st["last"]["output"] and "s3cr3t" not in str(st)
+
+
+@pytest.mark.parametrize("result, expected", [
+    (R(0), ""), (R(15), dockerstack.UNREADABLE.format(15)),
+    (dockerstack.subprocess.TimeoutExpired("docker", 20), "Docker did not answer in time"),
+    (OSError("s3cr3t-value"), "could not run docker: OSError"),
+])
+def test_unreadable(tmp_path, result, expected):
+    def run(cmd, **kw):
+        assert cmd == ["docker", "compose", "config", "--quiet"] and kw["stdout"] == dockerstack.subprocess.DEVNULL
+        assert kw["timeout"] == dockerstack.STATUS_TIMEOUT
+        if isinstance(result, Exception):
+            raise result
+        return result
+    assert dockerstack.unreadable(tmp_path, run, "docker") == expected

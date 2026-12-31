@@ -13,9 +13,12 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
+import chief  # noqa: E402
 import demo  # noqa: E402
 import report  # noqa: E402
 import usage  # noqa: E402
+from pathfree import without_paths  # noqa: E402
 
 TODAY, YESTERDAY, BEFORE = demo.SESSION_NOW, demo.SESSION_YESTERDAY, demo.SESSION_BEFORE
 
@@ -32,7 +35,9 @@ class DemoServer:
     def __init__(self, tmp_path: Path, mode_args=("--demo",), env=None):
         self.port = free_port()
         self.dir = tmp_path / "demo-world"
-        env = {**__import__("os").environ, "CHIEF_DEMO_DIR": str(self.dir), **(env or {})}
+        # an inherited INVOCATION_ID would make the server think systemd restarts it; a test that wants that passes it in `env`
+        inherited = {k: v for k, v in __import__("os").environ.items() if k != "INVOCATION_ID"}
+        env = {**inherited, "CHIEF_DEMO_DIR": str(self.dir), **(env or {})}
         self.proc = subprocess.Popen([sys.executable, str(ROOT / "app" / "server.py"), *mode_args, "--port", str(self.port)], env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         self.token = None
@@ -177,7 +182,7 @@ def test_the_page_has_the_session_and_costs_dialog_and_no_clock(ro):
 # ---------------------------------------------------------------- the state it serves
 def test_the_state_describes_the_demo_world(ro):
     s = ro.state()
-    assert s["demo"] is True and s["claude_ok"] is True and s["vault"] is True and s["models"] == ["opus", "sonnet", "haiku"]
+    assert s["demo"] is True and s["claude_ok"] is True and s["vault"] is True and s["models"] == ["opus", "sonnet", "haiku", "qwen"]
     assert {p["name"] for p in s["projects"]} == {h for _, h, _, _ in demo.PROJECTS}
     assert len(s["pending"]) == 4 and "updated" not in s or isinstance(s.get("updated"), str)
     assert s["curation"]["running"] is False
@@ -489,12 +494,26 @@ def test_the_state_carries_the_plan_percentages_and_what_the_chiefs_workers_spen
     assert p["spend"]["five_hour_usd"] >= 0 and p["spend"]["seven_day_usd"] >= p["spend"]["five_hour_usd"]
 
 
+def shows_a_token(plan: dict, root=ROOT) -> bool:
+    """A token in the plan block; the paths of the status line's command (Python, application) do not count."""
+    return "token" in without_paths(json.dumps(plan, ensure_ascii=False), root, sys.executable).lower()
+
+
 def test_the_costs_report_has_the_plan_block_and_the_setup_snippet_but_no_secrets(ro):
     status, c = ro.get("/api/costs")
     assert status == 200 and c["plan"]["connected"] is True
     snippet = c["plan"]["setup"]["snippet"]["statusLine"]
     assert snippet["type"] == "command" and snippet["command"].endswith("statusline")
-    assert "token" not in json.dumps(c["plan"]).lower()
+    assert not shows_a_token(c["plan"])
+
+
+def test_a_folder_named_token_is_not_a_token_in_the_plan_block(tmp_path, monkeypatch):
+    root = tmp_path / "my-token" / "work"
+    monkeypatch.setattr(chief, "ROOT", root)
+    plan = {"setup": chief.plan_setup()}
+    assert root.as_posix() in json.dumps(plan, ensure_ascii=False)
+    assert not shows_a_token(plan, root)
+    assert shows_a_token({**plan, "access_token": "x"}, root)
 
 
 def test_the_page_has_the_meters_and_the_plan_section(ro):
@@ -521,7 +540,7 @@ def test_settings_in_the_demo_connect_and_disconnect_without_touching_the_real_c
     real = Path.home() / ".claude" / "settings.json"
     before = real.read_bytes() if real.exists() else None
     status, snap = fresh.get("/api/settings")
-    assert status == 200 and snap["plan"] == {"resume_after_limit": True, "connection": "connected"}
+    assert status == 200 and snap["plan"] == {"resume_after_limit": True, "connection": "connected", "accounts": []}
     assert fresh.post("/api/settings/plan_disconnect")[1]["connection"] == "none"
     assert fresh.get("/api/settings")[1]["plan"]["connection"] == "none"
     assert fresh.post("/api/settings/resume_after_limit", {"on": False})[0] == 200
@@ -602,3 +621,17 @@ def test_the_page_sends_the_token_in_a_header_and_offers_the_new_option(ro):
     _, html = ro.request("GET", "/", token=False)
     assert "?t=" not in html and '"t="+T' not in html
     assert 'id="nfAuto"' in html and "function alertBanner" in html
+
+
+def test_model_profiles_are_shown_but_not_changed(ro):
+    section = ro.get("/api/settings")[1]["profiles"]
+    assert "qwen" in [p["name"] for p in section["profiles"]] and section["menu"]
+    config = next(ro.dir.rglob("projects.json"))
+    before = config.read_bytes()
+    fields = {"base_url": "http://127.0.0.1:1", "model": "m", "context": 65536}
+    for action, body in (("profile_save", {"name": "new", "create": True, "changes": fields}), ("profile_remove", {"name": "qwen"})):
+        for lang, text in (("en", "model profiles cannot be changed in the demo"), ("pt", "os perfis de modelos não se mudam na demonstração")):
+            status, r = ro.post(f"/api/settings/{action}", body, headers={"X-Lang": lang})
+            assert status == 400 and r["error"] == text
+        assert ro.post(f"/api/settings/{action}", body, token=False)[0] == 403
+    assert config.read_bytes() == before and not (config.parent / "profiles").exists()

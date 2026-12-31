@@ -12,7 +12,7 @@ from features import FeatureError, Features  # noqa: E402
 from test_auto_review import REVIEW_OK, Fake, finish_stage  # noqa: E402
 
 
-def _world(root, scope_check=True, touched=lambda f: [], landed=None):
+def _world(root, scope_check=lambda project: True, touched=lambda f: [], landed=None):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     fake = Fake()
@@ -34,7 +34,7 @@ def test_a_new_request_with_an_earlier_one_open_gets_the_list_and_the_block(tmp_
 
 
 def test_nothing_changes_when_off_alone_or_excluded(tmp_path):
-    off, fake = _world(tmp_path / "off", scope_check=False)
+    off, fake = _world(tmp_path / "off", scope_check=lambda project: project != "LexIA")
     off.create("LexIA", "A", "x", None, kind="fix")
     b = off.create("LexIA", "B", "y", None, kind="fix")
     assert "scope" not in b and not (tmp_path / "off" / "features" / b["id"] / "open-requests.md").exists()
@@ -136,7 +136,7 @@ def test_overlap_holds_behind_every_named_request(tmp_path):
     _decide(tmp_path, n, {"decision": "overlap", "requests": [a["id"], b["id"]], "reason": "r"})
     n2 = _get(fs, n["id"])
     assert n2["held"] and n2["hold"] == "scope" and n2["follows"] == [a["id"], b["id"]] and n2["status"] == "awaiting"
-    with pytest.raises(Exception):
+    with pytest.raises(FeatureError, match="to be integrated"):
         fs.approve(n["id"])
 
 
@@ -210,7 +210,7 @@ def test_a_fresh_instance_applies_a_decision_left_before_a_restart(tmp_path):
     x = fs.create("LexIA", "A", "x", None, kind="fix")
     n = fs.create("LexIA", "N", "z", None, kind="fix")
     _decide(tmp_path, n, {"decision": "same", "request": x["id"], "reason": "r"})
-    again = Features(tmp_path, fake.launch, fake.is_active, auto_review=True, scope_check=True, on_release=fake.stopped.append)
+    again = Features(tmp_path, fake.launch, fake.is_active, auto_review=True, scope_check=lambda project: True, on_release=fake.stopped.append)
     n2 = next(f for f in again.list() if f["id"] == n["id"])
     assert n2["status"] == "cancelled" and n2["joined_into"] == x["id"]
 

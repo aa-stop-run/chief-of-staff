@@ -97,3 +97,16 @@ def test_cost_by_phase_sums_across_requests_and_models():
     assert rows["build"]["cost_usd"] == 1.5 and rows["build"]["workers"] == 2 and rows["build"]["by_model"] == {"opus": 1.0, "sonnet": 0.5}
     assert rows["qa"]["cost_usd"] == 0.25 and rows["other"]["workers"] == 1
     assert [r["phase"] for r in report.phases_view(ledger)][0] == "build"        # most expensive first
+
+
+# ---------------------------------------------------------------- «what if»: routing with a configuration that is not in effect
+def test_a_given_configuration_is_used_instead_of_the_one_in_effect(cfg):
+    cfg(models={"build": "haiku", "review": "haiku"}, efforts={"build": "low"})
+    other = {"phase_models": {"build": "opus"}, "phase_efforts": {"build": "max"}, "anthropic_fallback": False}
+    before = dict(chief.CFG)
+    assert chief.route("build", "", "", other) == ("opus", "max")
+    assert chief.route("review", "", "", other) == (None, None)               # nothing leaks from the one in effect
+    step = {"id": "build", "phase": "build", "effort": "medium"}
+    assert chief.route_step(step, "", "feature", cfg={}) == (None, "medium")
+    assert chief.anthropic_fallback(other) is False and chief.anthropic_fallback({}) is True
+    assert chief.CFG == before and chief.route("build", "") == ("haiku", "low")

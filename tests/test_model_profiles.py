@@ -12,6 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import chief  # noqa: E402
+import profiles as generated  # noqa: E402  (`profiles` is the fixture)
 import usage  # noqa: E402
 from features import WORKING, Features  # noqa: E402
 from test_auto_review import REVIEW_OK, Fake, finish_stage  # noqa: E402
@@ -51,7 +52,7 @@ def test_a_home_relative_path_is_expanded_once_for_the_check_and_the_launch(prof
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     set_({"qwen": {"settings": "~/qwen.settings.json"}})
-    _, cmd, _ = chief.build_command(P, "task", "auto", "qwen", (), "x")
+    _, cmd, _ = chief.build_command(P, "task", None, "qwen", (), "x")
     assert cmd[cmd.index("--settings") + 1] == str(tmp_path / "qwen.settings.json")
 
 
@@ -83,23 +84,99 @@ def test_profile_slots(profiles):
 # ---------------------------------------------------------------- the command line
 def test_a_profile_launches_with_its_settings_file_and_no_model_flag(profiles):
     _, settings = profiles
-    _, cmd, _ = chief.build_command(P, "task", "auto", "qwen", (), "x")
+    _, cmd, _ = chief.build_command(P, "task", None, "qwen", (), "x")
     assert cmd[cmd.index("--settings") + 1] == str(settings) and "--model" not in cmd
     assert cmd.index("--settings") < cmd.index("--")                      # never after the prompt separator
 
 
-def test_a_profile_worker_gets_no_second_settings_flag(profiles):
-    """A second `--settings` makes Claude Code drop the profile's endpoint and run on the Anthropic login (seen on the server,
-    2026-12-11: every «qwen» worker ran on Opus). So a profile worker gets only its own file, without the test-slot guard."""
-    _, settings = profiles
-    _, cmd, _ = chief.build_command(P, "task", "auto", "qwen", (), "x")
-    assert [cmd[i + 1] for i, c in enumerate(cmd) if c == "--settings"] == [str(settings)]
+def values(cmd, flag):
+    opts = cmd[:cmd.index("--")]
+    return [opts[i + 1] for i, c in enumerate(opts) if c == flag]
 
 
-def test_any_other_model_is_unchanged(profiles):
-    _, cmd, _ = chief.build_command(P, "task", "auto", "opus", (), "x")
-    settings = [cmd[i + 1] for i, c in enumerate(cmd) if c == "--settings"]
-    assert cmd[cmd.index("--model") + 1] == "opus" and settings == [chief.testslot_hook()]    # only the test-slot guard
+def both_plugins():
+    return [str(chief.STATE / "worker-plugin"), str(chief.STATE / "testslot-plugin")]
+
+
+def rules(cmd, flag):
+    found = [c.split("=", 1)[1].split(",") for c in cmd[:cmd.index("--")] if c.startswith(flag + "=")]
+    return found[0] if found else None
+
+
+@pytest.mark.parametrize("kind", ["hand", "generated"])
+def test_a_profile_worker_does_not_use_the_auto_mode(profiles, kind):
+    """Its actions cannot be checked by the auto mode (from 2027-02-16 Claude Code refuses them): it may run commands, and the risk hook
+    asks about the dangerous ones. A second `--settings` makes Claude Code drop the profile's endpoint and run on the Anthropic login
+    (seen on the server, 2026-12-11: every «qwen» worker ran on Opus), so both hooks travel in plugins and the profile's file stays the only one."""
+    set_, settings = profiles
+    if kind == "generated":
+        settings = generated.path_of("qwen")
+        set_({"qwen": {"settings": str(settings), "api": {"base_url": "http://pc:4000", "model": "m", "small_model": "", "context": 131072, "key_command": ""}}})
+        assert generated.rules.is_generated("qwen", chief.CFG["model_profiles"]["qwen"], chief.HOME)
+    _, cmd, _ = chief.build_command(P, "task", None, "qwen", (), "x")
+    assert values(cmd, "--permission-mode") == ["acceptEdits"] and "--model" not in cmd
+    assert values(cmd, "--settings") == [str(settings)] and values(cmd, "--plugin-dir") == [*both_plugins(), str(chief.STATE / "profile-plugin")]
+    assert "--allowedTools=Bash,WebFetch,WebSearch" in cmd
+    deny = rules(cmd, "--disallowedTools")
+    assert {"Read(//**/.env)", "Read(~/.ssh/**)", chief.profile_file_rule(settings), chief.NO_PUSH, *chief.FIXED_DENY} <= set(deny)
+
+
+def test_every_profiles_file_is_denied_not_only_its_own(profiles):
+    set_, settings = profiles
+    set_({"qwen": {"settings": str(settings)}, "other": {"settings": str(settings.parent / "other.json")}})
+    deny = rules(chief.build_command(P, "task", None, "qwen", (), "x")[1], "--disallowedTools")
+    assert {chief.profile_file_rule(settings), chief.profile_file_rule(settings.parent / "other.json")} <= set(deny)
+
+
+@pytest.mark.parametrize("model", ["opus", None])
+def test_a_worker_without_a_profile_starts_exactly_as_before(profiles, monkeypatch, model):
+    monkeypatch.setattr(chief, "vault_enabled", lambda: False)
+    for mode in ((), ("auto",)):
+        _, cmd, prompt = chief.build_command(P, "task", *mode, model=model, label="x")
+        assert cmd == ["claude", "--bg", "-n", "x", "--permission-mode", "auto", "--plugin-dir", both_plugins()[0], "--plugin-dir", both_plugins()[1],
+                       *(["--model", model] if model else []), "--disallowedTools=" + ",".join([*chief.FIXED_DENY, chief.NO_PUSH]), "--", prompt]
+
+
+@pytest.mark.parametrize("mode", ["auto", "acceptEdits"])
+def test_a_mode_chosen_by_hand_is_respected(profiles, mode):
+    _, cmd, _ = chief.build_command(P, "task", mode, "qwen", (), "x")
+    assert values(cmd, "--permission-mode") == [mode] and values(cmd, "--plugin-dir") == both_plugins()
+    assert rules(cmd, "--allowedTools") is None and "Read(//**/.env)" in rules(cmd, "--disallowedTools")
+
+
+@pytest.mark.parametrize("allow", [(), ("Bash(git commit:*)",)])
+@pytest.mark.parametrize("step", ["ship:build", "ship:review", "release:review", "document:build"])
+def test_steps_with_their_own_commands_get_no_list(profiles, step, allow):
+    """Publishing and promoting run only what they were given, even when `phase_tools` switched their rules off."""
+    _, cmd, _ = chief.build_command(P, "task", None, "qwen", (), "x", allow=allow, step=step)
+    assert values(cmd, "--permission-mode") == ["acceptEdits"] and rules(cmd, "--allowedTools") == (list(allow) or None)
+    assert values(cmd, "--plugin-dir") == (both_plugins()[:1] if allow else both_plugins())
+    assert "Read(~/.ssh/**)" in rules(cmd, "--disallowedTools")
+
+
+def test_a_phase_with_its_own_rules_keeps_only_those(profiles):
+    _, cmd, _ = chief.build_command(P, "task", None, "qwen", (), "x", allow=["Bash(make:*)"], step="feature:build")
+    assert rules(cmd, "--allowedTools") == ["Bash(make:*)"] and values(cmd, "--plugin-dir") == both_plugins()[:1]
+
+
+def test_the_profile_rules_are_not_cut_by_the_cap(profiles):
+    own = [f"Tool{i}" for i in range(chief.MAX_TOOL_RULES)]
+    deny = rules(chief.build_command(P, "task", None, "qwen", (), "x", deny=own)[1], "--disallowedTools")
+    assert set(own) | {"Read(//**/.env)", "Read(~/.ssh/**)", chief.profile_file_rule(profiles[1])} <= set(deny)
+
+
+@pytest.mark.parametrize("path,rule", [("/u/q.json", "Read(//u/q.json)"), ("C:/u/q.json", "Read(//c/u/q.json)"), ("C:\\u\\q.json", "Read(//c/u/q.json)"),
+                                       ("/u/my file.json", "Read(//u/my file.json)"), ("/a,b.json", None), ("/a[1].json", None), ("/a*.json", None),
+                                       ("/a(1).json", None), ("/a\nb", None), ("/" + "x" * 300, None)])
+def test_a_path_that_cannot_be_a_rule(path, rule):
+    assert chief.profile_file_rule(path) == rule
+
+
+@pytest.mark.parametrize("model", ["opus", None])
+def test_a_worker_without_a_profile_is_guarded_and_gets_no_settings_flag(profiles, model):
+    _, cmd, _ = chief.build_command(P, "task", "auto", model, (), "x")
+    assert values(cmd, "--settings") == [] and values(cmd, "--plugin-dir") == both_plugins()
+    assert values(cmd, "--model") == ([model] if model else [])
 
 
 def test_launch_refuses_a_profile_whose_settings_file_is_missing(profiles, monkeypatch, tmp_path):
@@ -128,6 +205,23 @@ def test_a_launched_profile_worker_is_recorded_with_its_profile(profiles, monkey
     assert w["profile"] == "qwen" and w["model"] == "qwen" and recorded[0]["profile"] == "qwen"
     w = chief.launch_worker("A", "task", "opus")
     assert "profile" not in w
+
+
+@pytest.mark.parametrize("allow", [[], ["Bash(make:*)"]])
+def test_the_record_keeps_only_the_phases_own_rules(profiles, monkeypatch, allow):
+    monkeypatch.setattr(chief, "lookup", lambda *_: P)
+    monkeypatch.setattr(chief, "load_projects", lambda: [P])
+    monkeypatch.setattr(chief, "record_worker", lambda w: None)
+    monkeypatch.setattr(chief.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": "backgrounded · abcdef12", "stderr": ""})())
+    assert chief.launch_worker("A", "task", "qwen", allow=allow).get("allowed_tools", []) == allow
+
+
+@pytest.mark.parametrize("extra,mode", [([], "acceptEdits"), (["--mode", "auto"], "auto")])
+def test_dispatch_shows_the_mode(profiles, monkeypatch, capsys, extra, mode):
+    monkeypatch.setattr(chief, "find", lambda *_: P)
+    monkeypatch.setattr(sys, "argv", ["chief.py", "dispatch", "A", "--task", "x", "--model", "qwen", "--dry-run", *extra])
+    chief.main()
+    assert f"--permission-mode {mode} " in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------- routing per kind and phase
@@ -236,6 +330,46 @@ def test_a_waiting_request_can_be_cancelled_and_never_starts(tmp_path):
     assert "queued" not in next(x for x in fs.list() if x["id"] == b["id"])
 
 
+def test_a_waiting_phase_moved_to_another_model_leaves_the_queue_and_starts(tmp_path):
+    """Seen on the server: the user switched a phase waiting for qwen to opus on its card and it kept waiting for qwen."""
+    fs, fake, calls = _world(tmp_path)
+    _to_build(fs, fake, tmp_path, "One")                                 # holds qwen's only slot
+    b = _to_build(fs, fake, tmp_path, "Two")
+    assert b["queued"]["model"] == "qwen"
+    fs.set_phase_models(b["id"], {"build": "opus"})
+    assert fs.start_queued() == [b["id"]]
+    b = next(x for x in fs.list() if x["id"] == b["id"])
+    assert "queued" not in b and calls[-1] == ("two-build", "opus") and not b.get("profile")
+
+
+def test_a_waiting_phase_routed_to_claude_codes_default_starts_on_it(tmp_path):
+    fs, fake, calls = _world(tmp_path)
+    _to_build(fs, fake, tmp_path, "One")
+    b = _to_build(fs, fake, tmp_path, "Two")
+    fs._route_step = lambda step, m="", kind="": (None, None)            # the configuration no longer sends builds to qwen
+    assert fs.start_queued() == [b["id"]] and calls[-1] == ("two-build", None)
+
+
+def test_a_waiting_phase_moved_to_another_busy_profile_waits_for_that_one(tmp_path):
+    calls, fake = [], Fake()
+
+    def launch(project, task, model, extra_dirs, label=None, **kw):
+        calls.append((label, model))
+        return fake.launch(project, task, model, extra_dirs, label=label)
+
+    route_step = lambda step, m="", kind="": ("qwen" if step.get("phase") == "build" else (m or None), None)  # noqa: E731
+    fs = Features(tmp_path, launch, fake.is_active, auto_review=True, route_step=route_step,
+                  slots=lambda model: 1 if model in ("qwen", "qwen-laptop") else None)
+    _to_build(fs, fake, tmp_path, "One")                                 # holds qwen
+    c = fs.create("Alfa", "Three", "x", None, kind="maintenance", phase_models={"plan": "qwen-laptop"})   # holds qwen-laptop
+    b = _to_build(fs, fake, tmp_path, "Two")
+    fs.set_phase_models(b["id"], {"build": "qwen-laptop"})
+    assert fs.start_queued() == []
+    b = next(x for x in fs.list() if x["id"] == b["id"])
+    assert b["queued"]["model"] == "qwen-laptop" and any(h["event"] == "waiting for qwen-laptop" for h in b["history"])
+    assert c["status"] == WORKING
+
+
 def test_without_slots_nothing_ever_waits(tmp_path):
     calls, fake = [], Fake()
     fs = Features(tmp_path, fake.launch, fake.is_active, route_step=lambda step, m="", kind="": ("qwen", None))
@@ -323,3 +457,54 @@ def test_switching_local_off_reprices_what_was_measured(tmp_path, monkeypatch):
     ledger.refresh([w], None, {"qwen": {"local": True}})
     assert ledger.refresh([w], None, {"qwen": {"local": False}}) == 1
     assert ledger.load()["cccc3333"]["models"]["qwen"]["unpriced_messages"] == 1
+
+
+# ---------------------------------------------------------------- a profile that was removed
+def _launch_env(monkeypatch):
+    monkeypatch.setattr(chief, "load_projects", lambda: [P])
+    ran = []
+
+    class R:
+        stdout, stderr = "backgrounded · abcdef12", ""
+    monkeypatch.setattr(chief.subprocess, "run", lambda cmd, **k: ran.append(cmd) or R())
+    return ran
+
+
+def test_a_removed_profile_never_launches(profiles, monkeypatch, tmp_path):
+    """`claude --model <name>` would go to Anthropic: a closed request that names it, a dispatch and the vault check are refused."""
+    from features import FeatureError
+    from i18n import translate
+    set_, settings = profiles
+    set_({}, phase_models={"sanitize": "qwen"})
+    monkeypatch.setitem(chief.CFG, "removed_profiles", ["qwen", "Org/Old"])
+    ran = _launch_env(monkeypatch)
+    fake = Fake()
+    fs = Features(tmp_path / "state", lambda project, task, model, extra, label=None, **kw: chief.launch_worker(project, task, model, extra, label=label),
+                  fake.is_active, route=chief.route, resolve=chief.resolve_profile, slots=chief.profile_slots)
+    chief.STATE.mkdir(parents=True, exist_ok=True)
+    f = fs.create("A", "T", "x", "opus")
+    ran.clear()
+    all_ = fs._load()
+    all_[0].update(status="done", phase_models={all_[0]["stage"]: "qwen"})
+    fs._save(all_)
+    with pytest.raises(FeatureError) as e:
+        fs.ask(f["id"], "why?")
+    assert "«qwen» was removed" in str(e.value) and "add it again" in str(e.value)
+    pt = translate(str(e.value), "pt")
+    assert "«qwen» foi removido" in pt and "removed" not in pt and pt.startswith("não consegui lançar o worker")
+    with pytest.raises(RuntimeError, match="model_profiles"):                  # a name the form does not take: only by hand
+        chief.launch_worker("A", "task", "Org/Old")
+    with pytest.raises(RuntimeError, match="was removed"):
+        chief.launch_sanitizer("x", tmp_path / "a" / "b")
+    assert ran == []
+
+
+def test_a_removed_name_written_again_by_hand_works(profiles, monkeypatch):
+    monkeypatch.setitem(chief.CFG, "removed_profiles", ["qwen", "opus"])
+    ran = _launch_env(monkeypatch)
+    chief.STATE.mkdir(parents=True, exist_ok=True)
+    chief.launch_worker("A", "task", "qwen")
+    chief.launch_worker("A", "task", "opus")                                    # a real model is never blocked
+    monkeypatch.setitem(chief.CFG, "removed_profiles", [None, "qwen"])
+    chief.launch_worker("A", "task", None)                                      # nor Claude Code's default, whatever the list has
+    assert len(ran) == 3

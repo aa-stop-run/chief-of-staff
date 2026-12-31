@@ -131,7 +131,7 @@ td.m{font:12px var(--font-mono);color:var(--mute);white-space:nowrap}
 .ftop{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px}
 .fp{font:500 12px var(--font-ui);color:var(--mute);padding:2px 9px;border-radius:99px;background:var(--panel-2)}
 .fst{margin-left:auto;font:500 12.5px var(--font-ui);color:var(--mute)}
-.s-awaiting .fst{color:var(--acc)}.s-working .fst{color:var(--ok)}.s-failed .fst{color:var(--bad)}
+.s-awaiting .fst{color:var(--acc)}.s-working .fst{color:var(--ok)}.s-failed .fst{color:var(--bad)}.feat[data-stuck] .fst{color:var(--warn)}
 .fdesc{margin:6px 0 0;color:var(--mute);font-size:13px;white-space:pre-wrap}
 .steps{display:flex;align-items:center;flex-wrap:wrap;gap:6px 0;margin:16px 0 4px;list-style:none;padding:0}
 .steps li{display:flex;align-items:center;gap:8px;font:12px var(--font-ui);color:var(--mute);flex:none}
@@ -246,8 +246,10 @@ dialog.wide{width:min(1040px,calc(100vw - 28px));max-height:calc(100vh - 40px);o
 .ptplc:hover,.ptplc:focus-visible{border-color:var(--acc)}.ptplc span{font-size:12.5px;color:var(--mute)}
 .lastmsg{margin:8px 0 0;padding:8px 12px;border-left:3px solid var(--bad);background:color-mix(in srgb,var(--bad) 6%,transparent);border-radius:0 var(--rs) var(--rs) 0;font-size:12.5px;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
 .lastmsg b{color:var(--bad);font-weight:600}
-.finish{margin:12px 0 0;padding:10px 14px;border:1px solid var(--line);border-radius:var(--rs);background:var(--panel-2);font-size:13px}
-.finish p{margin:0}.finish .acts{margin-top:10px}.finish .cmds{display:block;margin:6px 0;font:12px var(--font-mono)}.finish .cmds .cp{display:block;padding:2px 0}
+.finish{margin:12px 0 0;padding:10px 14px;border:1px solid var(--line);border-radius:var(--rs);background:var(--panel-2);font-size:13px;overflow-wrap:anywhere}
+.junc{margin:8px 0;padding:8px 10px;border-left:3px solid var(--line);font-size:12.5px;overflow-wrap:anywhere}.junc .pstt{white-space:normal;display:inline-block;max-width:100%;font-size:12px}.junc.warn{border-left-color:var(--warn)}.junc p+p{margin-top:4px}.junc ul{margin:6px 0;padding-left:18px}.junc code{font:12px var(--font-mono)}.jlog{color:var(--mute)}
+.vcmds{margin:6px 0 10px;display:grid;gap:4px}.vcmds span{display:flex;align-items:center;gap:8px}.vcmds code{flex:1;min-width:0;user-select:text;overflow-wrap:anywhere}.vcmds .cp{flex:none;box-sizing:border-box}.vcmds .cp:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.finish p{margin:0}.finish .acts{margin-top:10px}.finish .cmds{display:block;margin:6px 0;font:12px var(--font-mono)}.finish .cmds .cp{display:block;padding:2px 0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
 .kindsw{margin:8px 0 0;font-size:12px;color:var(--mute)}.kindsw select{font:inherit;margin-left:6px}
 .scanrow{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}.scanrow>div{flex:1;min-width:0}
 .scanrow h4{margin:0 0 2px;font-size:13.5px}.scanrow p{margin:2px 0 0;font-size:12.5px;color:var(--mute);overflow-wrap:anywhere}
@@ -257,6 +259,8 @@ dialog.wide{width:min(1040px,calc(100vw - 28px));max-height:calc(100vh - 40px);o
 .meter i{display:block;width:46px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}.meter i b{display:block;height:100%;background:var(--ok,var(--acc));border-radius:3px}
 .meter strong{font:600 13px/1 var(--font-ui);font-variant-numeric:tabular-nums;color:var(--ink)}
 .meter.warn i b{background:var(--warn)}.meter.high i b,.meter.limit i b{background:var(--bad,#c0392b)}.meter.high strong,.meter.limit strong{color:var(--bad,#c0392b)}
+.meter-btn.acct{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:3px 4px 3px 11px;border:1px solid var(--line);border-radius:99px;background:none;color:var(--mute);font:inherit;font-size:12px;cursor:pointer}
+.meter-btn.acct.on{border-color:var(--acc)}.meter-btn.acct>strong{color:var(--ink)}.acctw{padding-right:8px}.acctw.bad{color:var(--bad,#c0392b)}
 .plan-row{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:6px 0}.plan-row .meter{cursor:default}
 .pfilt{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin:0 0 12px}.pfilt:empty{display:none}
 .pproj{font-size:12.5px;color:var(--mute);display:inline-flex;gap:8px;align-items:center}
@@ -273,6 +277,22 @@ dialog.wide{width:min(1040px,calc(100vw - 28px));max-height:calc(100vh - 40px);o
 .sset input{background:var(--bg);color:var(--ink);border:1px solid var(--line-2);border-radius:var(--rs);padding:7px 10px;font:inherit}
 .sset input:focus{outline:none;border-color:var(--acc)}.sset .m{color:var(--mute);font-size:11.5px}
 .sset ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}.sset li{display:flex;gap:10px;align-items:center;justify-content:space-between}
+#setModels p{margin:0}.sset .row input[type=checkbox]{flex:none;min-width:0}.mdrows,.mdadv{display:grid}.mdoff{list-style:disc!important;padding-left:18px!important;gap:2px!important}.mdoff li{display:list-item!important}
+.mdrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1.4fr);gap:4px 12px;align-items:center;padding:9px 0 9px 10px;border-top:1px solid var(--line);border-left:2px solid transparent}
+.mdrow.chg{border-left-color:var(--acc)}.mdrow.gone .mdn{text-decoration:line-through;opacity:.65}.mdexc{grid-template-columns:minmax(0,1.1fr) minmax(0,1.5fr) auto}.mdexc>.btn{justify-self:end}
+.mdn{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}.mdn b{font:600 13px var(--font-ui)}
+.mdrow label,.mdadd label{display:grid;gap:3px;min-width:0}.mdrow select,.mdadd select{min-width:0;width:100%;text-overflow:ellipsis}.mdl{font-size:11.5px;color:var(--mute)}
+.mdnote{grid-column:1/-1;margin:2px 0 0;font-size:12.5px;overflow-wrap:anywhere}.mdwarn,.mdmark,.mdask{color:var(--warn)}.mdask{margin:0;font-size:13px}
+@media (min-width:641px){.mdrow select,.mdadd select{font-size:12.5px;padding-left:8px;padding-right:4px}}
+.mdadv>summary{cursor:pointer;font:500 12.5px var(--font-ui);color:var(--mute)}#setModels .mdadv>.m{margin:8px 0}
+.mdadd{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:8px 12px;align-items:end;padding:10px 0;border-top:1px solid var(--line)}
+#setProfiles p,#setProfiles h5{margin:0}#setProfiles h5{font:600 13.5px var(--font-ui)}
+.pfrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:9px 0 9px 10px;border-top:1px solid var(--line)}.pfbtn{display:flex;gap:4px}
+.pfres{grid-column:1/-1;display:grid;gap:6px;font-size:12.5px;padding:8px 10px;border-left:2px solid var(--acc);overflow-wrap:anywhere}
+.pfform{display:grid;gap:12px;padding:12px;border:1px solid var(--line-2);border-radius:var(--rs)}.pfform input,.pfform select{min-width:0;width:100%}.pfform label{min-width:0}
+.pfprices{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px 12px;align-items:end}
+.pfform .mdask{display:grid;gap:6px;overflow-wrap:anywhere}.pfform .mdask:empty{display:none}.pfcmd{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+#setProfiles .mdask li,.pfres li{flex-wrap:wrap}
 .sset .smv{width:100%;min-width:200px}.sact{white-space:nowrap}.sact .btn{margin-left:4px}
 .sgit p{margin:0}.sgit .ok{color:var(--ok)}.sgit .warn{color:var(--warn)}
 dialog h3{margin:0;font:600 20px var(--font-display);letter-spacing:-.01em}
@@ -393,6 +413,7 @@ dialog .end{display:flex;justify-content:flex-end;gap:8px}
 .prow.hot .preq .pn{color:var(--ink)}.pn.has{color:var(--warn)}
 .pstt{font:600 11.5px var(--font-ui);padding:2px 9px;border-radius:99px;background:var(--panel-2);color:var(--mute);white-space:nowrap}
 .pstt.acc{color:var(--acc);background:color-mix(in srgb,var(--acc) 14%,transparent)}
+.pstt.warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent)}
 .pstt.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,transparent)}
 .pstt.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 13%,transparent)}
 .pfix,.pcost{justify-content:flex-end}.pcost .pn{color:var(--ink);font-weight:500;position:relative}
@@ -509,6 +530,16 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
 .pjtodo{display:grid;gap:3px}.pjtodo .ptop{gap:8px}.pjtodo strong{font:600 13px/1.35 var(--font-display);flex:1;min-width:0}
 .pjtodo p{margin:0;font-size:12.5px;color:var(--mute);line-height:1.45}
 .pjsep{margin:18px 0 10px;font:600 11px var(--font-ui);letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.pjdgm{display:grid;gap:4px;padding:10px 0;border-top:1px solid var(--line)}.pjdgm:first-child{border-top:0;padding-top:0}
+.pjdgm b{font-weight:600;font-size:13px;overflow-wrap:anywhere}.pjdgm .pmute{overflow-wrap:anywhere}.pjdgm .acts{margin-top:6px}.pjdgm p{margin:0;font-size:12.5px;overflow-wrap:anywhere}
+.pjdgm .pjgo{justify-self:start}.dgmnew{margin-bottom:12px}.decide>.acts.own{padding:10px 14px 0}
+.pjdgm p.bad{color:var(--bad)}.pjdgm p.warn{color:var(--warn)}.pjdgmf{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-top:10px}
+.pjdgmf label{display:grid;gap:4px;font-size:12px;color:var(--mute);flex:1 1 150px;min-width:0}
+.pjdgmf input,.pjdgmf select{width:100%;min-width:0;box-sizing:border-box;padding:8px 10px;font:inherit;font-size:13px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:var(--rs)}
+#dgmD{width:100%;max-width:100%;height:100%;max-height:100%;margin:0;border:0;border-radius:0;overflow:hidden}
+#dgmD[open]{display:flex;flex-direction:column}#dgmD .shead{position:static;flex:none;gap:10px;margin:0;padding:8px 14px;border-bottom:1px solid var(--line)}
+#dgmNote{flex:none;margin:0;padding:6px 14px;font-size:12px;color:var(--mute)}#dgmNote[hidden]{display:none}
+#dgmD .shead h3{margin:0;min-width:0;overflow-wrap:anywhere}#dgmD iframe{flex:1;width:100%;min-height:0;border:0;background:#fff}
 .pjhist{margin-top:10px}.pjhist>summary{cursor:pointer;font-size:12px;color:var(--mute)}.pjhist>summary:hover{color:var(--ink)}.pjhist .pjws{margin-top:10px}
 .pjmiss{margin:40px 0;max-width:60ch}.pjmiss h1{margin:8px 0 6px;font:700 26px var(--font-display);letter-spacing:-.02em;overflow-wrap:anywhere}.pjmiss p{color:var(--mute)}
 .pjquiet{color:var(--mute);font-size:13px}
@@ -542,7 +573,8 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   .tabs a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding-top:0;padding-bottom:0}
   .opt,.fseg label{min-height:44px;align-items:center}
   .fseg label{display:inline-flex}
-  .art summary,.hist summary,.qa>summary,.cls>summary,.cl>summary,.dbt summary,.padv summary,.nfmodels>summary,summary.m{min-height:44px;padding-top:12px;padding-bottom:12px}
+  .art summary,.hist summary,.qa>summary,.cls>summary,.cl>summary,.dbt summary,.padv summary,.mdadv>summary,.nfmodels>summary,summary.m{min-height:44px;padding-top:12px;padding-bottom:12px}
+  .pjdgmf input,.pjdgmf select{min-height:44px}
   dialog input,dialog select,.clbar select,.pproj select,.kindsw select{min-height:44px}
   input[type=checkbox],input[type=radio]{width:22px;height:22px}
   .qnote,.acts textarea{min-height:44px}
@@ -629,9 +661,12 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   .sbody{padding:0 14px 16px}
   .shead{position:sticky;top:0;z-index:1;margin:0 -14px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
   .ask textarea{font-size:16px;min-height:44px}
+  .pjdgmf input,.pjdgmf select{font-size:16px}
   dialog input,dialog select,dialog textarea{font-size:16px;min-width:0;max-width:100%}
   .sset .row input,.sset .smv{min-width:0}
   .sset li{flex-wrap:wrap}.sact{white-space:normal}
+  /* Settings → Models: one column, the menus under the name */
+  .mdrow,.mdexc,.mdadd{grid-template-columns:minmax(0,1fr)}.mdrow .mdn b{font-size:14px}.mdl{font-size:12px}.mdexc>.btn{justify-self:stretch}
   .wrap,.md .tw{max-width:100%}
   /* toasts and «click again» messages: above the dialog's action row and the gesture bar */
   .toast{inset:auto auto calc(76px + env(safe-area-inset-bottom)) 50%;max-width:calc(100vw - 24px)}
@@ -736,6 +771,16 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   <div class="shead"><h3 id="docTitle"></h3><button class="btn" id="docClose" type="button">Close</button></div>
   <p class="note" id="docNote" hidden>This document is long: only its beginning is shown.</p>
 </div><div class="md" id="docBody"></div></dialog>
+<dialog id="dgmD" aria-labelledby="dgmTitle"><div class="shead"><h3 id="dgmTitle"></h3><button class="btn" id="dgmClose" type="button">Close</button></div><p id="dgmNote" hidden>Links inside the diagram do not open here</p></dialog>
+<dialog id="dgmNewD" aria-labelledby="dgmNewTitle"><form method="dialog" id="dgmForm">
+  <h3 id="dgmNewTitle">New diagram</h3>
+  <label>Type<select id="dgmKind"><option value="architecture">Architecture</option><option value="sequence">Sequence</option></select></label>
+  <label><span id="dgmSubjectL"></span><input id="dgmSubject" maxlength="120" autocomplete="off"></label>
+  <div id="dgmModel"></div>
+  <p class="note" id="dgmFrom"></p>
+  <p class="note" id="dgmReplaces" hidden>When it closes, it replaces the current one</p>
+  <div class="end"><button class="btn" type="button" id="dgmCancel">Cancel</button><button class="btn pri" id="dgmGo" type="submit">Draw the diagram</button></div>
+</form></dialog>
 <div id="toast" class="toast" popover="manual" hidden role="status"></div>
 <script>
 const T="__TOKEN__";
@@ -850,7 +895,7 @@ const PT = {
   "Checking Docker…":"A verificar o Docker…","Docker could not read this project":"O Docker não conseguiu ler este projeto",
   "This project runs from another folder: {f}":"Este projeto corre a partir de outra pasta: {f}",
   "This project's containers were started outside docker compose.":"Os contentores deste projeto foram arrancados fora do docker compose.",
-  "Start and Stop are not offered here, so nothing collides with it. Install it with its own install command in projects.json.":"Ligar e Desligar não aparecem aqui, para nada chocar com ele. Instala-o com o seu comando de instalação no projects.json.",
+  "Start and Stop are not offered here, so nothing collides with it. Install it with its own install command and a «verify» in projects.json.":"Ligar e Desligar não aparecem aqui, para nada chocar com ele. Instala-o com o seu comando de instalação e um «verify» no projects.json.",
   "Install on this server":"Instalar neste servidor","Install on this server…":"Instalar neste servidor…","Confirm and install":"Confirmar e instalar",
   "Installing…":"A instalar…","Last install":"Última instalação","on the machine where this Chief runs":"na máquina onde este Chief corre",
   "Rebuilds and restarts it with docker compose up -d --build.":"Reconstrói e reinicia-o com docker compose up -d --build.",
@@ -875,6 +920,45 @@ const PT = {
   "{br} is merged into {into} here, but it was not pushed yet.":"{br} está integrado em {into} nesta máquina, mas ainda não foi enviado.",
   "The last attempt failed: {e}":"A última tentativa falhou: {e}",
   "The last install failed:":"A última instalação falhou:",
+  "Verification":"Verificação",
+  "This project has no verification: the Chief does not know whether the service started.":"Este projeto não tem verificação: o Chief não sabe se o serviço arrancou.",
+  "Default verification: every service of the compose file stays up. It does not prove that the application answers.":"Verificação por omissão: todos os serviços do compose ficam de pé. Não prova que a aplicação responde.",
+  "Nothing to verify: installing only updates the code.":"Nada a verificar: instalar só atualiza o código.",
+  "Not verified: installing restarts the Chief and loses the result.":"Sem verificação: instalar reinicia o Chief e perde o resultado.",
+  "Add this to its install entry in projects.json, then «Verify again…»:":"Junta isto à entrada de instalação dele no projects.json e depois «Verificar de novo…»:",
+  "The project was installed without a verification.":"O projeto foi instalado sem verificação.",
+  "The last install was not verified.":"A última instalação não foi verificada.",
+  "installed, services running (default verification); it does not prove that the application answers":"instalado, serviços a correr (verificação por omissão); não prova que a aplicação responde",
+  "services running (default verification)":"serviços a correr (verificação por omissão)",
+  "finished without verification":"terminado sem verificação",
+  "installed, verified":"instalado, verificado","installed, not verified":"instalado, não verificado","verified":"verificado",
+  "Verification failed":"Verificação falhada","To verify":"Por verificar","Verifying…":"A verificar…","Finish anyway":"Terminar assim mesmo",
+  "installed, verification not finished":"instalado, verificação por concluir",
+  "result unknown (the install may still be running)":"resultado desconhecido (o install pode ainda estar a correr)",
+  "the code changed during the install: install again":"o código mudou durante a instalação: instala de novo",
+  "finished with the verification failed":"terminado com a verificação falhada","finished without completing the verification":"terminado sem concluir a verificação",
+  "Finish this request although the installed project was not verified?":"Terminar este pedido apesar de o projeto instalado não estar verificado?",
+  "it answered once, but time ran out before the second confirmation":"respondeu bem uma vez, mas o tempo acabou antes da segunda confirmação",
+  "attempt stopped after {n} s":"tentativa cortada aos {n} s","no earlier commit is known":"não há commit anterior conhecido",
+  "There were uncommitted changes during the install: no commit has them.":"Havia alterações por comitar durante a instalação: nenhum commit as tem.",
+  "Commit to go back to:":"Commit para onde voltar:","This undoes {n} commit(s)":"Desfaz {n} commit(s)",
+  "what was there before the Chief's first merge":"o que lá estava antes do primeiro merge do Chief",
+  "Step 1, go back. One line at a time; if one gives an error, stop there.":"Passo 1, voltar atrás. Uma linha de cada vez; se uma der erro, para aí.",
+  "Step 2, return to the branch: right away if the service runs from an image or a copy; if it runs from this folder, only to install the fix, or the broken code comes back.":"Passo 2, regressar ao ramo: já, se o serviço corre de uma imagem ou de uma cópia; se corre desta pasta, só para instalar a correção, senão o código avariado volta.",
+  "Until step 2 the project has a detached HEAD, and «Install» and «Integrate» are refused.":"Até ao passo 2 o projeto fica com o HEAD destacado, e «Instalar» e «Integrar» são recusados.",
+  "Data and migrations do not go back.":"Os dados e as migrações não voltam atrás.",
+  "The Chief does not run these commands and does not know whether you went back.":"O Chief não corre estes comandos e não sabe se voltaste atrás.",
+  "Worked out {t}.":"Calculado {t}.","Installing again is the safer choice.":"Instalar de novo é o mais seguro.",
+  "What will be verified:":"O que vai ser verificado:","It has to succeed twice in a row within {n} s.":"Tem de passar duas vezes seguidas em {n} s.",
+  "Is this commit the one running now?":"É este commit que está a correr agora?",
+  "Then it is verified: it has to succeed twice in a row within {n} s.":"Depois é verificado: tem de passar duas vezes seguidas em {n} s.",
+  "The install will not be verified.":"A instalação não será verificada.",
+  "A «verify» command in its install entry in projects.json would check that the service came up.":"Um comando «verify» na entrada de instalação do projects.json confirmaria que o serviço ficou de pé.",
+  "The history of installs (state/installs.json) could not be read: a commit to go back to may be missing.":"O histórico de instalações (state/installs.json) não se conseguiu ler: pode faltar um commit para onde voltar.",
+  "The history of installs (state/installs.json) could not be saved: it is lost when the Chief restarts.":"O histórico de instalações (state/installs.json) não se conseguiu gravar: perde-se quando o Chief reiniciar.",
+  "Verify again…":"Verificar de novo…","Confirm and verify":"Confirmar e verificar","Verifying the project on this server…":"A verificar o projeto neste servidor…",
+  "The project was installed, but its verification failed.":"O projeto foi instalado, mas a verificação falhou.",
+  "The project was installed, but its verification did not finish.":"O projeto foi instalado, mas a verificação não acabou.",
   "Stop every service of this project? The data is kept.":"Desligar todos os serviços deste projeto? Os dados mantêm-se.",
   "from docker compose in the project folder":"do docker compose na pasta do projeto",
   "Starting the Docker services…":"A ligar os serviços Docker…","Stopping the Docker services…":"A desligar os serviços Docker…",
@@ -990,6 +1074,8 @@ const PT = {
   "Disconnect":"Desligar",
   "Connect to Claude Code":"Ligar ao Claude Code",
   "Connecting adds a status line command to ~/.claude/settings.json (a backup is kept next to it). The Chief reads only the two percentages and when they reset; never credentials.":"Ligar acrescenta um comando de status line a ~/.claude/settings.json (fica uma cópia de segurança ao lado). O Chief lê só as duas percentagens e quando recomeçam; nunca credenciais.",
+  "How much of each account's week the workers may use":"Quanto da semana de cada conta os workers podem usar",
+  "From that percentage on, the workers leave the account and the rest of the week is kept for you. Empty: no limit. The numbers are read every 5 minutes, so choose a little less than what you must keep.":"A partir dessa percentagem, os workers saem da conta e o resto da semana fica reservado para ti. Vazio: sem limite. Os números são lidos de 5 em 5 minutos, por isso escolhe um pouco menos do que precisas mesmo de guardar.",
   "Restart a phase automatically once a usage limit has reset":"Reiniciar uma fase automaticamente quando o limite de utilização recomeçar",
   "A worker stopped by a limit is restarted after the limit resets (at most 3 times per request), unless Claude Code continues by itself.":"Um worker parado por um limite é reiniciado depois de o limite recomeçar (no máximo 3 vezes por pedido), a não ser que o Claude Code continue sozinho.",
   "Connected.":"Ligado.",
@@ -1052,12 +1138,22 @@ const PT = {
   "{n} worker(s) paused by a usage limit.":"{n} worker(s) parado(s) por um limite de utilização.",
   "Continues by itself in {t}.":"Continua sozinho dentro de {t}.",
   "The Chief restarts the phase in {t}.":"O Chief reinicia a fase dentro de {t}.",
+  "logged out: log in to use it":"sem sessão: faz login para a usar",
+  "kept for you from {n}% of the week, resets in {t}":"reservada para ti a partir de {n}% da semana, recomeça daqui a {t}",
+  "at the limit, resets in {t}":"no limite, recomeça daqui a {t}",
+  "no numbers yet":"ainda sem números",
+  "in use":"em uso",
+  "New workers start on this account":"Os workers novos arrancam nesta conta",
+  "New workers start on the first account that can work; one that reaches its limit goes on in the other.":"Os workers novos arrancam na primeira conta que possa trabalhar; o que chegar ao limite continua na outra.",
+  "switched account":"mudou de conta",
+  "Account":"Conta",
   "Paused by a usage limit":"Parado por um limite de utilização",
   "Claude Code continues by itself.":"O Claude Code continua sozinho.",
   "restarts once the limit has reset.":"reinicia quando o limite recomeçar.",
   "Restarted {n} time(s).":"Reiniciado {n} vez(es).",
   "paused by usage limit":"parado por limite de utilização",
   "Waiting for {m}: no slot is free yet; it starts in order of arrival.":"À espera do {m}: ainda não há vaga; arranca pela ordem de chegada.",
+  "Waiting: {m} off; it starts when one of them answers again.":"À espera: {m} desligado; arranca quando um deles voltar a responder.",
   "{l}: waiting in the queue":"{l}: à espera na fila",
   "Models per phase":"Modelos por fase",
   "from the pipeline":"do pipeline",
@@ -1066,6 +1162,20 @@ const PT = {
   "the request's model":"o modelo do pedido",
   "Claude Code":"Claude Code",
   "resumed after usage limit":"retomado após limite de utilização",
+  "Stopped by an API error: {e}. It restarts by itself (try {n} of {t}, {m} min after the error).":"Parou num erro da API: {e}. Recomeça sozinho (tentativa {n} de {t}, {m} min depois do erro).",
+  "{l}: waiting to restart after an API error{w}":"{l}: à espera para recomeçar depois de um erro da API{w}",
+  "{l}: stopped by an API error: {e}{w}":"{l}: parou num erro da API: {e}{w}",
+  "{l}: the phase could not be restarted: {e}":"{l}: não foi possível recomeçar a fase: {e}",
+  "It was not repeated: part of it may already have run. Check what was done before “Try again”, which closes that session, also when it has work in the background.":"Não foi repetido: uma parte pode já ter corrido. Confere o que foi feito antes de «Tentar de novo», que fecha essa sessão, mesmo com trabalho em segundo plano.",
+  "Check {logs} or try again.":"Vê {logs} ou tenta de novo.",
+  "The worker stopped by an API error: {e}":"O worker parou num erro da API: {e}",
+  "Ask again.":"Pergunta de novo.",
+  "waiting after an API error":"à espera depois de um erro da API",
+  "restarted after an API error":"recomeçado depois de um erro da API",
+  "API restart failed":"falhou o recomeço depois de um erro da API",
+  "API error: a retry does not help":"erro da API: repetir não resolve",
+  "API error: not restarted again":"erro da API: não volta a recomeçar",
+  "API error: not repeated, check what already ran":"erro da API: não foi repetido, confere o que já correu",
   "resume failed":"falhou a retoma",
   "Plan usage":"Uso do plano",
   "as of {t} ago":"há {t}",
@@ -1149,6 +1259,8 @@ const PT = {
   "Done@status":"Concluída",
   "Cancelled":"Cancelada",
   "Blocked":"Bloqueado",
+  "Paused":"Em pausa",
+  "{l}: stopped by a usage limit{w}":"{l}: parado por um limite de utilização{w}",
   "Idle":"Parado",
   "Waiting":"À espera",
   "Invalid response":"Resposta inválida",
@@ -1282,6 +1394,7 @@ const PT = {
   "Answer to your doubts":"Resposta às tuas dúvidas",
   "History":"Histórico",
   "worker launched":"worker lançado",
+  "worker continued":"worker retomado na mesma sessão",
   "finished":"terminou",
   "failed":"falhou",
   "worker still active":"worker ainda ativo",
@@ -1322,6 +1435,8 @@ const PT = {
   "held part cancelled":"parte retida cancelada",
   "held part launch failed":"arranque da parte retida falhou",
   "fan-out launch failed":"arranque da parte falhou",
+  "scope checked":"âmbito verificado","scope added":"âmbito acrescentado","joined into":"juntado a outro pedido",
+  "held":"em espera por outro pedido","held released":"espera terminada","started without waiting":"começou sem esperar","recreated as":"criado de novo",
   "integration created":"integração criada",
   "integration failed":"integração falhou",
   "integration launch failed":"arranque da integração falhou",
@@ -1469,6 +1584,50 @@ const PT = {
   "Then it is pushed to {r} ({u}), never forced.":"Depois é enviado (push) para {r} ({u}), nunca forçado.",
   "The project has no remote: nothing is pushed.":"O projeto não tem remoto: nada é enviado.",
   "What will run, into {into}:":"O que vai correr, em {into}:",
+  "Testing":"A testar",
+  "The junction test did not finish in time and was stopped.":"O teste da junção não acabou a tempo e foi parado.",
+  "The junction could not be made in a throw-away worktree.":"Não foi possível fazer a junção num worktree descartável.",
+  "The project moved while the junction was being made: nothing was tested.":"O projeto avançou enquanto a junção era feita: nada foi testado.",
+  "The project's test command could not be started.":"O comando de testes do projeto não arrancou.",
+  "The test process was ended from outside.":"O processo do teste foi terminado de fora.",
+  "The Chief was restarted in the middle of the junction test.":"O Chief reiniciou a meio do teste da junção.",
+  "The junction test stopped on an unexpected error (see the server's log).":"O teste da junção parou com um erro inesperado (vê o registo do servidor).",
+  "the tests entry of this project in projects.json is invalid: {why}":"a entrada de testes deste projeto no projects.json é inválida: {why}",
+  "«timeout» must be a number of seconds from 10 to {n}":"«timeout» tem de ser um número de segundos de 10 a {n}",
+  "expected an object with «command»":"esperado um objeto com «command»",
+  "«command» must be a non-empty string or list of strings":"«command» tem de ser um texto ou uma lista de textos não vazios",
+  "projects.json cannot be read: fix it before integrating":"não se consegue ler o projects.json: corrige-o antes de integrar",
+  "the tests entry in projects.json must be an object with one entry per project":"a entrada tests do projects.json tem de ser um objeto com uma entrada por projeto",
+  "Preparing the junction test…":"A preparar o teste da junção…",
+  "Junction test: waiting for a free test slot…":"Teste da junção: à espera de uma vaga de testes…",
+  "Testing the junction with the target, for {n} min…":"A testar a junção com o destino, há {n} min…",
+  "The target or the branch moved during the junction test, so it was stopped: «Integrate…» tests again.":"O destino ou o ramo avançou durante o teste da junção, que foi parado: «Integrar…» testa outra vez.",
+  "The last junction test no longer holds (the target, the branch or the command changed): «Integrate…» looks again.":"O último teste da junção já não vale (o destino, o ramo ou o comando mudou): «Integrar…» volta a ver.",
+  "✓ The junction with the target passed the tests.":"✓ A junção com o destino passou nos testes.",
+  "The branch conflicts with the target: the Chief cannot integrate it. Merge it by hand. Files: {f}":"O ramo tem conflitos com o destino: o Chief não o pode integrar. Funde-o à mão. Ficheiros: {f}",
+  "The junction with the target failed the tests (exit code {n}).":"A junção com o destino falhou nos testes (código de saída {n}).",
+  "You cancelled the junction test.":"Cancelaste o teste da junção.",
+  "The junction test did not run.":"O teste da junção não correu.",
+  "The old test may still be running: its process could not be identified.":"O teste antigo pode ainda estar a correr: não foi possível identificar o processo.",
+  "The command ended with code {n}: it may have been killed (for example, out of memory).":"O comando terminou com o código {n}: pode ter sido morto (por exemplo, por falta de memória).",
+  "{p} passed, {f} failed, {e} error(s), {s} skipped.":"{p} passaram, {f} falharam, {e} erro(s), {s} saltados.",
+  "No test numbers could be read.":"Não foi possível ler números de testes.",
+  "{n} more failure(s) are not listed.":"Há mais {n} falha(s) que não estão na lista.",
+  "Full log:":"Registo completo:",
+  "Cancel the test":"Cancelar teste",
+  "Test again":"Testar outra vez",
+  "Integrate anyway…":"Integrar na mesma…",
+  "Confirm and integrate despite the test":"Confirmar e integrar apesar do teste",
+  "Testing the junction: the result appears on this card.":"A testar a junção: o resultado aparece neste cartão.",
+  "Junction test cancelled.":"Teste da junção cancelado.",
+  "junction test started":"teste da junção iniciado",
+  "junction test passed":"teste da junção passou",
+  "junction test failed":"teste da junção falhou",
+  "junction test did not run":"teste da junção não correu",
+  "junction test cancelled":"teste da junção cancelado",
+  "junction conflict":"conflito na junção",
+  "junction test out of date":"teste da junção caducado",
+  "integrated despite the junction test":"integrado apesar do teste da junção",
   "integrated":"integrado",
   "integration failed":"integração falhou",
   "The cancelled work is still on disk: its worktree and the branch {br}.":"O trabalho cancelado continua no disco: o worktree e o ramo {br}.",
@@ -1514,7 +1673,153 @@ const PT = {
   "Remove from list":"Remover da lista",
   "Removing takes the project off the list and never deletes the folder.":"Remover tira o projeto da lista e nunca apaga a pasta.",
   "Remove this project from the list?":"Remover este projeto da lista?",
-  "Project removed from the list.":"Projeto removido da lista."
+  "Project removed from the list.":"Projeto removido da lista.",
+  // Settings → «Models»
+  "{x} is off":"{x} desligado",
+  "{x} are off":"{x} desligados",
+  "{x}: not checked yet":"{x}: a verificar",
+  "it runs on {m}":"corre em {m}",
+  "it runs on the request's model, else Claude Code's":"corre no modelo do pedido, senão no do Claude Code",
+  "questions are refused until a server answers":"as perguntas são recusadas até um servidor responder",
+  "these phases wait until a server answers":"estas fases ficam à espera até um servidor responder",
+  "Claude Code's":"Claude Code",
+  "the pipeline's, else Claude Code's":"o do pipeline, senão Claude Code",
+  "the request's model, else sonnet":"o do pedido, senão sonnet",
+  "the request's model, else Claude Code's":"o do pedido, senão Claude Code",
+  "features and maintenance":"funcionalidades e manutenção",
+  "also the diagnosis of a bug fix":"também o diagnóstico de uma correção de bug",
+  "also the plan of a production release":"também o plano da passagem a produção",
+  "features, bug fixes and maintenance":"funcionalidades, correções e manutenção",
+  "also the report of an analysis, the local commit of «Publish» and the regression of a release":"também o relatório de uma análise, o commit local do «Publicar» e a regressão da passagem a produção",
+  "also the check of an analysis, the publication and the promotion":"também a verificação de uma análise, a publicação e a promoção",
+  "«Ask the worker»; the model chosen on the card for the current phase wins":"«Perguntar ao worker»; o modelo escolhido no cartão para a fase atual ganha",
+  "the drafts of the inbox promoted to the notes":"os rascunhos da inbox promovidos para as notas",
+  "the vault check and the names of the links in the vault map":"a verificação do vault e os nomes das ligações no mapa do vault",
+  "{n} waiting phase(s) may change model; {m}: not checked yet":"{n} fase(s) em espera podem mudar de modelo; {m}: a verificar",
+  "and may start on Anthropic":"e podem arrancar na Anthropic",
+  "{n} waiting phase(s) keep waiting, for another server":"{n} fase(s) continuam em espera, por outro servidor",
+  "{n} waiting phase(s) will run on {m}":"{n} fase(s) em espera passam a correr em {m}",
+  "{n} waiting phase(s) will run on {m}, on Anthropic":"{n} fase(s) em espera passam a correr em {m}, na Anthropic",
+  "{n} waiting phase(s) will run on the model of Claude Code, on Anthropic":"{n} fase(s) em espera passam a correr no modelo do Claude Code, na Anthropic",
+  "Model: what you choose on a card and the models of your own pipelines win over these settings.":"Modelo: o que escolhes num cartão e os modelos dos teus pipelines ganham a estas definições.",
+  "Effort: these settings win over the pipeline.":"Esforço: estas definições ganham ao pipeline.",
+  "A change applies the next time each phase starts, waiting phases included. Workers already running keep their model.":"Uma alteração vale no próximo arranque de cada fase, incluindo as que estão em espera. Os workers já a correr mantêm o modelo.",
+  "Saving also puts in effect what was edited by hand in projects.json for these settings.":"Guardar ativa também o que foi editado à mão no projects.json para estas definições.",
+  "the phases routed to it wait in the queue until a server answers":"as fases encaminhadas para ele ficam em espera na fila até um servidor responder",
+  "questions to the worker are refused":"as perguntas ao worker são recusadas",
+  "not in the menu: it still applies":"fora do menu: continua a valer",
+  "invalid: ignored":"inválido: ignorado",
+  "it does not work here: choose a model of the menu":"não funciona aqui: escolhe um modelo do menu",
+  "The model of the request":"O modelo do pedido",
+  "Keep it":"Manter",
+  "removed when you save":"removida ao guardar",
+  "has no effect":"sem efeito",
+  "New exception":"Nova exceção",
+  "Add exception":"Adicionar exceção",
+  "exceptions per request type":"exceções por tipo de pedido",
+  "An exception wins over the line of its phase, for one type of request. Without it the type follows the line again.":"Uma exceção ganha à linha da sua fase, para um tipo de pedido. Sem ela, o tipo volta a seguir a linha.",
+  "Fall back to Anthropic when the profiles are off":"Recorrer à Anthropic quando os perfis estão desligados",
+  "Switched off, when no server of a profile answers:":"Desligado, quando nenhum servidor de um perfil responde:",
+  "Confirm and save":"Confirmar e guardar",
+  "Save ({n})":"Guardar ({n})",
+  "Discard changes":"Descartar alterações",
+  "Vault check":"Verificação do vault",
+  "Vault curation":"Curadoria do vault",
+  "Architecture":"Arquitetura","Sequence":"Sequência","Diagram":"Diagrama","New diagram":"Novo diagrama","New diagram…":"Novo diagrama…","Draw the diagram":"Desenhar o diagrama",
+  "Cited lines confirmed; the drawing was not checked":"Linhas citadas confirmadas; o desenho não foi conferido",
+  "Checking the diagram…":"A verificar o diagrama…","Links inside the diagram do not open here":"As ligações dentro do diagrama não abrem aqui",
+  "Open the new diagram":"Abrir o diagrama novo","Verify again":"Verificar outra vez","Follow it on Today":"Acompanhar em Hoje",
+  "Remove it? It cost tokens and cannot be recovered.":"Remover? Custou tokens e não se recupera.","Remove it? It can be generated again.":"Remover? Pode gerar-se de novo.","Document removed.":"Documento removido.",
+  "When it closes, it replaces the current one":"Quando fechar, substitui o atual","Default model: {m}, {s}":"Modelo por omissão: {m}, {s}","from Settings":"das Definições","from Claude Code":"do Claude Code",
+  "Subject (required)":"Assunto (obrigatório)","Subject (empty: the whole project)":"Assunto (vazio: o projeto todo)",
+  "From commit {c} of {b}; uncommitted changes are left out. A worker draws it and it spends from your plan.":"A partir do commit {c} de {b}; as alterações por comitar não entram. É desenhado por um worker e gasta do teu plano.",
+  "Diagram asked for: follow it on Today.":"Diagrama pedido: acompanha-o em Hoje.","Diagrams: {e}":"Diagramas: {e}","Code analysis: {e}":"Análise de código: {e}",
+  "The diagram passed the check. Open it, answer the questions if there are any, and approve to keep it.":"O diagrama passou na verificação. Abre-o, responde às perguntas se houver, e aprova para o guardar.",
+  "The diagram was refused: {e}. Say what to change, or cancel.":"O diagrama foi recusado: {e}. Diz o que mudar, ou cancela.",
+  "The diagram could not be checked: {e}. Verifying again spends no tokens.":"Não foi possível verificar o diagrama: {e}. Verificar outra vez não gasta tokens.",
+  "The worker asks you something before it delivers a diagram: answer below.":"O worker pergunta-te uma coisa antes de entregar um diagrama: responde em baixo.",
+  "The last try was refused: {e}":"A última tentativa foi recusada: {e}","The diagram is on the project's page.":"O diagrama está na página do projeto.",
+  "Approve and keep":"Aprovar e guardar","The check starts again.":"A verificação recomeça.","the diagram":"o diagrama",
+  "diagram verified":"diagrama verificado","diagram refused":"diagrama recusado","diagram fixes":"diagrama devolvido ao worker","diagram check failed":"verificação do diagrama falhou",
+  "diagram kept":"diagrama guardado","diagram launch failed":"lançamento do diagrama falhou",
+  "Diagrams and analysis":"Diagramas e análise","Code analysis":"Análise de código","made by the Chief, kept outside the repo":"feito pelo Chief, guardado fora do repo",
+  "Cited files unchanged · {n} commit(s) since":"Ficheiros citados sem alterações · {n} commit(s) desde então",
+  "{n} cited file(s) changed · {m} commit(s) since":"{n} ficheiro(s) citado(s) mudaram · {m} commit(s) desde então",
+  "Cannot be compared: the commit no longer exists in this repo":"Não comparável: o commit já não existe neste repo",
+  "No import was linked to a file of the project: the dependencies may be missing. Try «Another language or folder»":"Nenhum import ficou ligado a um ficheiro do projeto: podem faltar dependências. Experimenta «Outra linguagem ou pasta»",
+  "Waiting its turn":"À espera da vez","Being made…":"A gerar…","Failed: {e}":"Falhou: {e}",
+  "Contains excerpts of the code: do not share it outside the team":"Contém excertos do código: não partilhar fora da equipa",
+  "Made from the last commit of {b}; uncommitted changes are left out":"Gera-se a partir do último commit de {b}; as alterações por comitar não entram",
+  "Open@document":"Abrir","Generate":"Gerar","Generate again":"Gerar de novo","free":"grátis","{n} code files":"{n} ficheiros de código",
+  "Files left out because of their name, and links ({n})":"Ficheiros retirados pelo nome, e ligações ({n})",
+  "Another language or folder":"Outra linguagem ou pasta","Language@code":"Linguagem","Folder (empty: the whole repo)":"Pasta (vazio: o repo todo)",
+  "Making the analysis…":"A gerar a análise…","Cancelling…":"A cancelar…",
+  "Model profiles":"Perfis de modelos",
+  "Models reached through another server, such as a gateway or a model of your own. They show in every model menu.":"Modelos que respondem noutro servidor, como um gateway ou um modelo teu. Aparecem em todos os menus de modelos.",
+  "model_profiles in projects.json is not an object: fix it by hand first.":"model_profiles no projects.json não é um objeto: corrige-o primeiro à mão.",
+  "Add model":"Adicionar modelo",
+  "Lowercase letters, numbers, dots, hyphens and underscores. It cannot be changed later.":"Letras minúsculas, números, pontos, hífenes e sublinhados. Não se pode mudar depois.",
+  "API address":"Endereço da API",
+  "http:// or https://, without /v1: Claude Code adds /v1/messages by itself.":"http:// ou https://, sem /v1: o Claude Code acrescenta /v1/messages sozinho.",
+  "Model on the server":"Modelo no servidor",
+  "Small model (optional)":"Modelo pequeno (opcional)",
+  "For Claude Code's small tasks; empty: the same model.":"Para as tarefas pequenas do Claude Code; vazio: o mesmo modelo.",
+  "Context window (tokens)":"Janela de contexto (tokens)",
+  "At least 32000. Below 100000, long tasks and a big CLAUDE.md may fail.":"No mínimo 32000. Abaixo de 100000, tarefas longas e um CLAUDE.md grande podem falhar.",
+  "Command that prints the key (optional)":"Comando que mostra a chave (opcional)",
+  "Write the command that prints the key, never the key nor a password. Claude Code runs it; the Chief never does, nor sees what it prints.":"Escreve o comando que mostra a chave, nunca a chave nem uma senha. Quem o corre é o Claude Code; o Chief nunca o corre nem vê o que ele mostra.",
+  "Settings file":"Ficheiro de settings",
+  "Your own file: the Chief never opens it nor writes to it.":"O teu ficheiro: o Chief nunca o abre nem escreve nele.",
+  "Health address":"Endereço de saúde",
+  "If the API is a gateway, give the address of the model's own server: a gateway answers even when the model is off. Empty: always taken as on.":"Se for um gateway, indica o endereço do próprio servidor do modelo: um gateway responde mesmo com o modelo desligado. Vazio: conta sempre como ligado.",
+  "When its server is off, use":"Com o servidor desligado, usar",
+  "«Anthropic», or a model of the menu, means waiting until a server of the chain answers: falling back to Anthropic is switched off.":"«Anthropic», ou um modelo do menu, significa esperar até um servidor da cadeia responder: o recurso à Anthropic está desligado.",
+  "Most requests at once":"Máximo de pedidos em simultâneo",
+  "Empty: no limit.":"Vazio: sem limite.",
+  "Cost":"Custo",
+  "Without a price":"Sem preço",
+  "Local: it costs nothing":"Local: não custa nada",
+  "Prices per million tokens":"Preços por milhão de tokens",
+  "Its tokens are counted and its cost shows as «no price».":"Os tokens são contados e o custo aparece como «sem preço».",
+  "Input (USD)":"Entrada (USD)",
+  "Output (USD)":"Saída (USD)",
+  "Cache write, 5 min":"Escrita na cache, 5 min",
+  "Cache write, 1 h":"Escrita na cache, 1 h",
+  "Cache read (USD)":"Leitura da cache (USD)",
+  "The cache prices are optional: empty, they are the same as the input's.":"Os preços da cache são opcionais: vazios, são iguais ao de entrada.",
+  "The Chief writes the settings file, in {p}. Changes made to it by hand are lost at the next start.":"O Chief escreve o ficheiro de settings, em {p}. Alterações feitas à mão neste ficheiro perdem-se no próximo arranque.",
+  "written by the Chief":"escrito pelo Chief",
+  "your own file":"ficheiro teu",
+  "ignored":"ignorado",
+  "server on":"servidor ligado",
+  "server off":"servidor desligado",
+  "not checked yet":"ainda não verificado",
+  "no health address":"sem endereço de saúde",
+  "Removed: {n}.":"Removido: {n}.",
+  "Its settings file could not be deleted: delete it by hand at {p}":"Não foi possível apagar o ficheiro de settings dele: apaga-o à mão em {p}",
+  "Not removed: it is still used. Change these first:":"Não foi removido: ainda está a ser usado. Muda primeiro:",
+  "«Models» in Settings":"«Modelos» nas Definições",
+  "Fallback of another profile":"Recurso de outro perfil",
+  "Your pipelines":"Os teus pipelines",
+  "Claude Code will run this command on this machine and send what it prints to {u}:":"O Claude Code vai correr este comando nesta máquina e enviar o que ele mostrar para {u}:",
+  "These workers end with the old data; the change is for the next ones:":"Estes workers acabam com os dados antigos; a mudança vale para os próximos:",
+  "These waiting phases may move to another model:":"Estas fases em fila podem passar para outro modelo:",
+  "Claude Code did not say which workers are running: any on this profile end with the old data.":"O Claude Code não disse que workers estão a correr: os que estiverem neste perfil acabam com os dados antigos.",
+  "Context window below 100000: long tasks and a big CLAUDE.md may fail.":"Janela de contexto abaixo de 100000: tarefas longas e um CLAUDE.md grande podem falhar.",
+  "The health address stayed as it was: check that it still belongs to this server.":"O endereço de saúde ficou como estava: confirma que ainda é o deste servidor.",
+  "The price of zero left by the profile that was removed is gone: what its workers did now shows without a price.":"O preço zero deixado pelo perfil removido foi apagado: o que os workers dele fizeram aparece agora sem preço.",
+  "The settings file is not there yet: until it is, no worker can start on this profile.":"O ficheiro de settings ainda não existe: até existir, nenhum worker arranca neste perfil.",
+  "No price: its tokens are counted and its cost shows as «no price».":"Sem preço: os tokens são contados e o custo aparece como «sem preço».",
+  "It has no health address: nothing was asked, and the Chief takes it as always on.":"Não tem endereço de saúde: nada foi perguntado e o Chief conta-o sempre como ligado.",
+  "The server answers ({c}).":"O servidor responde ({c}).",
+  "The server answers and asks for a key ({c}).":"O servidor responde e pede chave ({c}).",
+  "The server answers 404: check the address.":"O servidor responde 404: confirma o URL.",
+  "The server is off (a gateway answered {c}). The profile was saved.":"O servidor está em baixo (um gateway respondeu {c}). O perfil foi gravado.",
+  "The server did not answer: it is off. The profile was saved.":"O servidor não respondeu: está em baixo. O perfil foi gravado.",
+  "The server answered {c}.":"O servidor respondeu {c}.",
+  "This does not prove that the server speaks Anthropic's protocol, nor that the key works.":"Isto não prova que o servidor fala o protocolo da Anthropic, nem que a chave serve.",
+  "«{n}» is also a Claude model: whatever uses that name next goes to Anthropic.":"«{n}» é também um modelo do Claude: quem usar esse nome a seguir vai para a Anthropic.",
+  "This removes the profile «{n}».":"Isto remove o perfil «{n}»."
 };
 let LANG="en";
 try{const q=new URLSearchParams(location.search).get("lang"),sv=localStorage.getItem("lang");
@@ -1539,6 +1844,8 @@ function costTip(c,t){t=t||_fmt;
 // </format>
 // A key may end in "@context" (e.g. "ready@plan") to let Portuguese choose gender/number; English ignores the suffix.
 const tt=(en,v)=>{const s0=LANG==="pt"&&PT[en]!==undefined?PT[en]:en.replace(/@\w+$/,"");return v?s0.replace(/\{(\w+)\}/g,(m,k)=>k in v?v[k]:m):s0;};
+// the output of an install in the page's language: the server sends the Portuguese text along (the cards are cached for every language)
+const outText=l=>(LANG==="pt"&&l.output_pt)||l.output||"";
 function applyStatic(){
   document.documentElement.lang=LANG==="pt"?"pt-PT":"en";
   document.querySelectorAll("#langSw button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.l===LANG)));
@@ -1676,13 +1983,47 @@ function dockerView(dk){
   return {state,running,total,busy,canUp:ok&&total>0&&running<total,canStop:ok&&running>0};
 }
 // «Install on this server» on a project page (null: not a git project, or the demo). how: the sentence key for its method.
-function installView(ins,plan){
+function installView(ins,plan,vplan){
   if(!ins)return null;
-  const how=ins.method==="compose"?"Rebuilds and restarts it with docker compose up -d --build."
+  // an entry that cannot be read says nothing about how the project installs
+  const how=ins.error?"":ins.method==="compose"?"Rebuilds and restarts it with docker compose up -d --build."
     :ins.method==="command"?"Runs its install command from projects.json:":"No compose file and no install command: it only updates the code.";
-  const busy=ins.busy||null;
-  return {busy,how,canPlan:!busy&&!plan,canGo:!busy&&!!plan&&!!plan.ok};
+  const busy=ins.busy||null,idle=!busy&&!plan&&!vplan;
+  return {busy,how,busyText:ins.phase==="verifying"?"Verifying…":"Installing…",canPlan:idle,canGo:!busy&&!!plan&&!!plan.ok,
+    canVerify:idle&&!!ins.can_verify,canVerifyGo:!busy&&!!vplan&&!!vplan.ok};
 }
+// how an install ended, in words (the server decides the state). A HEAD that moved meanwhile outranks it: nothing is known of the commit
+function installWords(l){
+  if(l.moved)return "the code changed during the install: install again";
+  if(l.state==="verified"&&l.default)return "installed, services running (default verification); it does not prove that the application answers";
+  return {verified:"installed, verified",unverified:"installed, not verified","verify-failed":"Verification failed",
+    unfinished:"installed, verification not finished",unknown:"result unknown (the install may still be running)"}[l.state]||(l.ok?"done":"failed");
+}
+// «Diagrams and analysis» on a project page (null: the demo): what each document's line says and which buttons it offers
+const DGM_LANGS={py:"Python",ts:"TypeScript/JavaScript",java:"Java",kotlin:"Kotlin"};
+function dgmView(b,t){
+  if(!b)return null;
+  t=t||_rt;const off=b.reason||"",offDiagram=b.diagram_reason||"",making=b.diagrams||[],name=x=>[DGM_LANGS[x.lang]||x.lang,x.folder].filter(Boolean).join(" · ");
+  const fresh=f=>f.state==="same"?{cls:"",text:t("Cited files unchanged · {n} commit(s) since",{n:f.passed})}
+    :f.state==="changed"?{cls:"warn",text:t("{n} cited file(s) changed · {m} commit(s) since",{n:f.changed,m:f.passed})}
+    :{cls:"warn",text:t("Cannot be compared: the commit no longer exists in this repo",{})};
+  const ran=r=>r.state==="waiting"?{cls:"",text:t("Waiting its turn",{})}:r.state==="running"?{cls:"",text:t("Being made…",{})}
+    :r.state==="cancelled"?{cls:"",text:t("Cancelled",{})}:r.state==="interrupted"?{cls:"bad",text:r.reason||""}
+    :{cls:"bad",text:t("Failed: {e}",{e:r.reason||""})};
+  const drawn=x=>[t(x.kind==="sequence"?"Sequence":"Architecture",{}),x.subject].filter(Boolean).join(" · "),same=(x,y)=>x.kind===y.kind&&(x.subject||"").toLowerCase()===(y.subject||"").toLowerCase();
+  const step=m=>m.verifying?{cls:"",text:t("Checking the diagram…",{})}:m.status==="working"?{cls:"",text:t("Being made…",{})}:m.status==="awaiting"?{cls:"warn",text:t("To decide",{})}:{cls:"bad",text:t("Failed",{})};
+  const rows=(b.rows||[]).map(r=>{
+    if(r.kind!=="analysis"){
+      const busy=making.some(m=>same(m,r));
+      return {...r,drawn:true,title:drawn(r),words:[fresh(r.fresh||{}),{cls:"",text:t("Cited lines confirmed; the drawing was not checked",{})}],canOpen:true,canAgain:!busy&&!offDiagram,canCancel:false,canRemove:!busy};
+    }
+    const has=!!r.commit,live=!!r.run&&["waiting","running"].includes(r.run.state);
+    return {...r,title:t("Code analysis",{})+" · "+name(r),words:[...(has?[fresh(r.fresh||{})]:[]),...(has&&r.unlinked?[{cls:"warn",text:t("No import was linked to a file of the project: the dependencies may be missing. Try «Another language or folder»",{})}]:[]),...(r.run?[ran(r.run)]:[]),...(has?[{cls:"",text:t("Contains excerpts of the code: do not share it outside the team",{})}]:[])],canOpen:has,canAgain:!live&&!off,canCancel:live,canRemove:!live};
+  });
+  return {off,offDiagram,rows,making:making.map(m=>({...m,title:drawn(m),words:[step(m)]})),proposals:(b.proposals||[]).map(p=>({...p,title:t("Code analysis",{})+" · "+name(p)}))};
+}
+// what the window sends: the model only when the user changed it
+const dgmAsk=(kind,subject,model)=>({action:"request",type:kind,subject:subject.trim(),...(model?{phase_models:{build:model}}:{})});
 // </routes>
 // <pipelines>
 // the Pipelines page: pure helpers. Editing never mutates: every helper returns a new definition and the page keeps that one.
@@ -1786,6 +2127,263 @@ const pipeFlow=(d,t,nm)=>d.steps.map(s=>s.type==="approval"?"✋ "+t("your appro
 // the pipelines of the user that can start a request: [{id, label, kind}] from the rows of /api/pipelines
 const pipeChoices=rows=>(rows||[]).filter(r=>r.origin==="user"&&r.valid&&r.runnable).map(r=>({id:r.id,label:r.name||r.id,kind:r.kind}));
 // </pipelines>
+// <models>  «Models» in Settings: the draft (only what differs from what is saved), the sentences and the HTML. No DOM; the server
+// (scripts/modelsettings.py) sends data and these functions say it in the page's language. A value is null (no entry: the default),
+// "" (follows the request's model) or a name.
+const mdNew=()=>({pm:{},pe:{},fb:null});
+const MD_MAP={pm:"phase_models",pe:"phase_efforts"};
+function mdSaved(view,map,key){
+  if(map==="fb")return view.anthropic_fallback;
+  const r=view.rows.find(x=>x.phase===key),x=map==="pm"&&view.exceptions.find(e=>e.key===key),dead=view.dead.find(e=>e.map===MD_MAP[map]&&e.key===key);
+  if(r)return map==="pe"?(r.effort_state==="default"?null:r.effort):r.model_state==="default"?null:r.model;
+  return x?x.model:dead?dead.value:null;
+}
+function mdSet(draft,view,map,key,value){
+  const same=mdSaved(view,map,key)===value;
+  if(map==="fb")return {...draft,fb:same?null:value};
+  const {[key]:_,...rest}=draft[map];
+  return {...draft,[map]:same?rest:{...rest,[key]:value}};
+}
+// after a reload: what is already saved stops being a change
+function mdPrune(draft,view){
+  let d=mdNew();
+  for(const map of ["pm","pe"])for(const [k,v] of Object.entries(draft[map]))d=mdSet(d,view,map,k,v);
+  return draft.fb===null?d:mdSet(d,view,"fb","",draft.fb);
+}
+const mdCount=d=>Object.keys(d.pm).length+Object.keys(d.pe).length+(d.fb===null?0:1);
+function mdBody(d,expect){
+  return {...(Object.keys(d.pm).length?{phase_models:d.pm}:{}),...(Object.keys(d.pe).length?{phase_efforts:d.pe}:{}),
+    ...(d.fb===null?{}:{anthropic_fallback:d.fb}),...(expect?{expect}:{})};
+}
+const mdNow=(view,d,map,key)=>key in d[map]?d[map][key]:mdSaved(view,map,key);
+const mdRows=(view,d)=>view.rows.map(r=>({...r,now:mdNow(view,d,"pm",r.phase),nowEffort:mdNow(view,d,"pe",r.phase),changed:r.phase in d.pm||r.phase in d.pe}));
+function mdExceptions(view,d){
+  const saved=view.exceptions.map(x=>{const v=d.pm[x.key];return {...x,now:v===undefined||v===null?x.model:v,state:v===undefined?"saved":v===null?"removed":"changed"};});
+  const fresh=Object.keys(d.pm).filter(k=>k.includes(":")&&d.pm[k]!==null&&!view.exceptions.some(x=>x.key===k));
+  return [...saved,...fresh.map(k=>({key:k,kind:k.split(":")[0],phase:k.split(":")[1],model:"",model_state:"menu",warn:null,now:d.pm[k],state:"new"}))];
+}
+// the phases of a request type that have no exception yet
+function mdFree(view,d,kind){
+  const used=new Set(mdExceptions(view,d).filter(x=>x.state!=="removed").map(x=>x.key));
+  return view.pairs.filter(([k,p])=>k===kind&&!used.has(k+":"+p)).map(([,p])=>p);
+}
+function mdWarn(w,tt){
+  if(!w)return "";
+  const names=w.down.join(", "),off=!names?"":w.down.length>1?tt("{x} are off",{x:names}):tt("{x} is off",{x:names});
+  if(w.state==="unknown")return (off?off+"; ":"")+tt("{x}: not checked yet",{x:w.unknown});
+  const then=w.state==="moved"||w.effect==="runs"&&w.to?tt("it runs on {m}",{m:w.to})
+    :w.effect==="runs"?tt("it runs on the request's model, else Claude Code's")
+    :w.effect==="refuse"?tt("questions are refused until a server answers"):tt("these phases wait until a server answers");
+  return off+": "+then;
+}
+const MD_VAULT=["sanitize","curation"];   // the jobs of the vault: no request, never a model profile
+function mdDefault(phase,what,tt){
+  if(MD_VAULT.includes(phase)||what==="effort"&&phase==="qa")return tt("Claude Code's");
+  if(what==="effort")return tt("the pipeline's, else Claude Code's");
+  return phase==="qa"?tt("the request's model, else sonnet"):tt("the request's model, else Claude Code's");
+}
+function mdCovers(phase,tt){
+  return {concept:tt("features and maintenance"),"concept-validation":tt("features and maintenance"),spec:tt("also the diagnosis of a bug fix"),
+    plan:tt("also the plan of a production release"),"plan-validation":tt("features, bug fixes and maintenance"),
+    build:tt("also the report of an analysis, the local commit of «Publish» and the regression of a release"),
+    review:tt("also the check of an analysis, the publication and the promotion"),
+    qa:tt("«Ask the worker»; the model chosen on the card for the current phase wins"),
+    sanitize:tt("the vault check and the names of the links in the vault map"),curation:tt("the drafts of the inbox promoted to the notes")}[phase]||"";
+}
+function mdConfirm(c,tt){
+  return c.to.map(x=>{
+    if(x.unknown)return tt("{n} waiting phase(s) may change model; {m}: not checked yet",{n:x.n,m:x.model})+(c.fallback?" "+tt("and may start on Anthropic"):"");
+    if(x.wait)return tt("{n} waiting phase(s) keep waiting, for another server",{n:x.n});
+    if(!x.anthropic)return tt("{n} waiting phase(s) will run on {m}",{n:x.n,m:x.model});
+    return x.model?tt("{n} waiting phase(s) will run on {m}, on Anthropic",{n:x.n,m:x.model}):tt("{n} waiting phase(s) will run on the model of Claude Code, on Anthropic",{n:x.n});
+  }).join(". ")+".";
+}
+function mdFixed(tt){
+  return {model:tt("Model: what you choose on a card and the models of your own pipelines win over these settings."),
+    effort:tt("Effort: these settings win over the pipeline."),
+    when:tt("A change applies the next time each phase starts, waiting phases included. Workers already running keep their model."),
+    hand:tt("Saving also puts in effect what was edited by hand in projects.json for these settings."),
+    off:[tt("the phases routed to it wait in the queue until a server answers"),
+      tt("questions to the worker are refused")]};
+}
+// the menu of one line; a value is "d" (the default) or "=" and the model or effort. What is saved but not offered stays as an option
+function mdMenu(map,key,now,o){
+  const opt=(v,text)=>`<option value="${esc(v)}"${(now===null?"d":"="+now)===v?" selected":""}>${esc(text)}</option>`;
+  const names=o.names.includes(now)||now===null||now===""?o.names:[...o.names,now];
+  return `<label><span class="mdl">${esc(o.title)}</span><select data-md="${map}" data-key="${esc(key)}" aria-label="${esc(o.title+": "+o.line)}">`
+    +(o.def?opt("d",o.def):"")+(o.follow?opt("=",o.follow):"")+names.map(m=>opt("="+m,m)).join("")+"</select></label>";
+}
+function mdMark(state,tt){
+  return state==="offmenu"?tt("not in the menu: it still applies"):state==="invalid"?tt("invalid: ignored")
+    :state==="noprofile"?tt("it does not work here: choose a model of the menu"):"";
+}
+// what is said under a line; about what is saved, so nothing once the draft changes it
+function mdNotes(x,now,tt){
+  const mark=(what,s)=>s?`<p class="mdnote mdmark">${esc(what+": "+s)}</p>`:"";
+  return (now.model?mark(tt("Model"),mdMark(x.model_state,tt)):"")+(now.effort?mark(tt("Effort"),mdMark(x.effort_state,tt)):"")
+    +(now.model&&x.warn?`<p class="mdnote mdwarn">${esc(mdWarn(x.warn,tt))}</p>`:"");
+}
+function mdRowHtml(view,d,r,tt,nm){
+  const line=nm.phase(r.phase),all=MD_VAULT.includes(r.phase)?view.models:[...view.models,...view.profiles],def=w=>tt("Default")+" · "+mdDefault(r.phase,w,tt);
+  return `<div class="mdrow${r.changed?" chg":""}"><div class="mdn"><b>${esc(line)}</b><span class="m">${esc(mdCovers(r.phase,tt))}</span></div>`
+    +mdMenu("pm",r.phase,r.now,{title:tt("Model"),line,names:all,def:def("model"),follow:r.phase==="qa"?tt("The model of the request"):""})
+    +mdMenu("pe",r.phase,r.nowEffort,{title:tt("Effort"),line,names:view.efforts,def:def("effort")})
+    +mdNotes(r,{model:!(r.phase in d.pm),effort:!(r.phase in d.pe)},tt)+"</div>";
+}
+function mdExcHtml(view,x,tt,nm){
+  const line=nm.kind(x.kind)+" · "+nm.phase(x.phase,x.kind),gone=x.state==="removed";
+  const btn=gone?`<button class="btn sm ghost" type="button" data-mdb="keep" data-map="pm" data-key="${esc(x.key)}">${esc(tt("Keep it"))}</button>`
+    :`<button class="btn sm ghost" type="button" data-mdb="rm" data-map="pm" data-key="${esc(x.key)}">${esc(tt("Remove"))}</button>`;
+  return `<div class="mdrow mdexc${x.state==="saved"?"":" chg"}${gone?" gone":""}"><div class="mdn"><b>${esc(line)}</b></div>`
+    +(gone?`<span class="m">${esc(tt("removed when you save"))}</span>`:mdMenu("pm",x.key,x.now,{title:tt("Model"),line,names:[...view.models,...view.profiles],follow:tt("The model of the request")}))
+    +btn+(gone?"":mdNotes(x,{model:x.state==="saved",effort:false},tt))+"</div>";
+}
+function mdDeadHtml(d,x,tt){
+  const map=x.map==="phase_models"?"pm":"pe",gone=x.key in d[map];
+  return `<div class="mdrow mdexc${gone?" chg gone":""}"><div class="mdn"><b>${esc(x.key)}</b><span class="m">${esc(x.map+": "+x.value)}</span></div>`
+    +`<span class="m">${esc(gone?tt("removed when you save"):tt("has no effect"))}</span>`
+    +`<button class="btn sm ghost" type="button" data-mdb="${gone?"keep":"rm"}" data-map="${map}" data-key="${esc(x.key)}">${esc(gone?tt("Keep it"):tt("Remove"))}</button></div>`;
+}
+// what the «Add exception» line has chosen: a type with something free, one of its free phases, a model
+function mdPick(view,d,add){
+  const kinds=[...new Set(view.pairs.map(p=>p[0]))].filter(k=>mdFree(view,d,k).length),kind=kinds.includes(add.kind)?add.kind:kinds[0]||"";
+  const phases=mdFree(view,d,kind),names=["",...view.models,...view.profiles];
+  return {kinds,phases,names,kind,phase:phases.includes(add.phase)?add.phase:phases[0]||"",model:names.includes(add.model)?add.model:""};
+}
+function mdAddHtml(view,d,add,tt,nm){
+  const p=mdPick(view,d,add);if(!p.kind)return "";
+  const sel=(what,title,list,now,text)=>`<label><span class="mdl">${esc(title)}</span><select data-mda="${what}" aria-label="${esc(tt("New exception")+": "+title)}">`
+    +list.map(v=>`<option value="${esc(v)}"${v===now?" selected":""}>${esc(text(v))}</option>`).join("")+"</select></label>";
+  return `<div class="mdadd">${sel("kind",tt("Type"),p.kinds,p.kind,nm.kind)}${sel("phase",tt("Phase"),p.phases,p.phase,v=>nm.phase(v,p.kind))}`
+    +`${sel("model",tt("Model"),p.names,p.model,v=>v||tt("The model of the request"))}<button class="btn" type="button" data-mdb="add">${esc(tt("Add exception"))}</button></div>`;
+}
+function mdHtml(view,d,ui,tt,nm){
+  const n=mdCount(d),t=mdFixed(tt),exc=mdExceptions(view,d),on=d.fb===null?view.anthropic_fallback:d.fb,p=s=>`<p class="m">${esc(s)}</p>`;
+  return `<h4>${esc(tt("Models"))}</h4>${p(t.when)}${p(t.model+" "+t.effort)}
+    <div class="mdrows">${mdRows(view,d).map(r=>mdRowHtml(view,d,r,tt,nm)).join("")}</div>
+    <details class="mdadv"${ui.open?" open":""}><summary>${esc(tt("Advanced"))} · ${esc(tt("exceptions per request type"))} (${exc.length})</summary>
+      ${p(tt("An exception wins over the line of its phase, for one type of request. Without it the type follows the line again."))}
+      ${exc.map(x=>mdExcHtml(view,x,tt,nm)).join("")}${view.dead.map(x=>mdDeadHtml(d,x,tt)).join("")}${mdAddHtml(view,d,ui.add,tt,nm)}</details>
+    <label class="row"><input type="checkbox" data-md="fb" data-key=""${on?" checked":""}> <span>${esc(tt("Fall back to Anthropic when the profiles are off"))}</span></label>
+    <p class="m">${esc(tt("Switched off, when no server of a profile answers:"))}</p><ul class="mdoff">${t.off.map(x=>`<li class="m">${esc(x)}</li>`).join("")}</ul>
+    ${p(t.hand)}${ui.ask?`<p class="mdask" role="alert">${esc(mdConfirm(ui.ask,tt))}</p>`:""}
+    <div class="row"><button class="btn pri" type="button" data-mdb="save"${n?"":" disabled"}>${esc(ui.ask?tt("Confirm and save"):n?tt("Save ({n})",{n}):tt("Save"))}</button>${
+      n?`<button class="btn ghost" type="button" data-mdb="discard">${esc(tt("Discard changes"))}</button>`:""}</div>`;
+}
+// fresh defaults for an open card; what the user picked there and has not saved stays
+const pmMerge=(old,data)=>({data,sel:old.sel||{...(data.chosen||{})}});
+// </models>
+// <profiles>  «Model profiles» in Settings: the draft of the form, what is sent, the sentences and the HTML. No DOM; the server
+// decides what is valid (`profilerules.py`, `profiles.py`) and nothing here ever holds a key, only the command that prints it.
+const PF_API=["base_url","model","small_model","context","key_command"],PF_PRICES=["input","output","cache_write_5m","cache_write_1h","cache_read"];
+const pfHealthDefault=base=>base.trim()?base.trim().replace(/\/+$/,"")+"/v1/models":"";
+// a form for a profile of the list, or for a new one; every value is the text of its field
+function pfNew(p){
+  const s=x=>x===null||x===undefined?"":String(x),was={};
+  if(!p||p.generated)PF_API.forEach(k=>was[k]=s(p&&p.api&&p.api[k]));
+  else was.settings=s(p.settings);
+  if(!p)was.name="";
+  ["health","fallback","max_running"].forEach(k=>was[k]=s(p&&p[k]));
+  was.cost=p&&p.local?"local":p&&p.prices?"prices":"none";
+  PF_PRICES.forEach(k=>was[k]=s(p&&p.prices&&p.prices[k]));
+  return {name:p?p.name:"",create:!p,bad:!!(p&&p.problems.length),was,now:{...was}};
+}
+// the health address follows the API's while nobody wrote another one
+function pfSet(d,key,value){
+  const now={...d.now,[key]:value};
+  if(key==="base_url"&&d.now.health===pfHealthDefault(d.now.base_url))now.health=pfHealthDefault(value);
+  return {...d,now};
+}
+const pfNum=t=>{const x=t.trim().replace(",",".");return x!==""&&Number.isFinite(+x)?+x:t.trim();};
+function pfBody(d,ask){
+  const n=d.now,w=d.was,out={},value={context:pfNum,max_running:pfNum,fallback:x=>x};
+  for(const k of [...PF_API,"settings","health","fallback","max_running"]){
+    if(!(k in n))continue;
+    const hidden=k==="key_command"&&d.bad&&!n[k];           // the server hid a key written in the command: an empty field takes it out
+    if(d.create?n[k].trim()||(k==="health"&&n.base_url.trim()):n[k]!==w[k]||hidden)out[k]=k==="fallback"||n[k].trim()?(value[k]||(x=>x.trim()))(n[k]):null;
+  }
+  const prices=PF_PRICES.some(k=>n[k]!==w[k]);
+  if(n.cost==="local"&&w.cost!=="local")out.local=true;
+  if(n.cost==="none"&&w.cost!=="none"){out.local=null;out.prices=null;}
+  if(n.cost==="prices"&&(w.cost!=="prices"||prices))out.prices=Object.fromEntries(PF_PRICES.filter(k=>n[k].trim()).map(k=>[k,pfNum(n[k])]));
+  return {name:d.create?n.name.trim():d.name,create:d.create,changes:out,...(ask?{expect:ask.expect}:{})};
+}
+const pfReady=d=>d.create||Object.keys(pfBody(d,null).changes).length>0;
+function pfHealthText(h,tt){
+  if(h.state==="none")return tt("It has no health address: nothing was asked, and the Chief takes it as always on.");
+  const c=h.code,said=h.state==="ok"?tt("The server answers ({c}).",{c}):h.state==="auth"?tt("The server answers and asks for a key ({c}).",{c})
+    :h.state==="missing"?tt("The server answers 404: check the address.")
+    :h.state==="down"?(c?tt("The server is off (a gateway answered {c}). The profile was saved.",{c}):tt("The server did not answer: it is off. The profile was saved."))
+    :tt("The server answered {c}.",{c});
+  return said+" "+tt("This does not prove that the server speaks Anthropic's protocol, nor that the key works.");
+}
+function pfNotices(list,tt){
+  const words={context_small:tt("Context window below 100000: long tasks and a big CLAUDE.md may fail."),
+    health_kept:tt("The health address stayed as it was: check that it still belongs to this server."),
+    old_costs:tt("The price of zero left by the profile that was removed is gone: what its workers did now shows without a price."),
+    settings_missing:tt("The settings file is not there yet: until it is, no worker can start on this profile."),
+    no_price:tt("No price: its tokens are counted and its cost shows as «no price».")};
+  return list.map(k=>words[k]||k);
+}
+const pfList=(title,items)=>`<p>${esc(title)}</p><ul>${items.map(x=>`<li>${x}</li>`).join("")}</ul>`;
+const pfWorker=w=>`<span>${esc(w.name||w.id)} · ${esc(w.state)}</span><button type="button" class="cp" data-cp="claude stop ${esc(w.id)}">claude stop ${esc(w.id)}</button>`;
+function pfConfirm(c,tt){
+  return c.reasons.map(r=>r.code==="command"?`<p>${esc(tt("Claude Code will run this command on this machine and send what it prints to {u}:",{u:r.url}))}</p><code class="pfcmd">${esc(r.command)}</code>`
+    :r.code==="live"?pfList(tt("These workers end with the old data; the change is for the next ones:"),r.workers.map(pfWorker))
+    :r.code==="queue"?pfList(tt("These waiting phases may move to another model:"),r.requests.map(x=>esc(x.title)))
+    :`<p>${esc(tt("Claude Code did not say which workers are running: any on this profile end with the old data."))}</p>`).join("");
+}
+function pfUses(u,tt){
+  const names={phases:tt("«Models» in Settings"),fallbacks:tt("Fallback of another profile"),pipelines:tt("Your pipelines"),requests:tt("Open requests"),workers:tt("Workers")};
+  return `<p>${esc(tt("Not removed: it is still used. Change these first:"))}</p>`+Object.entries(u).map(([k,list])=>
+    pfList(names[k]||k,list.map(x=>k==="workers"?pfWorker(x):esc(k==="requests"?x.title:x)))).join("");
+}
+function pfResultHtml(r,tt){
+  const p=s=>`<p>${esc(s)}</p>`;
+  return `<div class="pfres" role="status">${r.saved?p(pfHealthText(r.saved.health,tt))+pfNotices(r.saved.notices,tt).map(p).join(""):r.uses?pfUses(r.uses,tt)
+    :p(tt("Removed: {n}.",{n:r.name}))+(r.removed.file_left?p(tt("Its settings file could not be deleted: delete it by hand at {p}",{p:r.removed.file_left})):"")}</div>`;
+}
+function pfRowHtml(p,ui,tt){
+  const kind={generated:tt("written by the Chief"),manual:tt("your own file"),ignored:tt("ignored")}[p.kind],
+    state={up:tt("server on"),down:tt("server off"),unknown:tt("not checked yet"),none:tt("no health address")}[p.state];
+  return `<div class="pfrow"><div class="mdn"><b>${esc(p.name)}</b><span class="m">${esc(kind+(p.kind==="ignored"?"":" · "+state))}</span>
+      <span class="m">${esc(p.api?p.api.model+" · "+p.api.base_url:p.settings)}</span></div>
+    <div class="pfbtn"><button class="btn sm ghost" type="button" data-pfb="edit" data-name="${esc(p.name)}">${esc(tt("Edit"))}</button><button class="btn sm ghost" type="button" data-pfb="remove" data-name="${esc(p.name)}">${esc(tt("Remove"))}</button></div>
+    ${p.problems.map(x=>`<p class="mdnote mdmark">${esc(x)}</p>`).join("")}${ui.result&&ui.result.name===p.name?pfResultHtml(ui.result,tt):""}</div>`;
+}
+function pfFormHtml(view,ui,tt){
+  const d=ui.draft,n=d.now,api="base_url" in n,p=s=>`<p class="m">${esc(s)}</p>`;
+  const field=(k,label,note="",more="")=>`<label>${esc(label)}<input data-pf="${k}" value="${esc(n[k])}" maxlength="400" autocomplete="off" autocapitalize="off" spellcheck="false" ${more}>${note?`<span class="m">${esc(note)}</span>`:""}</label>`;
+  const opt=(v,text,now)=>`<option value="${esc(v)}"${v===now?" selected":""}>${esc(text)}</option>`;
+  const others=[...view.profiles.filter(x=>x.kind!=="ignored"&&x.name!==d.name).map(x=>x.name),...view.menu],num='inputmode="numeric"',dec='inputmode="decimal"';
+  if(n.fallback&&!others.includes(n.fallback))others.push(n.fallback);
+  return `<div class="pfform"><h5>${esc(d.create?tt("Add model"):d.name)}</h5>
+    ${d.create?field("name",tt("Name"),tt("Lowercase letters, numbers, dots, hyphens and underscores. It cannot be changed later.")):""}
+    ${api?field("base_url",tt("API address"),tt("http:// or https://, without /v1: Claude Code adds /v1/messages by itself."),'inputmode="url" placeholder="http://server:4000"')
+      +field("model",tt("Model on the server"))+field("small_model",tt("Small model (optional)"),tt("For Claude Code's small tasks; empty: the same model."))
+      +field("context",tt("Context window (tokens)"),tt("At least 32000. Below 100000, long tasks and a big CLAUDE.md may fail."),num)
+      +field("key_command",tt("Command that prints the key (optional)"),tt("Write the command that prints the key, never the key nor a password. Claude Code runs it; the Chief never does, nor sees what it prints."),'placeholder="cat ~/keys/server"')
+      :field("settings",tt("Settings file"),tt("Your own file: the Chief never opens it nor writes to it."))}
+    ${field("health",tt("Health address"),tt("If the API is a gateway, give the address of the model's own server: a gateway answers even when the model is off. Empty: always taken as on."),'inputmode="url"')}
+    <label>${esc(tt("When its server is off, use"))}<select data-pf="fallback">${opt("","Anthropic",n.fallback)}${others.map(x=>opt(x,x,n.fallback)).join("")}</select>${
+      view.anthropic_fallback?"":`<span class="m">${esc(tt("«Anthropic», or a model of the menu, means waiting until a server of the chain answers: falling back to Anthropic is switched off."))}</span>`}</label>
+    ${field("max_running",tt("Most requests at once"),tt("Empty: no limit."),num)}
+    <label>${esc(tt("Cost"))}<select data-pf="cost">${opt("none",tt("Without a price"),n.cost)}${opt("local",tt("Local: it costs nothing"),n.cost)}${opt("prices",tt("Prices per million tokens"),n.cost)}</select>${
+      n.cost==="none"?`<span class="m">${esc(tt("Its tokens are counted and its cost shows as «no price»."))}</span>`:""}</label>
+    ${n.cost==="prices"?`<div class="pfprices">${field("input",tt("Input (USD)"),"",dec)}${field("output",tt("Output (USD)"),"",dec)}${field("cache_write_5m",tt("Cache write, 5 min"),"",dec)}${
+      field("cache_write_1h",tt("Cache write, 1 h"),"",dec)}${field("cache_read",tt("Cache read (USD)"),"",dec)}</div>${p(tt("The cache prices are optional: empty, they are the same as the input's."))}`:""}
+    ${api?p(tt("The Chief writes the settings file, in {p}. Changes made to it by hand are lost at the next start.",{p:view.home_dir})):""}
+    <div class="mdask" role="alert">${ui.ask?pfConfirm(ui.ask,tt):""}</div>
+    <div class="row"><button class="btn pri" type="button" data-pfb="save"${pfReady(d)?"":" disabled"}>${esc(ui.ask?tt("Confirm and save"):tt("Save"))}</button><button class="btn ghost" type="button" data-pfb="cancel">${esc(tt("Cancel"))}</button></div></div>`;
+}
+function pfHtml(view,ui,tt){
+  const names=view.profiles.map(p=>p.name),lost=ui.result&&!names.includes(ui.result.name);
+  return `<h4>${esc(tt("Model profiles"))}</h4><p class="m">${esc(tt("Models reached through another server, such as a gateway or a model of your own. They show in every model menu."))}</p>
+    ${view.broken?`<p class="mdwarn">${esc(tt("model_profiles in projects.json is not an object: fix it by hand first."))}</p>`:""}
+    <div class="mdrows">${view.profiles.map(p=>pfRowHtml(p,ui,tt)+(ui.open===p.name?pfFormHtml(view,ui,tt):"")).join("")}</div>${lost?pfResultHtml(ui.result,tt):""}
+    ${ui.open===""?pfFormHtml(view,ui,tt):`<div class="row"><button class="btn" type="button" data-pfb="new">${esc(tt("Add model"))}</button></div>`}`;
+}
+// </profiles>
 // <review>
 // may the "/" shortcut take the key? never while the user is typing in a field
 const slashFocuses=(key,tag,editable)=>key==="/"&&!editable&&!["INPUT","TEXTAREA","SELECT"].includes(String(tag||"").toUpperCase());
@@ -1795,7 +2393,7 @@ const waitingSince=f=>f&&f.history&&f.history.length?f.history[f.history.length-
 const waitedS=(f,now)=>{const t=Date.parse(waitingSince(f));return isNaN(t)?0:Math.max(0,Math.round((now-t)/1000));};
 // open cards in the order they need the user: integrated and still to install (a step you are in the middle of), to decide (longest wait first), then failed, then working; a new array, stable
 const NEED_RANK={awaiting:0,failed:1,working:2};
-const needRank=f=>f.landing==="install"?-1:f.landing?0:f.held?2:(NEED_RANK[f.status]??3);
+const needRank=f=>f.testing?2:f.landing==="install"?-1:f.landing?0:f.held?2:(NEED_RANK[f.status]??3);
 const sortOpen=(fs,now)=>fs.map((f,i)=>[f,i]).sort((a,b)=>{
   const ra=needRank(a[0]),rb=needRank(b[0]);
   if(ra!==rb)return ra-rb;
@@ -1804,27 +2402,74 @@ const sortOpen=(fs,now)=>fs.map((f,i)=>[f,i]).sort((a,b)=>{
 // how many things need the user: cards to decide, failed cards and workers stuck on a prompt
 const needsYou=s=>(s.features||[]).filter(decides).length+(s.alerts||[]).filter(a=>a.kind==="blocked").length;
 const pageTitle=n=>(n?`(${n}) `:"")+"Chief of Staff";
-// a card waiting on a phase is one thing to be told about once: its key, and the cards whose key is new
-const waitKey=f=>f.id+"|"+f.stage+(f.landing?"|"+f.landing:"");
+// a card waiting on a phase is one thing to be told about once: its key (a junction test's result is a new thing), and the cards whose key is new
+const waitKey=f=>f.id+"|"+f.stage+(f.landing?"|"+f.landing:"")+(f.junction&&f.junction.run?"|"+f.junction.run:"");
+const seenWaiting=fs=>new Set(fs.filter(f=>f.status==="awaiting"||(f.landing&&!f.testing)).map(waitKey));
 const newlyWaiting=(fs,before)=>fs.filter(f=>waits(f)&&!before.has(waitKey(f)));
 // landing: a finished request keeps its card in the main list while its work is still to be integrated or installed (`f.landing`)
 const isOpen=f=>!["done","cancelled"].includes(f.status)||!!f.landing;
-const landWords=f=>f.landing==="install"?{status:"To install",skip:"Finish without installing",ask:"Finish this request without installing the project?"}
-  :{status:"To integrate",skip:"Finish without integrating",ask:"Finish this request without integrating it? Its branch and worktree stay in the project."};
+const landWords=f=>f.landing==="install"&&f.land_state?{status:f.land_state==="verify-failed"?"Verification failed":"To verify",skip:"Finish anyway",ask:"Finish this request although the installed project was not verified?"}
+  :f.landing==="install"?{status:"To install",skip:"Finish without installing",ask:"Finish this request without installing the project?"}
+  :{status:f.testing?"Testing":"To integrate",skip:"Finish without integrating",ask:"Finish this request without integrating it? Its branch and worktree stay in the project."};
 // «Accept and integrate…»: only on the last phase of a type that leaves a branch to integrate
 const canAcceptAndIntegrate=(f,stages)=>["feature","fix","maintenance"].includes(f.kind||"feature")&&f.status==="awaiting"&&f.stage===stages[stages.length-1];
 // why the last integration failed ("" when it did not): the card keeps the reason until the next attempt
 const landFailure=f=>{const h=(f.history||[]).filter(x=>["integrated","integration failed"].includes(x.event)).pop();return h&&h.event==="integration failed"?String(h.note||""):"";};
+// <junction>  the junction test on the card of a finished request (scripts/junction.py): what it says and what can be done
+const JTESTING=["preparing","waiting","running"];
+const JREASON={timeout:"The junction test did not finish in time and was stopped.",worktree:"The junction could not be made in a throw-away worktree.",
+  parents:"The project moved while the junction was being made: nothing was tested.",start:"The project's test command could not be started.",
+  killed:"The test process was ended from outside.",restart:"The Chief was restarted in the middle of the junction test.",
+  internal:"The junction test stopped on an unexpected error (see the server's log)."};
+// a mistake in the `tests` entry of projects.json, in the page's language: the fixed part and the reason apart
+const configErrorText=(e,t)=>{const p="the tests entry of this project in projects.json is invalid: {why}",head=p.slice(0,-5);
+  if(!String(e).startsWith(head))return t(String(e));
+  const why=String(e).slice(head.length),m=/^«timeout» must be a number of seconds from 10 to (\d+)$/.exec(why);
+  return t(p,{why:m?t("«timeout» must be a number of seconds from 10 to {n}",{n:m[1]}):t(why)});};
+const junctionView=(f,now,t)=>{
+  const j=f.junction||null,v={status:"",lines:[],failures:[],log:"",warn:false,canPlan:false,canAgain:false,canAnyway:false,canCancel:false};
+  if(f.testing||(j&&JTESTING.includes(j.state))){
+    const m=j&&j.since?Math.max(0,Math.floor((now/1000-j.since)/60)):0;
+    v.status=!j||j.state==="preparing"?t("Preparing the junction test…"):j.state==="waiting"?t("Junction test: waiting for a free test slot…")
+      :t("Testing the junction with the target, for {n} min…",{n:m});
+    v.canCancel=true;return v;}
+  if(!j||!j.run){v.canPlan=true;return v;}
+  if(j.stale||j.state==="stale"){v.canPlan=true;
+    v.lines=[j.reason==="moved"?t("The target or the branch moved during the junction test, so it was stopped: «Integrate…» tests again.")
+      :t("The last junction test no longer holds (the target, the branch or the command changed): «Integrate…» looks again.")];return v;}
+  v.log=j.log||"";
+  const n=j.numbers;
+  if(j.state==="passed"){v.canPlan=true;v.lines.push(t("✓ The junction with the target passed the tests."));}
+  else if(j.state==="conflict"){v.warn=true;v.log="";
+    v.lines.push(t("The branch conflicts with the target: the Chief cannot integrate it. Merge it by hand. Files: {f}",{f:(j.files||[]).join(", ")}));return v;}
+  else{v.warn=true;v.canAgain=true;v.canAnyway=!j.config_error;
+    if(j.state==="failed")v.lines.push(t("The junction with the target failed the tests (exit code {n}).",{n:j.code}));
+    else if(j.state==="cancelled")v.lines.push(t("You cancelled the junction test."));
+    else v.lines.push(t(JREASON[j.reason]||"The junction test did not run."));}
+  if(j.detail)v.lines.push(j.detail==="orphan"?t("The old test may still be running: its process could not be identified."):String(j.detail));
+  if(["passed","failed"].includes(j.state)){
+    if(j.reason==="signal")v.lines.push(t("The command ended with code {n}: it may have been killed (for example, out of memory).",{n:j.code}));
+    v.lines.push(n?t("{p} passed, {f} failed, {e} error(s), {s} skipped.",{p:n.passed,f:n.failed,e:n.errors,s:n.skipped}):t("No test numbers could be read."));
+    v.failures=j.failures||[];if(j.more>0)v.lines.push(t("{n} more failure(s) are not listed.",{n:j.more}));}
+  if(j.config_error)v.lines.push(configErrorText(j.config_error,t));
+  return v;};
+// </junction>
 // "6 file(s), +214 −37"
 const diffText=(d,t)=>t("{f} file(s), +{a} −{r}",{f:d.files,a:d.insertions,r:d.deletions});
 // is the 5-hour allowance nearly used (and still running)? then a new phase would probably be paused midway
-const planNearlyUsed=p=>{const w=p&&p.connected&&p.windows&&p.windows.five_hour;return !!(w&&!w.expired&&w.percent>=90);};
+// (not when another account is free: the phase would go on there)
+const accountFree=a=>!a.logged_out&&a.blocked_in_s==null;
+// what is said of a Claude account besides its percentages ("" when they say it all)
+const accountWords=(a,t,dur)=>a.logged_out?t("logged out: log in to use it"):a.reserved?t("kept for you from {n}% of the week, resets in {t}",{n:a.max_week,t:dur(a.blocked_in_s)}):a.blocked_in_s!=null?t("at the limit, resets in {t}",{t:dur(a.blocked_in_s)}):a.connected?"":t("no numbers yet");
+// the command that opens a worker's session: on an account with its own folder a plain «claude attach» does not find it
+const attachCmd=(id,by)=>(by&&by[id])||"claude attach "+id;
+const planNearlyUsed=p=>{if(p&&(p.accounts||[]).some(a=>!a.active&&accountFree(a)))return false;const w=p&&p.connected&&p.windows&&p.windows.five_hour;return !!(w&&!w.expired&&w.percent>=90);};
 // what «Create follow-up request» puts in the new-request dialog: an analysis leads to a feature, a feature or a fix to its own kind
 const followUp=(f,t)=>({project:f.project,kind:["fix","maintenance"].includes(f.kind)?f.kind:"feature",title:"",
   desc:t("Follows the request “{title}” ({id}).",{title:f.title,id:f.id})+"\n\n",parent:f.id});
 // may this request still change kind? only on its first phase, waiting or failed, and never a publish or a release
 const canChangeKind=(f,stages)=>{const k=stages[f.kind]?f.kind:"feature";
-  return !f.pipeline_name&&!["ship","release"].includes(k)&&f.stage===stages[k][0]&&["awaiting","failed"].includes(f.status);};
+  return !f.pipeline_name&&!["ship","release","document"].includes(k)&&f.stage===stages[k][0]&&["awaiting","failed"].includes(f.status);};
 // «Split: N parts» under a plan that declares a split; warn when the block could not be read
 const splitLabel=(f,t)=>{const p=f&&f.stage==="plan"?f.plan_split:null;if(!p)return null;
   if(p.errors>0)return {text:t("The split block could not be read: fix it or ask for changes"),warn:true};
@@ -1854,11 +2499,11 @@ const scopeLine=(f,byId,lang)=>{if(!f)return null;
   if(f.held&&f.hold==="scope")return {text:fill("Waiting for {t} to be integrated","wait",(f.follows||[]).map(x=>"«"+title(x)+"»").join(", ")),action:"start-now"};
   if((f.pending_additions||[]).length)return {text:fill("Scope added, applied when this phase ends","added",""),action:null};
   return null;};
-// a held part is not waiting for the user: it does not count as a decision and sorts with the work under way
-const waits=f=>(f.status==="awaiting"&&!f.held)||!!f.landing;
+// a held part is not waiting for the user, nor a card whose junction is being tested: it does not count as a decision and sorts with the work under way
+const waits=f=>(f.status==="awaiting"&&!f.held)||(!!f.landing&&!f.testing);
 const decides=f=>waits(f)||f.status==="failed";
 // a fanned-out request is closed by design: it leads to its parts, not to a follow-up
-const canFollowUp=f=>!f.split&&f.status==="done";
+const canFollowUp=f=>!f.split&&f.kind!=="document"&&f.status==="done";
 // can this browser show a page notification? Chrome on Android has `Notification` but its constructor throws without a service worker;
 // once permission is granted a probe would show a real notification, so it is trusted then (a later failure switches it off)
 // it never builds a notification here (an old Firefox asked for permission from the constructor): the probe runs on the user's tap
@@ -1866,8 +2511,9 @@ const canNotify=(win,broken)=>!!win&&typeof win.Notification==="function"&&!brok
 // after the tap, with permission granted: can the constructor be used at all? (closed at once, so nothing stays on screen)
 const probeNotify=N=>{try{const n=new N("Chief",{silent:true,tag:"chief-probe"});if(n&&n.close)n.close();return true;}catch(_){return false;}};
 // the «Session and costs» entry of the phone menu: what the header's session pill and plan meters say
+const planPercents=p=>p&&p.connected?[["five_hour","5h"],["seven_day","7d"]].filter(([k])=>p.windows&&p.windows[k]).map(([k,l])=>l+" "+Math.round(p.windows[k].percent)+"%"):[];
 const usageLine=(sess,plan,fmt)=>[sess?fmt.d(sess.active_s):"",sess?fmt.m(sess.cost_usd)+(sess.unpriced?"+":""):"",
-  ...(plan&&plan.connected?[["five_hour","5h"],["seven_day","7d"]].filter(([k])=>plan.windows&&plan.windows[k]).map(([k,l])=>l+" "+Math.round(plan.windows[k].percent)+"%"):[])]
+  ...(plan&&plan.accounts?plan.accounts.map(a=>[a.name,planPercents(a).join(", ")].filter(Boolean).join(": ")):planPercents(plan))]
   .filter(Boolean).join(" · ");
 // where a toast's bottom goes (px from the bottom of the viewport): 8 px above a dialog's action row; null leaves it to the CSS
 const toastBottom=(rowTop,innerH)=>rowTop==null?null:Math.max(0,Math.round(innerH-rowTop+8));
@@ -1903,6 +2549,11 @@ function keepDrafts(drafts,live,now){
 const asksOf=list=>(list||[]).filter(a=>a.kind==="blocked");
 const asksKey=list=>asksOf(list).map(a=>a.key).join("|");
 const newAsks=(list,seen)=>asksOf(list).filter(a=>!seen.has(a.key));
+// What a phase waiting in the queue says: the servers that are off, or that no slot of its model is free yet.
+const queuedWords=q=>q.down&&q.down.length?["Waiting: {m} off; it starts when one of them answers again.",{m:q.down.join(", ")}]
+  :["Waiting for {m}: no slot is free yet; it starts in order of arrival.",{m:q.model||""}];
+// The name of what waits: the validation, when it is the validation of the phase and not the phase itself.
+const queuedLabel=(f,l,name)=>{const s=(f.queued||{}).stage;return s&&s!==f.stage?name(f.kind,s):l;};
 // </review>
 let ROUTE={view:"today",q:""};
 function readHash(){
@@ -1972,7 +2623,7 @@ function askHtml(a){
   const stop=`<button class="btn ghost" type="button" data-askdo="stop" data-id="${id}">${tt("Stop the worker")}</button>`;
   const btn=(act,label,cls)=>`<button class="btn ${cls}" type="button" data-askdo="${act}" data-id="${id}">${tt(label)}</button>`;
   const msg=label=>`<label>${tt(label)}<textarea rows="2" maxlength="2000" data-askmsg="${id}">${esc(d.msg)}</textarea></label>`;
-  if(!k)return `<section class="ask">${head}<p>${tt("The Chief does not know what it is asking (it was started before this version, or the prompt is of another kind). Look at its screen, and answer in a terminal on that machine:")} ${cp("claude attach "+a.worker)}</p>
+  if(!k)return `<section class="ask">${head}<p>${tt("The Chief does not know what it is asking (it was started before this version, or the prompt is of another kind). Look at its screen, and answer in a terminal on that machine:")} ${cp(attachCmd(a.worker,attachMap()))}</p>
     ${d.term===null?"":`<pre>${esc(d.term)}</pre>`}<div class="acts">${btn("term",d.term===null?"Show its screen":"Refresh its screen","")}${stop}</div></section>`;
   if(k.kind==="question")return `<section class="ask">${head}${k.questions.map((q,i)=>`<fieldset><legend>${esc(q.question)}</legend>
       ${q.options.map((o,n)=>`<label class="opt"><input type="${q.multi?"checkbox":"radio"}" name="ask-${id}-${i}" data-askopt="${i}" data-id="${id}" value="${n}"${(d.opt[i]||[]).includes(n)?" checked":""}> <span><b>${esc(o.label)}</b> ${esc(o.description)}</span></label>`).join("")}
@@ -1980,7 +2631,7 @@ function askHtml(a){
     <div class="acts">${btn("answer","Send the answer","pri")}${stop}</div></section>`;
   return `<section class="ask">${head}<p>${k.tool==="Bash"||k.tool==="PowerShell"?tt("It wants to run:"):esc(tt("It wants to use {t}:",{t:k.tool}))}</p><pre>${esc(k.what)}</pre>${k.also?`<p>${tt("With these options:")}</p><pre>${esc(k.also)}</pre>`:""}
     ${k.cwd?`<p class="cnote2">${esc(tt("In the folder {d}",{d:k.cwd}))}</p>`:""}
-    ${k.why?`<p>${esc(tt("Its reason: {w}",{w:k.why}))}</p>`:""}${k.hidden?`<p class="cnote2">${tt("Something that looks like a credential is hidden: [removed]. To read all of it:")} ${cp("claude attach "+a.worker)}</p>`:""}${k.cut?`<p class="cnote2 warn">${tt("It is too long to show whole. To read all of it:")} ${cp("claude attach "+a.worker)}</p>`:""}
+    ${k.why?`<p>${esc(tt("Its reason: {w}",{w:k.why}))}</p>`:""}${k.hidden?`<p class="cnote2">${tt("Something that looks like a credential is hidden: [removed]. To read all of it:")} ${cp(attachCmd(a.worker,attachMap()))}</p>`:""}${k.cut?`<p class="cnote2 warn">${tt("It is too long to show whole. To read all of it:")} ${cp(attachCmd(a.worker,attachMap()))}</p>`:""}
     ${msg("If you refuse, what should it do instead? (optional)")}
     <div class="acts">${btn("allow","Allow once","pri")}${btn("deny","Refuse","")}${stop}</div></section>`;
 }
@@ -2023,7 +2674,7 @@ function syncChrome(){
 }
 // ---------- project page ----------
 // every block says where its data came from and is left out when it has nothing to show
-const PJ={name:"",data:null,state:"loading",failed:false,html:"",busy:false,open:{}};
+const PJ={name:"",data:null,state:"loading",failed:false,html:"",busy:false,open:{},dgm:{}};
 function projLink(name,cls){
   const href=projectHref(name,S?S.projects.map(p=>p.name):[]);
   if(!href)return cls?esc(cap(name)||"-"):`<span class="fp">${esc(cap(name))}</span>`;   // not a project (any more): plain text
@@ -2095,7 +2746,7 @@ function pjFix(f,i,todos,key){
   return `<li class="pjfix sev-${esc(sev.toLowerCase())}"><span class="sev">${esc(sev)}</span><div><div class="pjfh">${head}</div>${body?`<p class="pjfb">${body}</p>`:""}<div class="pjfs">${esc(from)}</div></div>${act}</li>`;
 }
 function pjAttention(d){
-  const fx=d.fixes||[],aw=(d.requests.open||[]).filter(r=>r.status==="awaiting"||r.landing);
+  const fx=d.fixes||[],aw=(d.requests.open||[]).filter(r=>r.status==="awaiting"||(r.landing&&!r.testing));
   if(!fx.length&&!aw.length)return "";
   const today=esc(routeHash({view:"today",q:d.header.name})||"#");
   const fixes=fx.length?`<ul class="pjfixes">${(ks=>fx.map((f,i)=>pjFix(f,i,d.todos||[],ks[i])))(fixKeys(fx)).join("")}</ul>`:"";
@@ -2107,7 +2758,7 @@ function pjAttention(d){
 function pjReqRow(r){
   const cost=r.cost_usd!=null&&r.cost_usd>0;
   return `<li class="pjreq"><span class="pjrt">${esc(r.title)}<span class="kind">${esc(KIND_LABEL[r.kind]||KIND_LABEL.feature)}</span></span>
-    <span class="pjmeta"><span class="pjstage">${esc(stageName(r))}</span><span class="pstt ${r.landing?"acc":STATUS_CHIP[r.status]||""}">${esc(r.landing?tt(landWords(r).status):ST_LABEL[r.status]||cap(r.status||""))}</span></span>
+    <span class="pjmeta"><span class="pjstage">${esc(stageName(r))}</span><span class="pstt ${r.testing?"ok":r.landing?"acc":stuckOf(r)?"warn":STATUS_CHIP[r.status]||""}">${esc(r.landing?tt(landWords(r).status):stLabel(r)||cap(r.status||""))}</span></span>
     <span class="pjcost${cost?"":" none"}"${cost?` title="${esc(ESTIMATE())}"`:""}>${cost?"≈ "+esc(fmtMoney(r.cost_usd)):"—"}</span></li>`;
 }
 function pjRequests(rq){
@@ -2133,6 +2784,31 @@ function pjDocs(docs){
   const body=`<div class="pjdocs">${groups.map(([k,list])=>`<div class="pjdg"><h3>${esc(label[k])}<em>${list.length}</em></h3><ul>${list.map(x=>
     `<li><button type="button" class="pjdoc" data-doc="${esc(x.path)}"><span class="pjdt">${esc(x.title||x.path)}</span><span class="pjdp">${esc(x.path)}</span><span class="pjda">${esc(tt("updated {t}",{t:agoS(x.age_s)}))}</span></button></li>`).join("")}</ul></div>`).join("")}</div>`;
   return pjBlock("docs",tt("Documents"),body,tt("from the project folder"),"",docs.length);
+}
+function pjDiagrams(b){
+  const v=dgmView(b,tt);if(!v)return "";
+  const dis=v.off?" disabled":"",disD=v.offDiagram?" disabled":"",btn=(act,label,data,cls)=>`<button class="btn${cls||""}" type="button" data-dgmact="${act}"${data}>${esc(label)}</button>`;
+  const what=x=>` data-lang="${esc(x.lang)}" data-folder="${esc(x.folder)}"`,id=r=>` data-id="${esc(r.id)}"`;
+  const rows=v.rows.map(r=>{
+    const meta=r.canOpen?[r.branch,r.commit.slice(0,7),agoS(Date.now()/1000-r.at),r.drawn?(r.cost?fmtMoney(r.cost)+(r.unpriced?"+":""):r.unpriced?tt("no price"):""):r.cost?fmtMoney(r.cost):tt("free")]:[];
+    const gone=r.removed||[];
+    return `<li class="pjdgm"><b>${esc(r.title)}</b>${meta.length?`<span class="pmute">${esc(meta.filter(Boolean).join(" · "))}</span>`:""}${r.words.map(w=>`<p class="${w.cls}">${esc(w.text)}</p>`).join("")}
+      ${gone.length?`<details class="pjhist" data-pjopen="dgm-${esc(r.id)}"${PJ.open["dgm-"+r.id]?" open":""}><summary>${esc(tt("Files left out because of their name, and links ({n})",{n:gone.length}))}</summary><ul class="pjws">${gone.map(n=>`<li class="path">${esc(n)}</li>`).join("")}</ul></details>`:""}
+      <div class="acts">${r.canOpen?btn("open",tt("Open@document"),id(r)+` data-title="${esc(r.title)}"`," pri"):""}${r.canCancel?btn("cancel",tt("Cancel"),id(r)):r.drawn?btn("again",tt("Generate again"),id(r)+(r.canAgain?"":" disabled")):btn("generate",tt("Generate again"),what(r)+dis)}${r.canRemove?btn("remove",tt("Remove"),id(r)," ghost"):""}</div></li>`;
+  }).join("");
+  const today=`#q=${encodeURIComponent(((PJ.data||{}).header||{}).name||"")}`;
+  const making=v.making.map(m=>`<li class="pjdgm"><b>${esc(m.title)}</b>${m.words.map(w=>`<p class="${w.cls}">${esc(w.text)}</p>`).join("")}<a class="pjgo" href="${today}">${esc(tt(m.status==="awaiting"?"Decide on Today":"Follow it on Today"))} →</a></li>`).join("");
+  const props=v.proposals.map(p=>`<li class="pjdgm"><b>${esc(p.title)}</b><span class="pmute">${esc(tt("{n} code files",{n:p.files}))}</span><div class="acts">${btn("generate",tt("Generate"),what(p)+dis)}</div></li>`).join("");
+  const d=PJ.dgm||{},langs=b.langs||[];
+  const form=v.off?(rows||props?"":`<div class="acts">${btn("generate",tt("Generate"),' data-lang="" data-folder="" disabled')}</div>`)
+    :`<details class="pjhist" data-pjopen="dgm"${PJ.open.dgm?" open":""}><summary>${esc(tt("Another language or folder"))}</summary><div class="pjdgmf">
+      <label>${esc(tt("Language@code"))}<select id="dgmLang">${langs.map(l=>`<option value="${esc(l)}"${l===d.lang?" selected":""}>${esc(DGM_LANGS[l]||l)}</option>`).join("")}</select></label>
+      <label>${esc(tt("Folder (empty: the whole repo)"))}<input id="dgmFolder" value="${esc(d.folder||"")}" maxlength="500" autocomplete="off" spellcheck="false"></label>
+      ${btn("other",tt("Generate"),"")}</div></details>`;
+  const notes=[v.off?"":tt("Made from the last commit of {b}; uncommitted changes are left out",{b:b.branch||"HEAD"})];
+  const why=v.off&&v.off===v.offDiagram?[v.off]:[v.off,v.offDiagram&&tt("Diagrams: {e}",{e:v.offDiagram})].filter(Boolean);
+  return pjBlock("diagrams",tt("Diagrams and analysis"),`${why.map(x=>`<p class="pjnote pjerr">${esc(x)}</p>`).join("")}<div class="acts dgmnew">${btn("new",tt("New diagram…"),disD)}</div>${making||rows||props?`<ul class="pjws">${making}${rows}${props}</ul>`:""}${form}${notes.filter(Boolean).map(n=>`<p class="pjnote">${esc(n)}</p>`).join("")}`,
+    tt("made by the Chief, kept outside the repo"),"",v.rows.filter(r=>r.canOpen).length||"");
 }
 function pjTools(t){
   const cmds=(t&&t.commands)||[],cl=(t&&t.claude)||{};
@@ -2177,7 +2853,7 @@ function pjDocker(dk){
     const rows=ew.map(c=>`<li class="pjw"><b>${esc(c.name)}</b><span class="pstt ${c.state==="running"?"ok":""}">${esc(c.state||"?")}</span></li>`).join("");
     const on=ew.filter(c=>c.state==="running").length;
     return pjBlock("docker",tt("Docker services"),`<p class="pjnote pjerr">${esc(folder?tt("This project runs from another folder: {f}",{f:folder}):tt("This project's containers were started outside docker compose."))}</p>`
-      +`<ul class="pjws">${rows}</ul><p class="pjnote">${esc(tt("Start and Stop are not offered here, so nothing collides with it. Install it with its own install command in projects.json."))}</p>`,
+      +`<ul class="pjws">${rows}</ul><p class="pjnote">${esc(tt("Start and Stop are not offered here, so nothing collides with it. Install it with its own install command and a «verify» in projects.json."))}</p>`,
       tt("from docker compose in the project folder"),"",`${on}/${ew.length}`);
   }
   const head=v.state==="busy"?tt(v.busy==="up"?"Starting…":"Stopping…"):v.state==="checking"?tt("Checking Docker…"):v.state==="error"?tt("Docker could not read this project"):
@@ -2191,34 +2867,96 @@ function pjDocker(dk){
     tt("from docker compose in the project folder"),"",v.total?`${v.running}/${v.total}`:"");
 }
 // what an install will run: the same block on the project page and on a request's card
+// a failed verification: what it said, and the commit to go back to. The commands are only to copy, one by one: nothing here runs them
+function verifyFailHtml(l){
+  const b=l.back,since=x=>agoS(Math.max(0,Date.now()/1000-x)),p=(t,cls)=>`<p${cls?` class="${cls}"`:""}>${esc(t)}</p>`;
+  const cmds=list=>`<div class="vcmds">${list.map(c=>`<span><code>${esc(c)}</code><button type="button" class="btn sm ghost cp" data-cp="${esc(c)}">${esc(tt("Copy"))}</button></span>`).join("")}</div>`;
+  const known={verified:"verified",installed:"installed, not verified",before:"what was there before the Chief's first merge"};
+  return `<div class="junc warn"><b>${esc(tt("Verification failed"))}</b>`
+    +(l.once?p(up1(tt("it answered once, but time ran out before the second confirmation"))):"")
+    +(l.cut?p(up1(tt("attempt stopped after {n} s",{n:l.cut}))):"")
+    +(l.output?`<pre class="pjdkout">${esc(outText(l))}</pre>`:"")
+    +(l.dirty?p(tt("There were uncommitted changes during the install: no commit has them.")):"")
+    +(b?`<p>${esc(tt("Commit to go back to:"))} <code>${esc(b.commit)}</code> · ${esc(tt(b.default&&b.state==="verified"?"services running (default verification)":known[b.state]||b.state))} · ${esc(since(b.at))}${b.undone?" · "+esc(tt("This undoes {n} commit(s)",{n:b.undone})):""}</p>`
+      +p(tt("Step 1, go back. One line at a time; if one gives an error, stop there."))+cmds(b.step1)
+      +p(tt("Step 2, return to the branch: right away if the service runs from an image or a copy; if it runs from this folder, only to install the fix, or the broken code comes back."))+cmds(b.step2)
+      +`<ul>${["Until step 2 the project has a detached HEAD, and «Install» and «Integrate» are refused.","Data and migrations do not go back.",
+        "The Chief does not run these commands and does not know whether you went back."].map(t=>`<li>${esc(tt(t))}</li>`).join("")}</ul>`
+      +p(tt("Worked out {t}.",{t:since(b.computed)}),"jlog")
+      :p(up1(tt("no earlier commit is known"))+"."))+`</div>`;
+}
+// what the last install left for the user to decide or do ("" when nothing, or while something runs)
+// `said`: the «Verification» line above already tells that the project has none
+function installNoticeHtml(ins,said){
+  const l=ins.last;
+  if(!l||ins.busy)return "";
+  if(!l.moved&&l.state==="verify-failed")return verifyFailHtml(l);
+  if(!l.moved&&l.state==="unverified"&&l.unchecked){
+    // a `verify` written after that install: the project has one now, only that install was not checked
+    const text=ins.verification!=="none"?"The last install was not verified.":said?"":"This project has no verification: the Chief does not know whether the service started.";
+    return (text?`<p class="cnote2 warn">${esc(tt(text))}</p>`:"")
+      +(ins.verify_example?`<p class="pjnote">${esc(tt("Add this to its install entry in projects.json, then «Verify again…»:"))} <code>${esc(ins.verify_example)}</code></p>`:"");
+  }
+  if(!l.moved&&!["unfinished","unknown"].includes(l.state))return "";
+  return `<p class="cnote2 warn">${esc(up1(tt(installWords(l))))}${!l.moved&&l.state==="unknown"?". "+esc(tt("Installing again is the safer choice.")):""}</p>`;
+}
+// which verification this project gets (the server decides it; nothing when its install entry is invalid)
+function verificationHtml(ins){
+  const k=ins.verification;if(!k)return "";
+  const said={default:"Default verification: every service of the compose file stays up. It does not prove that the application answers.",code:"Nothing to verify: installing only updates the code.",self:"Not verified: installing restarts the Chief and loses the result.",none:"This project has no verification: the Chief does not know whether the service started."}[k];
+  return `<p class="${k==="none"?"cnote2 warn":"pjnote"}"><b>${esc(tt("Verification"))}:</b> ${said?esc(tt(said)):`<code>${esc(ins.verify)}</code>`}</p>`;
+}
+// «Verify again»: only the verification command, on the commit that was installed
+function verifyPlanHtml(pl){
+  return `<div class="pjinsplan"><b>${esc(tt("What will be verified:"))}</b><span class="cmds">${pl.command?cp(pl.command):""}</span>`
+    +(pl.default?`<p class="pjnote">${esc(tt("Default verification: every service of the compose file stays up. It does not prove that the application answers."))}</p>`:"")
+    +(pl.timeout?`<p class="pjnote">${esc(tt("It has to succeed twice in a row within {n} s.",{n:pl.timeout}))}</p>`:"")
+    +(pl.commit?`<p class="pjnote"><code>${esc(pl.commit)}</code> ${esc(pl.subject||"")}</p><p><b>${esc(tt("Is this commit the one running now?"))}</b></p>`:"")
+    +(pl.unknown?`<p class="cnote2 warn">${esc(tt("Installing again is the safer choice."))}</p>`:"")
+    +((pl.problems||[]).length?`<ul class="cnote2 warn">${pl.problems.map(s=>`<li>${esc(s)}</li>`).join("")}</ul>`:"")+`</div>`;
+}
 function installPlanHtml(pl){
   const li=a=>(a||[]).map(s=>`<li>${esc(s)}</li>`).join("");
   const from=pl.upstream?tt("{n} new commit(s) from {u}",{n:pl.behind,u:pl.upstream}):"";
+  const twice=()=>`<p class="pjnote">${esc(tt("Then it is verified: it has to succeed twice in a row within {n} s.",{n:pl.verify.timeout}))}</p>`;
   return `<div class="pjinsplan"><b>${esc(tt("What will run, in {b}:",{b:pl.branch||"?"}))}</b>`
     +(pl.upstream?`<p class="pjnote">${esc(pl.behind?from:tt("The code is up to date with {u}.",{u:pl.upstream}))}</p>`:"")
     +((pl.commits||[]).length?`<ul class="cnote2">${li(pl.commits.map(c=>c.sha+" "+c.subject))}</ul>`:"")
+    +(pl.verification==="none"?`<p class="cnote2 warn">${esc(tt("This project has no verification: the Chief does not know whether the service started."))}</p>`:"")
     +`<span class="cmds">${(pl.commands||[]).map(c=>cp(c)).join("")}</span>`
+    +(pl.verification==="none"?""
+      :pl.verification==="self"?`<p class="pjnote">${esc(tt("Not verified: installing restarts the Chief and loses the result."))}</p>`
+      :pl.verify&&pl.verify.default?twice()+`<p class="pjnote">${esc(tt("Default verification: every service of the compose file stays up. It does not prove that the application answers."))}</p>`
+      :pl.verify?twice()+`<span class="cmds">${cp(pl.verify.command)}</span>`
+      :`<p class="pjnote">${esc(tt("The install will not be verified."))}${pl.method?" "+esc(tt("A «verify» command in its install entry in projects.json would check that the service came up.")):""}</p>`)
     +((pl.notes||[]).length?`<ul class="cnote2">${li(pl.notes)}</ul>`:"")
     +((pl.problems||[]).length?`<ul class="cnote2 warn">${li(pl.problems)}</ul>`:"")+`</div>`;
 }
 function pjInstall(ins){
-  const v=installView(ins,PJ.install);if(!v)return "";
+  const v=installView(ins,PJ.install,PJ.verify);if(!v)return "";
   const li=a=>(a||[]).map(s=>`<li>${esc(s)}</li>`).join("");
-  const pl=PJ.install;
-  let body=`<p class="pjnote">${esc(tt(v.how))}${ins.method==="command"?` <code>${esc(ins.command)}</code>`:""}</p>`
-    +(ins.error?`<ul class="cnote2 warn"><li>${esc(ins.error)}</li></ul>`:"");
-  if(v.busy)body+=`<p class="pjdk"><span class="pstt acc">${esc(tt("Installing…"))}</span></p>`;
+  const pl=PJ.install,vp=PJ.verify;
+  let body=(v.how?`<p class="pjnote">${esc(tt(v.how))}${ins.method==="command"?` <code>${esc(ins.command)}</code>`:""}</p>`:"")
+    +(ins.error?`<ul class="cnote2 warn"><li>${esc(ins.error)}</li></ul>`:"")+verificationHtml(ins);
+  if(v.busy)body+=`<p class="pjdk"><span class="pstt acc">${esc(tt(v.busyText))}</span></p>`;
+  if(ins.history)body+=`<p class="cnote2 warn">${esc(tt(ins.history==="unreadable"?"The history of installs (state/installs.json) could not be read: a commit to go back to may be missing."
+    :"The history of installs (state/installs.json) could not be saved: it is lost when the Chief restarts."))}</p>`;
+  body+=installNoticeHtml(ins,true);
+  if(ins.last&&ins.last.services&&!v.busy)body+=`<ul class="cnote2">${li(ins.last.services.split("\n"))}</ul>`;
   if(pl)body+=installPlanHtml(pl);
+  if(vp)body+=verifyPlanHtml(vp);
   const btns=`<div class="acts">${v.canPlan?`<button class="btn pri" type="button" data-insact="plan">${esc(tt("Install on this server…"))}</button>`:""}`
     +(v.canGo?`<button class="btn pri" type="button" data-insact="go">${esc(tt("Confirm and install"))}</button>`:"")
-    +(pl?`<button class="btn ghost" type="button" data-insact="close">${esc(tt("Close"))}</button>`:"")+`</div>`;
-  const l=ins.last,last=l?`<details class="pjhist"><summary>${esc(tt("Last install"))} · ${esc(tt(l.ok?"done":"failed"))}${l.at?" · "+esc(agoS(Math.max(0,Date.now()/1000-l.at))):""}</summary>`
-    +((l.steps||[]).length?`<ul class="cnote2">${li(l.steps)}</ul>`:"")+`<pre class="pjdkout">${esc(l.output||"")}</pre></details>`:"";
+    +(v.canVerify?`<button class="btn" type="button" data-insact="vplan">${esc(tt("Verify again…"))}</button>`:"")
+    +(v.canVerifyGo?`<button class="btn pri" type="button" data-insact="vgo">${esc(tt("Confirm and verify"))}</button>`:"")
+    +(pl||vp?`<button class="btn ghost" type="button" data-insact="close">${esc(tt("Close"))}</button>`:"")+`</div>`;
+  const l=ins.last,last=l?`<details class="pjhist"><summary>${esc(tt("Last install"))} · ${esc(tt(installWords(l)))}${l.at?" · "+esc(agoS(Math.max(0,Date.now()/1000-l.at))):""}</summary>`
+    +((l.steps||[]).length?`<ul class="cnote2">${li(l.steps)}</ul>`:"")+(l.output?`<pre class="pjdkout">${esc(outText(l))}</pre>`:"")+`</details>`:"";
   return pjBlock("install",tt("Install on this server"),body+btns+last,tt("on the machine where this Chief runs"));
 }
 async function installAction(what){
   const name=PJ.data&&PJ.data.header.name;if(!name)return;
-  if(what==="close"){PJ.install=null;paintProject();return;}
+  if(what==="close"){PJ.install=PJ.verify=null;paintProject();return;}
   const b=$("projectView").querySelector(`[data-insact="${what}"]`);if(b)b.disabled=true;
   try{
     if(what==="plan"){const r=await api("/api/project/install",{name});if(PJ.name===name){PJ.install=r.plan;paintProject();}return;}
@@ -2227,7 +2965,13 @@ async function installAction(what){
       if(PJ.name===name&&PJ.data){PJ.install=null;PJ.data.install=r.install;paintProject();}
       toast(tt("Installing the project on this server…"));
     }
-  }catch(err){toast(err.message,true);if(what==="go")PJ.install=null;paintProject();if(b)b.disabled=false;}
+    if(what==="vplan"){const r=await api("/api/project/verify",{name});if(PJ.name===name){PJ.verify=r.plan;paintProject();}return;}
+    if(what==="vgo"&&PJ.verify){
+      const r=await api("/api/project/verify",{name,confirm:true,expect:PJ.verify.expect});
+      if(PJ.name===name&&PJ.data){PJ.verify=null;PJ.data.install=r.install;paintProject();}
+      toast(tt("Verifying the project on this server…"));
+    }
+  }catch(err){toast(err.message,true);if(what==="go")PJ.install=null;if(what==="vgo")PJ.verify=null;paintProject();if(b)b.disabled=false;}
 }
 async function dockerAction(action){
   const b=$("projectView").querySelector(`[data-dkact="${action}"]`),name=PJ.data&&PJ.data.header.name;
@@ -2244,7 +2988,7 @@ function projectHtml(){
   if(PJ.state==="missing")return `<div class="pjmiss">${back}<h1>${esc(PJ.name)}</h1><p>${esc(tt("There is no project with this name, or it is hidden."))}</p></div>`;
   if(!PJ.data)return `<div class="pjmiss">${back}<h1>${esc(PJ.name)}</h1><p>${esc(PJ.failed?tt("Could not load the project."):tt("Loading project…"))}</p></div>`;
   const d=PJ.data,desc=firstParagraph(d.overview&&d.overview.text);
-  const main=[pjAbout(d.header),pjAttention(d),pjRequests(d.requests||{}),pjOverview(d.overview,desc),pjDocs(d.docs)].join("");
+  const main=[pjAbout(d.header),pjAttention(d),pjRequests(d.requests||{}),pjOverview(d.overview,desc),pjDocs(d.docs),pjDiagrams(d.diagrams)].join("");
   const side=[pjInstall(d.install),pjDocker(d.docker),pjTools(d.tools),pjCosts(d.costs),pjWork(d.workers,d.todos)].join("");
   const none=!main&&!side?`<p class="pjquiet">${esc(tt("No requests, documents or tools for this project yet."))}</p>`:"";
   return `<div class="pj">${pjHeader(d.header,d.overview)}${none}<div class="pjgrid${side&&main?"":" one"}">${main?`<div class="pjmain">${main}</div>`:""}${side?`<aside class="pjside">${side}</aside>`:""}</div></div>`;
@@ -2256,7 +3000,7 @@ function paintProject(){
   swapHtml($("projectView"),html);
 }
 function renderProject(name){
-  if(PJ.name!==name){Object.assign(PJ,{name,data:null,state:"loading",failed:false,open:{},install:null});window.scrollTo(0,0);}
+  if(PJ.name!==name){Object.assign(PJ,{name,data:null,state:"loading",failed:false,open:{},install:null,verify:null,dgm:{}});window.scrollTo(0,0);}
   paintProject();refreshProject();
 }
 async function refreshProject(){
@@ -2274,6 +3018,75 @@ async function refreshProject(){
   if(name!==PJ.name){refreshProject();return;}   // another project was opened while this one was loading
   paintProject();
 }
+async function diagramAction(b){
+  const name=PJ.data&&PJ.data.header.name,{dgmact:act,id,lang,folder}=b.dataset;
+  if(!name)return;
+  b.disabled=true;
+  try{
+    if(act==="open")return await openDiagram(name,{action:"open",id},b.dataset.title);
+    if(act==="new"||act==="again")return await openDiagramForm((PJ.data.diagrams.rows||[]).find(r=>act==="again"&&r.id===id));
+    if(act==="remove"){
+      const row=(PJ.data.diagrams.rows||[]).find(r=>r.id===id)||{};
+      if(!armed(b,row.kind==="analysis"?tt("Remove it? It can be generated again."):tt("Remove it? It cost tokens and cannot be recovered.")))return;
+      const got=await api("/api/project/document",{name,action:"remove",id});
+      if(PJ.data&&PJ.data.header.name===name){PJ.data.diagrams=got.diagrams;paintProject();}
+      return toast(tt("Document removed."));
+    }
+    const ask=act==="other"?{lang:$("dgmLang").value,folder:$("dgmFolder").value.trim().replace(/^\.\/|\/+$/g,"")}:{lang,folder};
+    const r=await api("/api/project/document",act==="cancel"?{name,action:"cancel",id}:{name,action:"generate",...ask});
+    if(PJ.data&&PJ.data.header.name===name){PJ.data.diagrams=r.diagrams;if(act==="other"){PJ.dgm={};PJ.open.dgm=false;}paintProject();}
+    toast(act==="cancel"?tt("Cancelling…"):tt("Making the analysis…"));
+  }catch(err){toast(act==="open"?tt("Could not open the document: {e}",{e:err.message}):err.message,true);}
+  finally{if(b.isConnected)b.disabled=false;}
+}
+// the page holds the repo's text and runs its own scripts: it only ever lives in this sandboxed frame, opened by a ticket and never by the token
+async function openDiagram(name,ask,title){
+  const analysis=((PJ.data&&PJ.data.diagrams&&PJ.data.diagrams.rows)||[]).some(r=>r.id===ask.id&&r.kind==="analysis");
+  const r=await api("/api/project/document",{name,...ask}),f=document.createElement("iframe");
+  closeDiagram();
+  for(const [k,v] of [["sandbox","allow-scripts"],["referrerpolicy","no-referrer"],["title",title],["src",r.url]])f.setAttribute(k,v);
+  $("dgmNote").hidden=analysis;$("dgmTitle").textContent=title;$("dgmD").append(f);$("dgmD").showModal();
+}
+const closeDiagram=()=>{const f=$("dgmD").querySelector("iframe");if(f)f.remove();};
+$("dgmClose").addEventListener("click",()=>$("dgmD").close());
+$("dgmD").addEventListener("close",closeDiagram);       // the button or Esc
+// «New diagram…» and «Generate again» of a diagram: the window says from which commit, with which model and where that model comes from
+const DGM_SRC={config:"from Settings",claude:"from Claude Code"};
+const dgmModelRow=(phases,models)=>phaseModelRows((phases||[]).map(p=>({...p,label:"Model"})),models,"",null,DGM_SRC)
+  +(phases||[]).map(p=>`<p class="note">${esc(tt("Default model: {m}, {s}",{m:p.model||"Claude Code",s:tt(DGM_SRC[p.source]||p.source)}))}</p>`).join("");
+let dgmSeq=0;
+async function openDiagramForm(row){
+  const seq=++dgmSeq,b=PJ.data.diagrams;
+  $("dgmForm").dataset.name=PJ.data.header.name;$("dgmKind").value=row?row.kind:"architecture";$("dgmSubject").value=row?row.subject:"";
+  $("dgmFrom").textContent=tt("From commit {c} of {b}; uncommitted changes are left out. A worker draws it and it spends from your plan.",{c:(b.commit||"").slice(0,7),b:b.branch||"HEAD"});
+  $("dgmModel").innerHTML="";dgmSync();$("dgmNewD").showModal();$("dgmSubject").focus();
+  const r=await getJson("/api/phase-models?kind=document");
+  if(r&&r.ok&&seq===dgmSeq)$("dgmModel").innerHTML=dgmModelRow(r.data.phases,r.data.models);
+}
+function dgmSync(){
+  const kind=$("dgmKind").value,subject=$("dgmSubject").value.trim().toLowerCase(),rows=(PJ.data&&PJ.data.diagrams&&PJ.data.diagrams.rows)||[];
+  $("dgmSubject").required=$("dgmKind").value==="sequence";
+  $("dgmSubjectL").textContent=kind==="sequence"?tt("Subject (required)"):tt("Subject (empty: the whole project)");
+  $("dgmReplaces").hidden=!rows.some(r=>r.kind===kind&&(r.subject||"").toLowerCase()===subject);
+}
+$("dgmForm").addEventListener("input",dgmSync);
+$("dgmCancel").addEventListener("click",()=>$("dgmNewD").close());
+$("dgmForm").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const name=e.target.dataset.name,go=$("dgmGo"),pick=$("dgmModel").querySelector("select");go.disabled=true;
+  try{
+    const r=await api("/api/project/document",{name,...dgmAsk($("dgmKind").value,$("dgmSubject").value,pick?pick.value:"")});
+    $("dgmNewD").close();
+    if(PJ.data&&PJ.data.header.name===name){PJ.data.diagrams=r.diagrams;paintProject();}
+    toast(tt("Diagram asked for: follow it on Today."));
+  }catch(err){toast(err.message,true);}
+  finally{go.disabled=false;}
+});
+// what is being typed is part of the drawn page, so the 8 s poll neither loses it nor takes the focus away
+$("projectView").addEventListener("input",e=>{
+  if(e.target.id!=="dgmLang"&&e.target.id!=="dgmFolder")return;
+  PJ.dgm={lang:$("dgmLang").value,folder:$("dgmFolder").value};PJ.html=projectHtml();
+});
 let docSeq=0;
 async function openDoc(path){
   const seq=++docSeq,name=PJ.name;
@@ -2301,6 +3114,8 @@ $("projectView").addEventListener("click",e=>{
   if(dkb)dockerAction(dkb.dataset.dkact);
   const inb=e.target.closest("[data-insact]");
   if(inb)installAction(inb.dataset.insact);
+  const dgb=e.target.closest("[data-dgmact]");
+  if(dgb)diagramAction(dgb);
 });
 $("projectView").addEventListener("toggle",e=>{const k=e.target.dataset&&e.target.dataset.pjopen;if(k)PJ.open[k]=e.target.open;},true);
 async function saveAbout(name,what){
@@ -2560,7 +3375,7 @@ function render(){
   $("searchBox").classList.toggle("has",!!F.q);
 
   {const live=w=>["working","running","blocked","idle","waiting"].includes(w.state);
-    const row=w=>`<tr><td>${esc(w.name)}<br><span class="path">${cp('claude attach '+w.id)}</span></td><td>${projCell(w.project)}</td><td>${esc(W_LABEL[w.state]||cap(w.state))}</td><td>${esc(w.task.slice(0,160))}</td><td class="m">${esc(ago(w.started,Date.now(),tt))}</td></tr>`;
+    const row=w=>`<tr><td>${esc(w.name)}<br><span class="path">${cp(attachCmd(w.id,attachMap()))}</span></td><td>${projCell(w.project)}</td><td>${esc(W_LABEL[w.state]||cap(w.state))}</td><td>${esc(w.task.slice(0,160))}</td><td class="m">${esc(ago(w.started,Date.now(),tt))}</td></tr>`;
     const tbl=l=>`<div class="wrap"><table><thead><tr><th>Worker</th><th>${tt("Project")}</th><th>${tt("Status")}</th><th>${tt("Task")}</th><th>${tt("Started")}</th></tr></thead><tbody>${l.map(row).join("")}</tbody></table></div>`;
     const on=ws.filter(live),old=ws.filter(w=>!live(w));
     $("workers").innerHTML=(on.length?tbl(on):`<div class="empty">${filtering?tt("No open workers for this filter."):tt("No open workers.")}</div>`)+(old.length?`<details><summary class="m">${tt("History of this session ({n} finished or stopped)",{n:old.length})}</summary>${tbl(old)}</details>`:"");}
@@ -2570,20 +3385,27 @@ function render(){
 // what this request has cost in all (every worker, every round, every work session); nothing until a worker has been measured
 const PLAN_LABEL={five_hour:"5h",seven_day:"7d"};
 function meter(k,w,tt){return `<span class="meter ${esc(w.level)}" title="${esc(tt(k==="five_hour"?"Share of your 5-hour allowance used":"Share of your 7-day allowance used"))}${w.expired?" · "+esc(tt("window has reset")):w.resets_in_s?" · "+esc(tt("resets in {t}",{t:fmtDuration(w.resets_in_s)})):""}"><span>${PLAN_LABEL[k]}</span><i><b style="width:${Math.min(100,w.percent)}%"></b></i><strong>${Math.round(w.percent)}%</strong></span>`;}
-function planMeters(p){if(!p||!p.connected)return "";return ["five_hour","seven_day"].map(k=>p.windows[k]?`<button class="meter-btn" type="button" id="plan_${k}" style="all:unset">${meter(k,p.windows[k],tt)}</button>`:"").join("");}
+const accountMeters=a=>["five_hour","seven_day"].map(k=>a.windows[k]?meter(k,a.windows[k],tt):"").join("");
+function accountNote(a){const w=accountWords(a,tt,fmtDuration);return w?`<span class="acctw${accountFree(a)?"":" bad"}">${esc(w)}</span>`:"";}
+function planMeters(p){
+  if(p&&p.accounts)return p.accounts.map(a=>`<button class="meter-btn acct${a.active?" on":""}" type="button" title="${esc([a.active?tt("New workers start on this account"):"",a.connected?tt("as of {t} ago",{t:fmtDuration(a.age_s)}):""].filter(Boolean).join(" · "))}"><strong>${esc(a.name)}</strong>${accountMeters(a)}${accountNote(a)}</button>`).join("");
+  if(!p||!p.connected)return "";return ["five_hour","seven_day"].map(k=>p.windows[k]?`<button class="meter-btn" type="button" id="plan_${k}" style="all:unset">${meter(k,p.windows[k],tt)}</button>`:"").join("");}
 function limitBanner(L){return (L||[]).length?`<p class="banner">${tt("{n} worker(s) paused by a usage limit.",{n:L.length})} ${L.map(x=>x.resumes_in_s==null?"":(x.auto?tt("Continues by itself in {t}.",{t:fmtDuration(x.resumes_in_s)}):tt("The Chief restarts the phase in {t}.",{t:fmtDuration(x.resumes_in_s)}))).filter((v,i,a)=>v&&a.indexOf(v)===i).join(" ")}</p>`:"";}
 const modelsNote=f=>{const pm=f.phase_models||{},k=Object.keys(pm);return k.length?`<p class="fdesc">${esc(tt("Models"))}: ${k.map(ph=>`${esc(PHASE_NAME(f.kind,ph))} → ${esc(pm[ph])}`).join(" · ")}</p>`:"";};
-const queuedNote=f=>f.queued&&f.status==="working"?`<p class="fdesc">⏳ ${tt("Waiting for {m}: no slot is free yet; it starts in order of arrival.",{m:esc(f.queued.model||"")})}</p>`:"";
+const queuedNote=f=>{if(!(f.queued&&f.status==="working"))return"";const[k,v]=queuedWords(f.queued);return`<p class="fdesc">⏳ ${tt(k,{m:esc(v.m)})}</p>`;};
 const pausedNote=f=>f.paused?`<p class="fdesc">⏸ ${tt("Paused by a usage limit")}${f.paused.until?"":""} — ${f.paused.auto?tt("Claude Code continues by itself."):tt("restarts once the limit has reset.")}${f.limit_resumes?" "+tt("Restarted {n} time(s).",{n:f.limit_resumes}):""}</p>`:"";
+const apiWaitNote=x=>x.api_wait?`<p class="fdesc">⏳ ${tt("Stopped by an API error: {e}. It restarts by itself (try {n} of {t}, {m} min after the error).",{e:esc(String(x.api_wait.text).replace(/\.+$/,"")),n:x.api_wait.n,t:x.api_wait.of,m:Math.round(x.api_wait.wait_s/60)})}</p>`:"";
 const costChip=f=>f.cost&&f.cost.workers&&(f.cost.cost_usd>0||f.cost.unpriced)?`<span class="fcost" title="${esc(costTip(f.cost,tt))}">≈ ${esc(fmtMoney(f.cost.cost_usd))}${f.cost.unpriced?"+":""}</span>`:"";
 const STG=[["concept",tt("Concept")],["spec",tt("Spec")],["plan",tt("Plan")],["build",tt("Implementation")],["review",tt("Review")]];
-const KIND_LABEL={feature:tt("Feature"),fix:tt("Bug fix"),analysis:tt("Analysis"),maintenance:tt("Maintenance"),ship:tt("Publish"),release:tt("Release")};
-const KIND_STG={feature:["concept","spec","plan","build","review"],fix:["spec","plan","build","review"],maintenance:["concept","plan","build","review"],analysis:["build","review"],ship:["build","review"],release:["plan","build","review"]};
-const KIND_NAME={fix:{spec:tt("Diagnosis"),build:tt("Fix@noun")},analysis:{build:tt("Analysis"),review:tt("Verification")},ship:{build:tt("Prepare commit"),review:tt("Publish")},release:{plan:tt("Release plan"),build:tt("Regression"),review:tt("Promotion")}};
+const KIND_LABEL={feature:tt("Feature"),fix:tt("Bug fix"),analysis:tt("Analysis"),maintenance:tt("Maintenance"),ship:tt("Publish"),release:tt("Release"),document:tt("Diagram")};
+const KIND_STG={document:["build"],feature:["concept","spec","plan","build","review"],fix:["spec","plan","build","review"],maintenance:["concept","plan","build","review"],analysis:["build","review"],ship:["build","review"],release:["plan","build","review"]};
+const KIND_NAME={document:{build:tt("Diagram")},fix:{spec:tt("Diagnosis"),build:tt("Fix@noun")},analysis:{build:tt("Analysis"),review:tt("Verification")},ship:{build:tt("Prepare commit"),review:tt("Publish")},release:{plan:tt("Release plan"),build:tt("Regression"),review:tt("Promotion")}};
 const stageIds=f=>f.stages&&f.stages.length?f.stages:(KIND_STG[f.kind]||KIND_STG.feature);       // a request on your own pipeline brings its phases
 const stg=f=>{const k=KIND_STG[f.kind]?f.kind:"feature";return stageIds(f).map(id=>[id,(KIND_NAME[k]||{})[id]||STG.find(x=>x[0]===id)[1]]);};
 const ST_LABEL={working:tt("Working"),awaiting:tt("To decide"),failed:tt("Failed"),done:tt("Done@status"),cancelled:tt("Cancelled")};
 const W_LABEL={working:tt("Working"),running:tt("Working"),blocked:tt("Blocked"),idle:tt("Idle"),waiting:tt("Waiting")};
+const stuckOf=f=>f.status!=="working"||f.queued?"":f.paused?"paused":f.worker_state==="blocked"?"blocked":"";   // «working», but its worker is stopped
+const stLabel=f=>({paused:tt("Paused"),blocked:W_LABEL.blocked})[stuckOf(f)]||ST_LABEL[f.status];
 const cap=t=>t?t[0].toUpperCase()+t.slice(1):t;
 const FUI={};
 const fui=id=>FUI[id]||(FUI[id]={comment:"",open:{},qa:{},qs:[],fx:{}});
@@ -2609,14 +3431,44 @@ function stepper(f){
     const c=done?"done":skipped?"skip":i===cur?`cur ${f.status}`:"";
     return `<li class="${c}" data-n="${i+1}">${l}${skipped?" "+tt("(skipped)"):""}</li>`;}).join("")}</ol>`;
 }
+const attachMap=()=>typeof S!=="undefined"&&S?S.attach:null;
+const accountChip=f=>f.worker_account?` <span class="chip" title="${esc(tt("Account"))}">${esc(f.worker_account)}</span>`:"";
+function apiErrorLine(f,l,w,logs){
+  // the reason a card failed when its worker stopped at an API error, or null
+  const a=f.api_error;if(!a||a.worker!==f.worker_id)return null;
+  const e=esc(a.text);
+  if(a.kind==="launch")return tt("{l}: the phase could not be restarted: {e}",{l,e});
+  return tt("{l}: stopped by an API error: {e}{w}",{l,e,w})+" "+(a.kind==="unsafe"
+    ?tt("It was not repeated: part of it may already have run. Check what was done before “Try again”, which closes that session, also when it has work in the background.")
+    :tt("Check {logs} or try again.",{logs}));
+}
+// the card of a diagram's request. What the server's check said counts only for the worker that is on the card now
+const docState=f=>f.doc&&f.doc.worker===f.worker_id?f.doc.state:"";
+function documentLine(f){
+  const e=esc((f.doc||{}).reason||"");
+  if(f.verifying)return tt("Checking the diagram…");
+  if(f.status==="done")return tt("The diagram is on the project's page.");
+  if(f.status!=="awaiting")return "";
+  return {passed:tt("The diagram passed the check. Open it, answer the questions if there are any, and approve to keep it."),
+    refused:tt("The diagram was refused: {e}. Say what to change, or cancel.",{e}),error:tt("The diagram could not be checked: {e}. Verifying again spends no tokens.",{e})}[docState(f)]
+    ||tt("The worker asks you something before it delivers a diagram: answer below.");
+}
+function documentActions(f,id,revise){
+  const st=docState(f),btn=(act,cls,label)=>`<button class="btn${cls}" data-act="${act}" data-id="${id}" type="button">${label}</button>`;
+  return {before:(st==="passed"?btn("dgmnew","",tt("Open the new diagram")):"")+(st==="error"?btn("verify-again"," pri",tt("Verify again")):""),
+    foot:btn("cancel"," ghost",tt("Cancel request"))+revise+(st==="passed"?btn("approve"," pri",tt("Approve and keep")):"")};
+}
 function statusLine(f){
+  if(f.kind==="document"&&documentLine(f))return `<p class="fline">${documentLine(f)}</p>`;
   const l=stg(f).find(s=>s[0]===f.stage)[1];
-  const w=f.worker_id?` · ${cp("claude attach "+f.worker_id)}${f.worker_state?` <span class="chip ${["working","running"].includes(f.worker_state)?"ok":"warn"}">${esc(f.worker_state)}</span>`:""}`:"";
+  const w=f.worker_id?` · ${cp(attachCmd(f.worker_id,attachMap()))}${f.worker_state?` <span class="chip ${["working","running"].includes(f.worker_state)?"ok":"warn"}">${esc(f.worker_state)}</span>`:""}${accountChip(f)}`:"";
   const what={concept:tt("the concept"),spec:tt("the spec"),plan:tt("the plan"),build:tt("the report"),review:tt("the review")}[f.stage];
   const parado=f.worker_state==="blocked"||f.worker_state==="idle"||f.worker_state==="waiting";
   const checking=(f.stage==="plan"&&f.pv&&f.pv.checking)||(f.stage==="concept"&&f.cv&&f.cv.checking);
-  const working=f.queued?tt("{l}: waiting in the queue",{l})
+  const logs=`<span class="path">claude logs ${esc(f.worker_id)}</span>`;
+  const working=f.queued?tt("{l}: waiting in the queue",{l:queuedLabel(f,l,PHASE_NAME)})
     :f.stage==="build"&&f.auto&&f.auto.fixes>0&&!parado?tt("{l}: fixing the review findings (round {n} of 3){w}",{l,n:f.auto.fixes,w})
+    :f.paused?tt("{l}: stopped by a usage limit{w}",{l,w})
     :f.worker_id&&typeof S!=="undefined"&&S&&asksOf(S.alerts).some(a=>a.worker===f.worker_id)?`${tt("{l}: the worker asks you something.",{l})} <button class="btn" type="button" data-goask="${esc(f.worker_id)}">${tt("Answer it")}</button>${w}`
     :parado?tt("{l}: the worker is idle waiting for you (permission or question){w}",{l,w})
     :tt("{l}: {what}{w}",{l,w,what:f.stage==="review"?tt("An independent reviewer is analysing the code")
@@ -2625,14 +3477,14 @@ function statusLine(f){
       :f.stage==="plan"&&f.pv&&f.pv.fixes>0&&f.history.some(h=>h.event==="plan fixes")?tt("The plan is being fixed after validation (round {n})",{n:f.pv.fixes})
       :tt("A worker is writing")});
   const shipLine=f.kind==="ship"?(f.status==="working"?(f.stage==="build"?tt("{l}: a worker is preparing the commit locally (nothing is pushed){w}",{l,w}):tt("{l}: publishing what you approved (push / pull request){w}",{l,w}))
-    :f.status==="awaiting"?(f.stage==="build"?tt("{l} ready. Read the report (branch, remote, commits, PR text) and approve to publish, or cancel. Nothing has been pushed.",{l})+" "+tt("To talk to the worker: {cmd}",{cmd:cp("claude attach "+f.worker_id)})
+    :f.status==="awaiting"?(f.stage==="build"?tt("{l} ready. Read the report (branch, remote, commits, PR text) and approve to publish, or cancel. Nothing has been pushed.",{l})+" "+tt("To talk to the worker: {cmd}",{cmd:cp(attachCmd(f.worker_id,attachMap()))})
       :tt("{l} finished. Read the result and close the request.",{l})):null)
     :f.kind==="release"?(f.status==="working"?({plan:tt("{l}: a worker is writing the release plan (nothing is executed){w}",{l,w}),build:tt("{l}: an independent worker is running the regression tests on the candidate{w}",{l,w}),
         review:tt("{l}: carrying out the promotion you approved{w}",{l,w})}[f.stage])
     :f.status==="awaiting"?({plan:tt("{l} ready. Read the candidate, the tests, the promotion steps and the rollback, then approve to run the regression, or ask for changes.",{l}),
         build:tt("{l} finished: {v}. Only a POSITIVE verdict lets you approve the promotion.",{l,v:relVerdictLabel(f.artifacts.build)}),
-        review:tt("{l} finished. Read the result and close the request.",{l})}[f.stage]+" "+tt("To talk to the worker: {cmd}",{cmd:cp("claude attach "+f.worker_id)})):null):null;
-  const attach=tt("To talk to the worker: {cmd}",{cmd:cp("claude attach "+f.worker_id)});
+        review:tt("{l} finished. Read the result and close the request.",{l})}[f.stage]+" "+tt("To talk to the worker: {cmd}",{cmd:cp(attachCmd(f.worker_id,attachMap()))})):null):null;
+  const attach=f.worker_id?tt("To talk to the worker: {cmd}",{cmd:cp(attachCmd(f.worker_id,attachMap()))}):"";
   let awaiting;
   if(f.stage==="build"&&f.history.some(h=>h.event==="automatic review failed"))awaiting=tt("{l} ready, but the automatic review did not start: click “Send to review”.",{l});
   else if(f.stage==="review"&&f.kind==="analysis")awaiting=tt("{l} ready ({v}). Read the findings and accept the analysis, or ask for fixes.",{l,v:VERDICT[parseReview(f.artifacts.review).verdict][0].toLowerCase()});
@@ -2643,9 +3495,9 @@ function statusLine(f){
       none:tt("{l} {ready} and no open questions. Read {what} and approve, or ask for changes.",{l,ready,what}),
       unparsed:tt("{l} {ready}. It has text under “Open questions” that I could not turn into a form: read {what} and answer in the decision field, or approve.",{l,ready,what})}[st];
   }
-  const m={working:shipLine&&f.status==="working"?shipLine:working,
+  const m={working:f.api_wait?tt("{l}: waiting to restart after an API error{w}",{l,w}):shipLine&&f.status==="working"?shipLine:working,
     awaiting:shipLine&&f.status==="awaiting"?shipLine:`${awaiting} ${attach}`,
-    failed:tt("{l}: the worker finished without writing the result{w}. Check {logs} or try again.",{l,w,logs:`<span class="path">claude logs ${esc(f.worker_id)}</span>`})+lastWords(f),
+    failed:apiErrorLine(f,l,w,logs)||tt("{l}: the worker finished without writing the result{w}. Check {logs} or try again.",{l,w,logs})+(f.refusal?" "+tt("The last try was refused: {e}",{e:esc(f.refusal)}):"")+lastWords(f),
     done:f.kind==="release"?tt("Done. See the regression report and the promotion result above."):f.kind==="ship"?tt("Done. See the report and the publication result above."):f.kind==="analysis"?(S.vault?tt("Analysis done. The report was archived in the project and in the vault."):tt("Analysis done. The report was archived in the project.")):(()=>{const ex=parseExecution(f.artifacts.build);
       return ex==="done"?f.landing?tt("Accepted. What is left to do is below."):tt("Done. The branch {br} is in the repo; the merge and the push are yours.",{br:`<b class="path">feat/${esc(f.id)}</b>`})
         :tt("Done in the pipeline, but <b>the report does not confirm verified execution</b> ({ex}): check the report before calling it finished.",{ex:EXEC[ex][0].toLowerCase()});})(),
@@ -2989,7 +3841,7 @@ function shipAuth(f){
 }
 function execBanner(f){
   if(f.kind==="ship"){const [t,c,d]=EXEC[parseExecution(f.artifacts.build)];return `<div class="verdict ${c}"><strong>${tt("Execution: {t}",{t})}</strong><span>${d}</span></div>`;}
-  if(f.stage!=="build"||f.kind==="analysis")return "";
+  if(f.stage!=="build"||["analysis","document"].includes(f.kind))return "";
   const [t,c,d]=EXEC[parseExecution(f.artifacts.build)],[tl,tc,td]=TESTS[parseTests(f.artifacts.build)];
   return `<div class="verdict ${c}"><strong>${tt("Execution: {t}",{t})}</strong><span>${d}</span></div>
     <div class="verdict ${tc}"><strong>${tt("Tests: {t}",{t:tl})}</strong><span>${td}${testNumbers(f.artifacts.build)?" · "+esc(testNumbers(f.artifacts.build)):""}</span></div>`;
@@ -3084,18 +3936,21 @@ function actions(f){
     const label={form:tt("General note (optional)"),none:tt("Do you want to change anything? (optional)"),unparsed:tt("Your answer to the spec's questions")}[qst];
     const hold=esc({form:tt("Anything you want to add beyond the answers…"),none:tt("If you want to change something in the spec, say so here and the worker rewrites it. If it is fine, approve."),
       unparsed:tt("Write your answer to the spec's open questions here…")}[qst]);
+    const revise=`<button class="btn" data-act="revise" data-id="${id}" type="button"${st.any||planFixCount(f)?"":" disabled"}>${planFixCount(f)?tt(f.stage==="concept"?"Fix {n} concept finding{s}":"Fix {n} plan finding{s}",{n:planFixCount(f),s:planFixCount(f)===1?"":"s"}):qst==="form"?tt("Send answers"):tt("Ask for changes")}</button>`;
+    const own=f.kind==="document"?documentActions(f,id,revise):null;
     return `<div class="decide"><div class="dtop"><span class="dtitle">${tt("Your decision")}</span>
       ${qst==="form"?`<span class="dprog" data-prog="${id}">${tt("{n}/{total} answered",{n:st.n,total:st.total})}</span>`:qst==="none"?`<span class="dprog ok">${tt("✓ no open questions")}</span>`:""}</div>
       ${execBanner(f)}
+      ${own&&own.before?`<div class="acts own">${own.before}</div>`:""}
       ${f.kind==="ship"&&f.stage==="build"?shipAuth(f):""}
       ${CHECKED[f.stage]?planCheckHtml(f,id):""}
       ${u.qs.length?`<div class="qs">${questionsHtml(f.id,u.qs)}</div>`:""}
       <label class="dhead" for="c-${id}">${label}</label>
       <textarea id="c-${id}" data-comment="${id}" maxlength="2000" rows="2" placeholder="${hold}">${esc(u.comment)}</textarea>
       <div class="dfoot"><span class="dhint">${tt("Ctrl+Enter sends the answers")}</span>
-        <button class="btn ghost" data-act="cancel" data-id="${id}" type="button">${tt("Cancel request")}</button>
-        <button class="btn" data-act="revise" data-id="${id}" type="button"${st.any||planFixCount(f)?"":" disabled"}>${planFixCount(f)?tt(f.stage==="concept"?"Fix {n} concept finding{s}":"Fix {n} plan finding{s}",{n:planFixCount(f),s:planFixCount(f)===1?"":"s"}):qst==="form"?tt("Send answers"):tt("Ask for changes")}</button>
-        <button class="btn pri" data-act="approve" data-id="${id}" type="button">${go}</button></div></div>`;
+        ${own?own.foot:`<button class="btn ghost" data-act="cancel" data-id="${id}" type="button">${tt("Cancel request")}</button>
+        ${revise}
+        <button class="btn pri" data-act="approve" data-id="${id}" type="button">${go}</button>`}</div></div>`;
   }
   if(f.status==="failed")return `<div class="acts"><button class="btn pri" data-act="retry" data-id="${id}" type="button">${tt("Try again")}</button>
     <button class="btn ghost" data-act="cancel" data-id="${id}" type="button">${tt("Cancel")}</button></div>`;
@@ -3106,11 +3961,12 @@ function threadHtml(f){
   // the current phase's conversation: what the user sent and what the worker answered
   const rounds=f.history.filter(h=>h.stage===f.stage&&h.event==="changes requested");
   if(!rounds.length||!["working","awaiting"].includes(f.status))return "";
+  if(f.verifying)return "";
   const hm=a=>esc(ago(a,Date.now(),tt));
   const you=rounds.map((h,i)=>`<div class="msg you"><div class="who">${tt("You")} · ${hm(h.at)}${rounds.length>1?` · ${tt("Round {n}",{n:i+1})}`:""}</div><div class="md sm">${md(h.note)}</div></div>`).join("");
   let bot;
   if(f.status==="working"){
-    const what={spec:tt("the spec"),plan:tt("the plan"),build:tt("the report")}[f.stage];
+    const what=f.kind==="document"?tt("the diagram"):{spec:tt("the spec"),plan:tt("the plan"),build:tt("the report")}[f.stage];
     bot=`<div class="msg bot"><div class="who">Worker</div><p>${tt("Reading your answers and rewriting {what}…",{what})}</p></div>`;
   }else{
     const src=f.artifacts[f.stage]||"",{qs,status:st}=questionsFor(f);
@@ -3128,13 +3984,15 @@ function threadHtml(f){
 }
 function qaHtml(f){
   // «Ask the worker»: questions about the request's conclusions, answered by a read-only worker; the request never changes
+  if(f.verifying)return "";
   const id=esc(f.id),u=fui(f.id),qa=f.qa||[],busy=qa.some(e=>e.status==="working");
   const hm=a=>esc(ago(a,Date.now(),tt));
   const thread=qa.map(e=>{
     const you=`<div class="msg you"><div class="who">${tt("You")} · ${hm(e.at)}</div><div class="md sm">${md(e.q)}</div></div>`;
     const bot=e.status==="answered"?`<div class="msg bot"><div class="who">Worker</div><div class="md sm">${md(e.answer||"")}</div></div>`
+      :e.status==="working"&&e.api_wait?`<div class="msg bot"><div class="who">Worker</div>${apiWaitNote(e)}</div>`
       :e.status==="working"?`<div class="msg bot"><div class="who">Worker</div><p>${tt("Reading the work and preparing the answer…")}</p></div>`
-      :`<div class="msg bot bad"><div class="who">Worker</div><p>${tt("The worker stopped without answering. Ask again.")}</p></div>`;
+      :`<div class="msg bot bad"><div class="who">Worker</div><p>${e.api_error?tt("The worker stopped by an API error: {e}",{e:esc(e.api_error.text)})+" "+tt("Ask again."):tt("The worker stopped without answering. Ask again.")}</p></div>`;
     return you+bot;}).join("");
   return `<details class="qa" data-qa="${id}" data-busy="${busy?1:0}"${u.askOpen?" open":""}><summary>${tt("Ask the worker")}${qa.length?` <em>${qa.length}</em>`:""}</summary>
     <p class="qahint">${tt("The worker reads the request and the work (read-only) and answers here. It does not change the request.")}</p>
@@ -3187,7 +4045,15 @@ function integratePlanHtml(pl){
   const commits=(pl.commits||[]).length?`<ul class="cnote2">${li(pl.commits.map(c=>c.sha+" "+c.subject))}</ul>`:"";
   const dest=pl.remote?tt("Then it is pushed to {r} ({u}), never forced.",{r:pl.remote,u:pl.remote_url}):tt("The project has no remote: nothing is pushed.");
   const probs=(pl.problems||[]).length?`<ul class="cnote2 warn">${li(pl.problems)}</ul>`:"";
-  return `<span class="plan"><b>${tt("What will run, into {into}:",{into:pl.into||"?"})}</b>${commits}<span class="cmds">${(pl.commands||[]).map(c=>cp(c)).join("")}</span>${esc(dest)}${probs}</span>`;
+  const notes=(pl.notes||[]).length?`<ul class="cnote2">${li(pl.notes)}</ul>`:"";
+  return `<span class="plan"><b>${tt("What will run, into {into}:",{into:pl.into||"?"})}</b>${commits}<span class="cmds">${(pl.commands||[]).map(c=>cp(c)).join("")}</span>${esc(dest)}${notes}${probs}</span>`;
+}
+// the junction test's result, above the integration plan
+function junctionHtml(v){
+  if(!v.status&&!v.lines.length)return "";
+  return `<div class="junc${v.warn?" warn":""}">${v.status?`<p role="status"><span class="pstt acc">${esc(v.status)}</span></p>`:""}${v.lines.map(x=>`<p>${esc(x)}</p>`).join("")}`
+    +(v.failures.length?`<ul>${v.failures.map(x=>`<li><code>${esc(x)}</code></li>`).join("")}</ul>`:"")
+    +(v.log?`<p class="jlog">${esc(tt("Full log:"))} <code>${esc(v.log)}</code></p>`:"")+`</div>`;
 }
 function finishHtml(f){
   if(!["done","cancelled"].includes(f.status))return "";
@@ -3204,11 +4070,14 @@ function finishHtml(f){
     btn=`<button class="btn pri" data-act="cleanup" data-id="${id}" type="button">${tt("Remove worktree and branch")}</button>`;}
   else if(f.status==="cancelled"){body=tt("The cancelled work is still on disk: its worktree and the branch {br}.",{br})+dirty;btn=discard;}
   else if(x.exists&&x.committed){
-    const pl=fui(f.id).plan,failed=landFailure(f);
+    const v=junctionView(f,Date.now(),tt),pl=v.canCancel?null:fui(f.id).plan,failed=landFailure(f),anyway=pl&&((pl.expect||{}).junction||{}).anyway;
     body=tt(x.merged?"{br} is merged into {into} here, but it was not pushed yet.":"{br} is not merged into {into} yet.",{br,into})
-      +(failed&&!pl?`<span class="cnote2 warn lfail">${esc(tt("The last attempt failed: {e}",{e:failed}))}</span>`:"")+" "+tt("The Chief integrates it for you once you confirm the exact steps.")+(pl?integratePlanHtml(pl):"");
-    btn=!pl?`<button class="btn pri" data-act="integrate" data-id="${id}" type="button">${tt("Integrate…")}</button>`
-      :(pl.ok?`<button class="btn pri" data-act="integrate" data-go="1" data-id="${id}" type="button">${tt("Confirm and integrate")}</button>`:"")
+      +(failed&&!pl?`<span class="cnote2 warn lfail">${esc(tt("The last attempt failed: {e}",{e:failed}))}</span>`:"")+" "+tt("The Chief integrates it for you once you confirm the exact steps.")+`</p>${junctionHtml(v)}<p>`+(pl?integratePlanHtml(pl):"");
+    btn=!pl?(v.canPlan?`<button class="btn pri" data-act="integrate" data-id="${id}" type="button">${tt("Integrate…")}</button>`:"")
+        +(v.canAgain?`<button class="btn pri" data-act="integrate" data-again="1" data-id="${id}" type="button">${tt("Test again")}</button>`:"")
+        +(v.canAnyway?`<button class="btn" data-act="integrate" data-anyway="1" data-id="${id}" type="button">${tt("Integrate anyway…")}</button>`:"")
+        +(v.canCancel?`<button class="btn" data-act="junction-cancel" data-id="${id}" type="button">${tt("Cancel the test")}</button>`:"")
+      :(pl.ok?`<button class="btn pri" data-act="integrate" data-go="1" data-id="${id}" type="button">${tt(anyway?"Confirm and integrate despite the test":"Confirm and integrate")}</button>`:"")
        +`<button class="btn ghost" data-act="integrate-cancel" data-id="${id}" type="button">${tt("Close")}</button>`;
     btn+=skip;}
   else{body=tt("This request left a worktree whose work was never committed.")+dirty;btn=discard;}
@@ -3216,25 +4085,30 @@ function finishHtml(f){
 }
 // the last step on the card: install the project on this machine (the server plans it, the user confirms exactly that plan)
 function landInstallHtml(f,id,skip,follow){
-  const ins=f.install,pl=fui(f.id).iplan,v=installView(ins,pl);if(!v)return "";
-  const l=ins.last,failed=l&&!l.ok&&!v.busy&&!pl;
-  const body=`<p>${tt("✓ Integrated. The project is still to be installed on this server.")}</p>
-    <p class="pjnote">${esc(tt(v.how))}${ins.method==="command"?` <code>${esc(ins.command)}</code>`:""} ${esc(tt("One install closes this step for every request of the project integrated before it."))}</p>`
+  const ins=f.install,pl=fui(f.id).iplan,vp=fui(f.id).vplan,v=installView(ins,pl,vp);if(!v)return "";
+  const l=ins.last,open=pl||vp,failed=l&&(l.state?l.state==="failed":!l.ok)&&!v.busy&&!open;
+  const first={"verify-failed":"The project was installed, but its verification failed.",unfinished:"The project was installed, but its verification did not finish.",
+    unverified:"The project was installed without a verification."}[f.land_state]
+    ||"✓ Integrated. The project is still to be installed on this server.";
+  const body=`<p>${esc(tt(first))}</p>
+    <p class="pjnote">${v.how?esc(tt(v.how)):""}${v.how&&ins.method==="command"?` <code>${esc(ins.command)}</code>`:""} ${esc(tt("One install closes this step for every request of the project integrated before it."))}</p>`
     +(ins.error?`<ul class="cnote2 warn"><li>${esc(ins.error)}</li></ul>`:"")
-    +(v.busy?`<p class="pjdk"><span class="pstt acc">${esc(tt("Installing…"))}</span></p>`:"")
-    +(failed?`<span class="cnote2 warn">${esc(tt("The last install failed:"))}</span><pre class="pjdkout">${esc(l.output||"")}</pre>`:"")
-    +(pl?installPlanHtml(pl):"");
+    +(v.busy?`<p class="pjdk"><span class="pstt acc">${esc(tt(v.busyText))}</span></p>`:"")
+    +(failed?`<span class="cnote2 warn">${esc(tt("The last install failed:"))}</span><pre class="pjdkout">${esc(outText(l))}</pre>`:"")
+    +(open?"":installNoticeHtml(ins))+(pl?installPlanHtml(pl):"")+(vp?verifyPlanHtml(vp):"");
   const btn=(v.canPlan?`<button class="btn pri" data-act="land-install" data-id="${id}" type="button">${tt("Install on this server…")}</button>`:"")
     +(v.canGo?`<button class="btn pri" data-act="land-install" data-go="1" data-id="${id}" type="button">${tt("Confirm and install")}</button>`:"")
-    +(pl?`<button class="btn ghost" data-act="land-cancel" data-id="${id}" type="button">${tt("Close")}</button>`:"");
+    +(v.canVerify?`<button class="btn" data-act="land-verify" data-id="${id}" type="button">${tt("Verify again…")}</button>`:"")
+    +(v.canVerifyGo?`<button class="btn pri" data-act="land-verify" data-go="1" data-id="${id}" type="button">${tt("Confirm and verify")}</button>`:"")
+    +(open?`<button class="btn ghost" data-act="land-cancel" data-id="${id}" type="button">${tt("Close")}</button>`:"");
   return `<div class="finish">${body}<div class="acts">${btn}${v.busy?"":skip}${follow}</div></div>`;
 }
 function featCard(f){
   const hist=f.history.map(h=>`<li>${esc(ago(h.at,Date.now(),tt))} · ${esc(h.stage)} · ${esc(up1(tt(h.event)))}${h.note?" — "+esc(h.note):""}</li>`).join("");
   const shut=!!fui(f.id).collapsed;
-  return `<article class="feat s-${esc(f.status)}${shut?" collapsed":""}" data-fid="${esc(f.id)}"${f.landing?` data-land="${esc(f.landing)}"`:""}><div class="ftop"><h3>${esc(f.title)}</h3>${projLink(f.project)}<span class="kind">${esc(KIND_LABEL[f.kind]||KIND_LABEL.feature)}</span>${f.pipeline_name?`<span class="kind" title="${esc(tt("Your pipeline"))}">${esc(f.pipeline_name)}</span>`:""}${costChip(f)}${(()=>{const pr=S.projects.find(q=>q.name===f.project),d=pr?dom(pr):"other";return `<span class="dom d-${esc(d)}">${esc(cap(d))}</span>`;})()}
-    ${waitChip(f)}<span class="fst">${esc(f.landing?tt(landWords(f).status):f.held?tt("Waiting"):(ST_LABEL[f.status]||f.status))}</span><button class="cardtg" type="button" data-act="cardtoggle" data-id="${esc(f.id)}" aria-expanded="${shut?"false":"true"}" title="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}" aria-label="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}">${shut?"▸":"▾"}</button></div>
-    <p class="fdesc">${esc(f.desc)}</p>${parentLine(f)}${stepper(f)}${scopeNote(f)}${f.held?heldNote(f):statusLine(f)}${queuedNote(f)}${modelsNote(f)}${pmEdit(f)}${pausedNote(f)}${sizeNote(f)}${splitNote(f)}${splitBlock(f)}${diffLine(f)}${diffWarnLine(f)}${threadHtml(f)}${artifacts(f)}${kindSwitch(f)}${finishHtml(f)}${actions(f)}${qaHtml(f)}
+  return `<article class="feat s-${esc(f.status)}${shut?" collapsed":""}" data-fid="${esc(f.id)}"${stuckOf(f)?" data-stuck":""}${f.landing?` data-land="${esc(f.landing)}"`:""}><div class="ftop"><h3>${esc(f.title)}</h3>${projLink(f.project)}<span class="kind">${esc(KIND_LABEL[f.kind]||KIND_LABEL.feature)}</span>${f.pipeline_name?`<span class="kind" title="${esc(tt("Your pipeline"))}">${esc(f.pipeline_name)}</span>`:""}${costChip(f)}${(()=>{const pr=S.projects.find(q=>q.name===f.project),d=pr?dom(pr):"other";return `<span class="dom d-${esc(d)}">${esc(cap(d))}</span>`;})()}
+    ${waitChip(f)}<span class="fst">${esc(f.landing?tt(landWords(f).status):f.held?tt("Waiting"):(stLabel(f)||f.status))}</span><button class="cardtg" type="button" data-act="cardtoggle" data-id="${esc(f.id)}" aria-expanded="${shut?"false":"true"}" title="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}" aria-label="${esc(shut?tt("Expand the card"):tt("Collapse the card"))}">${shut?"▸":"▾"}</button></div>
+    <p class="fdesc">${esc(f.desc)}</p>${parentLine(f)}${stepper(f)}${scopeNote(f)}${f.held?heldNote(f):statusLine(f)}${queuedNote(f)}${modelsNote(f)}${pmEdit(f)}${pausedNote(f)}${apiWaitNote(f)}${sizeNote(f)}${splitNote(f)}${splitBlock(f)}${diffLine(f)}${diffWarnLine(f)}${threadHtml(f)}${artifacts(f)}${kindSwitch(f)}${finishHtml(f)}${actions(f)}${qaHtml(f)}
     <details class="hist"><summary>${tt("History")}</summary><ul>${hist}</ul></details></article>`;
 }
 let featHtml="";
@@ -3242,7 +4116,7 @@ const CLOSED=["done","cancelled"];
 let doneHtml="";
 function closedItem(f){
   const last=f.history.length?f.history[f.history.length-1].at:"";
-  return `<details class="cl" data-cl="${esc(f.id)}"><summary><span class="cltt">${esc(f.title)}</span><span class="fp">${esc(cap(f.project))}</span><span class="fst">${esc(ST_LABEL[f.status]||f.status)}</span>${costChip(f)}<time class="m">${esc(ago(last,Date.now(),tt))}</time></summary>${featCard(f)}</details>`;
+  return `<details class="cl" data-cl="${esc(f.id)}"><summary><span class="cltt">${esc(f.title)}</span><span class="fp">${esc(cap(f.project))}</span><span class="fst">${esc(f.testing?tt("Testing"):ST_LABEL[f.status]||f.status)}</span>${costChip(f)}<time class="m">${esc(ago(last,Date.now(),tt))}</time></summary>${featCard(f)}</details>`;
 }
 let doneProj="",lastFs=[],lastFiltering=false;
 function syncAround(host,cards,typing){
@@ -3419,6 +4293,10 @@ document.addEventListener("click",async ev=>{
       <p>${esc(tt("Workers that were running carry on. To start it again, run:"))}</p><pre>python app/server.py --background</pre></main>`;
   }
 });
+// the plan the server answered with, or that the junction has to be tested first (then the card says how it goes)
+function takePlan(ui,p){
+  if(p.testing){delete ui.plan;toast(tt("Testing the junction: the result appears on this card."));}else ui.plan=p;
+}
 async function featClick(e){
   const b=e.target.closest("[data-act]");if(!b)return;
   const id=b.dataset.id,act=b.dataset.act;
@@ -3428,14 +4306,14 @@ async function featClick(e){
     const ui=fui(id),go=b.dataset.go==="1";let done=false;
     document.querySelectorAll(`#feats [data-id="${id}"].btn,#featsDone [data-id="${id}"].btn`).forEach(x=>x.disabled=true);
     try{
-      if(go){await api(`/api/features/${encodeURIComponent(id)}/integrate`,{confirm:true,expect:ui.plan.expect});delete ui.plan;done=true;}
-      else ui.plan=(await api(`/api/features/${encodeURIComponent(id)}/integrate`,{})).plan;
+      if(go){await api(`/api/features/${encodeURIComponent(id)}/integrate`,{confirm:true,expect:ui.plan.expect,...((ui.plan.expect.junction||{}).anyway?{anyway:true}:{})});delete ui.plan;done=true;}
+      else takePlan(ui,(await api(`/api/features/${encodeURIComponent(id)}/integrate`,b.dataset.again?{again:true}:b.dataset.anyway?{anyway:true}:{})).plan);
     }catch(err){delete ui.plan;toast(err.message,true);}
     featHtml="";doneHtml="";await load();
     if(done){const left=((S.features||[]).find(x=>x.id===id)||{}).landing==="install";
       toast(left?tt("Integrated. What is left is to install it: see the card."):tt("Integrated."));if(left)followCard(id);}
     return;}
-  if(act==="land-cancel"){delete fui(id).iplan;featHtml="";await load();return;}
+  if(act==="land-cancel"){delete fui(id).iplan;delete fui(id).vplan;featHtml="";await load();return;}
   if(act==="land-install"){                     // the same two clicks as on the project page: the plan, then exactly that plan
     const ui=fui(id),name=((S.features||[]).find(x=>x.id===id)||{}).project;
     document.querySelectorAll(`#feats [data-id="${id}"].btn`).forEach(x=>x.disabled=true);
@@ -3444,6 +4322,18 @@ async function featClick(e){
       else ui.iplan=(await api("/api/project/install",{name})).plan;
     }catch(err){delete ui.iplan;toast(err.message,true);}
     featHtml="";await load();return;}
+  if(act==="land-verify"){                      // «Verify again»: also the plan first, then exactly that plan
+    const ui=fui(id),name=((S.features||[]).find(x=>x.id===id)||{}).project;
+    document.querySelectorAll(`#feats [data-id="${id}"].btn`).forEach(x=>x.disabled=true);
+    try{
+      if(b.dataset.go==="1"){await api("/api/project/verify",{name,confirm:true,expect:ui.vplan.expect});delete ui.vplan;toast(tt("Verifying the project on this server…"));}
+      else ui.vplan=(await api("/api/project/verify",{name})).plan;
+    }catch(err){delete ui.vplan;toast(err.message,true);}
+    featHtml="";await load();return;}
+  if(act==="dgmnew"){
+    const src=(S.features||[]).find(x=>x.id===id);if(!src)return;
+    try{await openDiagram(src.project,{action:"open_new",request:id},src.title);}catch(err){toast(tt("Could not open the document: {e}",{e:err.message}),true);}
+    return;}
   if(act==="followup"){const src=(S.features||[]).find(x=>x.id===id);if(src)openNewRequest(followUp(src,tt));return;}
   if(act==="cancel"&&!armed(b,tt("Cancel this feature? The running worker will be stopped (its conversation is kept).")))return;
   const body={};
@@ -3468,7 +4358,7 @@ async function featClick(e){
     if(!lastStage&&planNearlyUsed(S.plan))why.push(tt("Your 5-hour allowance is at {p}%: this phase will probably be paused midway.",{p:Math.round(S.plan.windows.five_hour.percent)})
       +(fa.cost&&fa.cost.cost_usd?" "+tt("Estimated cost of this request so far: {c}",{c:"≈ "+fmtMoney(fa.cost.cost_usd)}):""));
     if(why.length&&!armed(b,why.join(" ")))return;}
-  if(act==="land-skip"){if(!armed(b,tt(landWords({landing:b.dataset.step}).ask)))return;body.step=b.dataset.step;delete u.plan;delete u.iplan;}
+  if(act==="land-skip"){const lf=(S.features||[]).find(x=>x.id===id)||{};if(!armed(b,tt(landWords({...lf,landing:b.dataset.step}).ask)))return;body.step=b.dataset.step;delete u.plan;delete u.iplan;delete u.vplan;}
   if(act==="recreate"&&!armed(b,tt("Create this request again as an independent one, without the scope check?")))return;
   if(act==="start-now"&&!armed(b,tt("Start now, without waiting for the other request to be integrated?")))return;
   if(act==="models"){body.phase_models={...((u.pm||{}).sel||{})};}
@@ -3479,8 +4369,8 @@ async function featClick(e){
     if(act==="fix"){u.comment="";u.qa={};u.fx={};}
     if(act==="ask"){u.ask="";u.askOpen=true;}
     if(act==="models"){u.pmOpen=false;delete u.pm;}
-    toast(tt({models:"Models saved: they apply from the next launch of each phase.",fix:((S.features||[]).find(x=>x.id===id)||{}).kind==="analysis"?"Corrections sent to the analysis worker.":"Fixes sent to the implementation worker.",approve:"Approved: next worker launched.",revise:"Changes sent to the worker.",rerun:"Regression launched again.",retry:"Worker relaunched.",cancel:"Cancelled.",ask:"Question sent: the answer appears here.",cleanup:"Cleaned up.","land-skip":"Finished.",recreate:"Created as an independent request.","start-now":"Started."}[b.dataset.then?"":act]||"Accepted: check the integration plan."));
-    if(b.dataset.then==="integrate")u.plan=(await api(`/api/features/${encodeURIComponent(id)}/integrate`,{})).plan;
+    toast(tt({models:"Models saved: they apply from the next launch of each phase.",fix:((S.features||[]).find(x=>x.id===id)||{}).kind==="analysis"?"Corrections sent to the analysis worker.":"Fixes sent to the implementation worker.",approve:"Approved: next worker launched.",revise:"Changes sent to the worker.",rerun:"Regression launched again.",retry:"Worker relaunched.",cancel:"Cancelled.",ask:"Question sent: the answer appears here.",cleanup:"Cleaned up.","junction-cancel":"Junction test cancelled.","land-skip":"Finished.","verify-again":"The check starts again.",recreate:"Created as an independent request.","start-now":"Started."}[b.dataset.then?"":act]||"Accepted: check the integration plan."));
+    if(b.dataset.then==="integrate")takePlan(u,(await api(`/api/features/${encodeURIComponent(id)}/integrate`,{})).plan);
   }catch(err){toast(err.message,true);}
   featHtml="";doneHtml="";await load();
   if(act==="approve"&&((S.features||[]).find(x=>x.id===id)||{}).landing)followCard(id);
@@ -3522,8 +4412,10 @@ function openNewRequest(pre){
 $("newBtn").addEventListener("click",()=>openNewRequest());
 // ---------- settings ----------
 let SET=null;
+const MD={draft:mdNew(),open:false,add:{},ask:null};   // «Models»: outside what Settings draws again, so other actions there do not lose it
+const PF={open:null,draft:null,ask:null,result:null};   // «Model profiles»: the same; `open` is the profile being edited, "" for a new one
 async function loadSettings(){
-  try{const r=await fetch("/api/settings",{headers:{"X-Token":T}});if(!r.ok)throw new Error(tt("Error"));SET=await r.json();renderSettings();}
+  try{const r=await fetch("/api/settings",{headers:{"X-Lang":LANG,"X-Token":T}});if(!r.ok)throw new Error(tt("Error"));SET=await r.json();if(SET.models)MD.draft=mdPrune(MD.draft,SET.models);renderSettings();}
   catch(err){toast(err.message,true);}
 }
 function renderSettings(){
@@ -3546,6 +4438,8 @@ function renderSettings(){
       <div class="row"><input id="sRoot" placeholder="D:/Projects" maxlength="400" aria-label="${esc(tt("New project folder"))}"><button class="btn" data-sact="root-add" type="button">${tt("Add folder")}</button></div>
       <h4>${tt("Ignored folders")}</h4>${ign}</section>
     <section class="sset"><h4>${tt("Plan usage and limits")}</h4>${planSet(SET.plan)}</section>
+    <section class="sset" id="setModels"></section>
+    <section class="sset" id="setProfiles"></section>
     <section class="sset sgit"><h4>${tt("Git and GitHub")}</h4>${gh}${login}<p class="m">${helpers}</p>
       <p class="m">${tt("Private repos: the Chief uses the login your git already has and never asks for or stores passwords or tokens.")}</p>
       <div class="row"><input id="sHosts" value="${esc(SET.hosts.join(", "))}" maxlength="300" aria-label="${esc(tt("Hosts allowed for cloning"))}"><button class="btn" data-sact="hosts" type="button">${tt("Save")}</button></div>
@@ -3557,6 +4451,7 @@ function renderSettings(){
       <div class="row"><button class="btn" type="button" data-srv="restart" data-id="restart">${tt("Restart the Chief")}</button>
         <button class="btn" type="button" data-srv="stop" data-id="stop">${tt("Stop the Chief")}</button></div>
       <p class="m">${tt("To start it again without a window:")} ${cp("python app/server.py --background")}</p></section>`;
+  renderModels();renderProfiles();
 }
 function planSet(pl){
   const c=pl.connection;
@@ -3567,8 +4462,99 @@ function planSet(pl){
     :c==="unreadable"?"":`<button class="btn" data-sact="plan-on" type="button">${tt("Connect to Claude Code")}</button>`;
   return `${st}<p class="m">${tt("Connecting adds a status line command to ~/.claude/settings.json (a backup is kept next to it). The Chief reads only the two percentages and when they reset; never credentials.")}</p><div class="row">${btn}</div>
     <label class="row"><input type="checkbox" id="sResume" ${pl.resume_after_limit?"checked":""} data-sact="resume"> <span>${tt("Restart a phase automatically once a usage limit has reset")}</span></label>
-    <p class="m">${tt("A worker stopped by a limit is restarted after the limit resets (at most 3 times per request), unless Claude Code continues by itself.")}</p>`;
+    <p class="m">${tt("A worker stopped by a limit is restarted after the limit resets (at most 3 times per request), unless Claude Code continues by itself.")}</p>${acctWeekHtml(pl.accounts||[])}`;
 }
+const acctWeekHtml=accs=>!accs.length?"":`<h4>${tt("How much of each account's week the workers may use")}</h4>${accs.map((a,i)=>
+  `<div class="row"><label for="sWeek${i}">${esc(a.name)}</label> <input type="number" id="sWeek${i}" min="1" max="100" step="1" placeholder="100" value="${esc(a.max_week??"")}" style="width:5rem"> % <button class="btn sm" data-sact="acct-week" data-name="${esc(a.name)}" data-for="sWeek${i}" type="button">${tt("Save")}</button></div>`).join("")}
+    <p class="m">${tt("From that percentage on, the workers leave the account and the rest of the week is kept for you. Empty: no limit. The numbers are read every 5 minutes, so choose a little less than what you must keep.")}</p>`;
+// ---- Settings → «Models» (pure parts in the `// <models>` region)
+const MD_NAMES={kind:k=>KIND_LABEL[k]||k,phase:(p,k)=>k?PHASE_NAME(k,p):p==="sanitize"?tt("Vault check"):p==="curation"?tt("Vault curation"):tt(PHASE_LABEL[p]||p)};
+function renderModels(){
+  const box=$("setModels");if(!box||!SET||!SET.models)return;
+  const a=box.contains(document.activeElement)?document.activeElement:null,same=e=>JSON.stringify({...e.dataset}),was=a&&same(a);
+  box.innerHTML=mdHtml(SET.models,MD.draft,MD,tt,MD_NAMES);
+  if(a){const e=[...box.querySelectorAll(a.tagName)].find(x=>same(x)===was);if(e)e.focus();}      // redrawn: the keyboard stays where it was
+}
+function mdChange(draft){MD.draft=draft;MD.ask=null;renderModels();}      // a confirmation is only for the changes it showed
+async function mdSave(b){
+  const sent=MD.draft;b.disabled=true;
+  try{
+    const r=await api("/api/settings/models",mdBody(sent,MD.ask?MD.ask.expect:""));
+    if(!r.saved){if(MD.draft===sent)MD.ask=r.confirm;renderModels();return;}
+    if(MD.draft===sent)MD.draft=mdNew();
+    MD.ask=null;nfModelsKey="";toast(tt("Saved."));pmRefresh();
+  }catch(err){toast(err.message,true);MD.ask=null;renderModels();return;}
+  await loadSettings();await load();
+}
+$("setBody").addEventListener("change",e=>{
+  const t=e.target;if(!SET||!SET.models)return;
+  if(t.dataset.mda){MD.add={...MD.add,[t.dataset.mda]:t.value};renderModels();return;}
+  if(t.dataset.md==="fb")mdChange(mdSet(MD.draft,SET.models,"fb","",t.checked));
+  else if(t.dataset.md)mdChange(mdSet(MD.draft,SET.models,t.dataset.md,t.dataset.key,t.value==="d"?null:t.value.slice(1)));
+});
+$("setBody").addEventListener("click",e=>{
+  const b=e.target.closest("[data-mdb]");if(!b||!SET||!SET.models)return;
+  const v=SET.models,{map,key}=b.dataset;
+  if(b.dataset.mdb==="save"){mdSave(b);return;}
+  if(b.dataset.mdb==="discard"){MD.draft=mdNew();MD.add={};MD.ask=null;renderModels();return;}
+  if(b.dataset.mdb==="rm")mdChange(mdSet(MD.draft,v,map,key,null));
+  if(b.dataset.mdb==="keep")mdChange(mdSet(MD.draft,v,map,key,mdSaved(v,map,key)));
+  if(b.dataset.mdb==="add"){const p=mdPick(v,MD.draft,MD.add);MD.add={};mdChange(mdSet(MD.draft,v,"pm",p.kind+":"+p.phase,p.model));}
+});
+$("setBody").addEventListener("toggle",e=>{if(e.target.matches("details.mdadv"))MD.open=e.target.open;},true);
+// ---- Settings → «Model profiles» (pure parts in the `// <profiles>` region)
+function renderProfiles(){
+  const box=$("setProfiles");if(!box||!SET||!SET.profiles)return;
+  const a=box.contains(document.activeElement)?document.activeElement:null,same=e=>JSON.stringify({...e.dataset}),was=a&&same(a),at=a&&a.tagName==="INPUT"?a.selectionStart:null;
+  box.innerHTML=pfHtml(SET.profiles,PF,tt);
+  if(a){const e=[...box.querySelectorAll(a.tagName)].find(x=>same(x)===was);if(e){e.focus();if(at!==null)e.setSelectionRange(at,at);}}
+}
+function pfOpen(name){
+  const p=name===null?null:SET.profiles.profiles.find(x=>x.name===name);
+  Object.assign(PF,{open:name===null?"":name,draft:pfNew(p),ask:null,result:null});renderProfiles();
+  const first=$("setProfiles").querySelector("[data-pf]");if(first)first.focus();
+}
+async function pfDone(result){
+  Object.assign(PF,{open:null,draft:null,ask:null,result});nfModelsKey="";pmRefresh();
+  await loadSettings();await load();
+}
+async function pfSave(b){
+  const sent=PF.draft;b.disabled=true;
+  let r;
+  try{r=await api("/api/settings/profile_save",pfBody(sent,PF.ask));}
+  catch(err){toast(err.message,true);if(PF.draft===sent)PF.ask=null;renderProfiles();return;}
+  if(!r.saved){if(PF.draft===sent)PF.ask=r.confirm;renderProfiles();return;}
+  toast(tt("Saved."));
+  if(PF.draft===sent)await pfDone({name:pfBody(sent,null).name,saved:r});
+  else{nfModelsKey="";pmRefresh();await loadSettings();await load();}      // something else was typed or opened meanwhile: it stays
+}
+async function pfRemove(b){
+  const name=b.dataset.name,p=SET.profiles.profiles.find(x=>x.name===name);if(!p)return;
+  if(!armed(b,p.real?tt("«{n}» is also a Claude model: whatever uses that name next goes to Anthropic.",{n:name}):tt("This removes the profile «{n}».",{n:name})))return;
+  b.disabled=true;
+  let r;
+  try{r=await api("/api/settings/profile_remove",{name});}
+  catch(err){toast(err.message,true);renderProfiles();return;}
+  if(r.removed){if(PF.open===name)Object.assign(PF,{open:null,draft:null,ask:null});await pfDone({name,removed:r});return;}
+  PF.result={name,uses:r.uses};renderProfiles();
+}
+$("setBody").addEventListener("input",e=>{
+  const t=e.target,key=t.dataset.pf;if(!key||!PF.draft)return;
+  PF.draft=pfSet(PF.draft,key,t.value);
+  if(PF.ask||t.tagName==="SELECT"){PF.ask=null;renderProfiles();return;}       // a confirmation is only for what it showed
+  const box=$("setProfiles"),h=box.querySelector('[data-pf="health"]'),save=box.querySelector('[data-pfb="save"]');
+  if(h&&h!==t)h.value=PF.draft.now.health;
+  save.disabled=!pfReady(PF.draft);
+});
+$("setBody").addEventListener("click",e=>{
+  const b=e.target.closest("[data-pfb]");if(!b||!SET||!SET.profiles)return;
+  const act=b.dataset.pfb;
+  if(act==="new")pfOpen(null);
+  else if(act==="edit")pfOpen(b.dataset.name);
+  else if(act==="cancel"){Object.assign(PF,{open:null,draft:null,ask:null});renderProfiles();}
+  else if(act==="save")pfSave(b);
+  else if(act==="remove")pfRemove(b);
+});
 async function setAct(path,body,ok){
   try{const r=await api("/api/settings/"+path,body);toast(ok||tt("Saved."));
     if(r&&r.restart)toast(tt("Vault saved. Restart the server to use it."));
@@ -3604,7 +4590,11 @@ function projectTable(by){
 const END_LABEL={user:tt("ended by you"),idle:tt("closed after a long break"),migration:tt("before sessions were recorded")};
 function planSection(p){
   let h=`<section class="csec" id="planSec"><h4>${tt("Plan usage")}</h4>`;
-  if(p&&p.connected){
+  const accs=(p&&p.accounts)||[];
+  h+=accs.map(a=>`<div class="plan-row"><strong>${esc(a.name)}</strong>${a.active?`<span class="chip ok">${tt("in use")}</span>`:""}${accountMeters(a)}${accountNote(a)}${a.connected?`<span class="m">${tt("as of {t} ago",{t:fmtDuration(a.age_s)})}</span>`:""}</div>`).join("");
+  if(accs.some(a=>a.connected)){
+    h+=`<p class="cnote">${tt("New workers start on the first account that can work; one that reaches its limit goes on in the other.")}</p>`;
+  }else if(p&&p.connected){
     h+=`<div class="plan-row">${["five_hour","seven_day"].map(k=>p.windows[k]?meter(k,p.windows[k],tt):"").join("")}<span class="m">${tt("as of {t} ago",{t:fmtDuration(p.age_s)})}</span></div>`;
   }else{
     h+=`<p class="cnote">${tt("Not connected. Claude Code only hands these percentages to a status line command. Add this to ~/.claude/settings.json (the Chief never edits it):")}</p><pre class="cnote">${esc(JSON.stringify(p&&p.setup?p.setup.snippet:{},null,2))}</pre>`;
@@ -3669,6 +4659,7 @@ $("setBody").addEventListener("click",e=>{
   if(act==="plan-on"){setAct("plan_connect",{},tt("Connected."));return;}
   if(act==="plan-off"){setAct("plan_disconnect",{},tt("Disconnected."));return;}
   if(act==="resume"){setAct("resume_after_limit",{on:b.checked},tt("Saved."));return;}
+  if(act==="acct-week"){setAct("account_week",{name,percent:$(b.dataset.for).value},tt("Saved."));return;}
   if(act==="autotrust"){setAct("auto_trust_state",{on:b.checked},tt("Saved."));return;}
 });
 $("addProjBtn").addEventListener("click",()=>{$("addP").showModal();$("apPath").focus();});
@@ -3731,14 +4722,14 @@ $("nfModel").addEventListener("change",()=>{   // the request's model is the def
   $("nfModelRows").innerHTML=phaseModelRows(nfPhases.phases,nfPhases.models,$("nfModel").value);
   document.querySelectorAll("#nfModelRows select[data-phase]").forEach(s=>{if(keep[s.dataset.phase])s.value=keep[s.dataset.phase];});
 });
-function phaseModelRows(phases,models,reqModel,sel){
+function phaseModelRows(phases,models,reqModel,sel,from=SRC_LABEL){
   return (phases||[]).map(p=>{const fromReq=p.source==="claude"&&reqModel,m=fromReq?reqModel:p.model,src=fromReq?"request":p.source;
-    const def=`${tt("Default")} · ${m?esc(m):esc(tt("Claude Code"))} (${esc(tt(SRC_LABEL[src]||src))})`;
+    const def=`${tt("Default")} · ${m?esc(m):esc(tt("Claude Code"))} (${esc(tt(from[src]||src))})`;
     return `<label><span>${esc(tt(p.label))}</span><select data-phase="${esc(p.phase)}"><option value="">${def}</option>${(models||[]).map(m=>`<option value="${esc(m)}"${sel&&sel[p.phase]===m?" selected":""}>${esc(m)}</option>`).join("")}</select></label>`;}).join("");
 }
 // models per phase of an open request: what the user picks applies from the next launch of each phase
 function pmEdit(f){
-  if(f.status==="done"||f.status==="cancelled")return "";
+  if(f.status==="done"||f.status==="cancelled"||f.verifying)return "";
   const u=fui(f.id),d=u.pm||{};
   const body=!u.pmOpen?"":d.data?`<div>${phaseModelRows(d.data.phases,d.data.models,d.data.model,d.sel)}</div>
     <p class="fdesc">${esc(tt("A phase already running keeps its model: the change applies the next time it starts."))}</p>
@@ -3748,8 +4739,17 @@ function pmEdit(f){
 async function pmLoad(id){
   const u=fui(id);u.pm={};
   try{const r=await getJson(`/api/phase-models?request=${encodeURIComponent(id)}`);
-    if(r&&r.ok)u.pm={data:r.data,sel:{...(r.data.chosen||{})}};else u.pm={err:true};}
+    if(r&&r.ok)u.pm=pmMerge({},r.data);else u.pm={err:true};}
   catch(e){u.pm={err:true};}
+  featHtml="";renderFeatures(lastFs,lastFiltering);
+}
+// the defaults changed in Settings: the cards that show them get the new ones, and keep what was picked there and not saved
+async function pmRefresh(){
+  const open=Object.entries(FUI).filter(([,u])=>u.pmOpen&&u.pm&&u.pm.data);if(!open.length)return;
+  await Promise.all(open.map(async([id,u])=>{
+    try{const r=await getJson(`/api/phase-models?request=${encodeURIComponent(id)}`);if(r&&r.ok)u.pm=pmMerge(u.pm||{},r.data);}
+    catch(_){/* the old defaults stay on the card until it is opened again */}
+  }));
   featHtml="";renderFeatures(lastFs,lastFiltering);
 }
 document.addEventListener("toggle",e=>{
@@ -3965,7 +4965,7 @@ function noteWaiting(){
     for(const f of newlyWaiting(fs,waitSeen)){
       try{new Notification(tt("Waiting for you: {t}",{t:f.title}),{body:cap(f.project)+" · "+(f.landing?tt(landWords(f).status):(stg(f).find(s=>s[0]===f.stage)||[])[1]||""),tag:f.id});}catch(_){notifyFailed();break;}}
   }
-  waitSeen=new Set(fs.filter(f=>f.status==="awaiting"||f.landing).map(waitKey));
+  waitSeen=seenWaiting(fs);
   const tr=S.trust||[];
   if(trustSeen&&NOTIFY_OK&&NOTIFY&&document.hidden&&Notification.permission==="granted"){
     for(const i of tr.filter(i=>!trustSeen.has(i.path))){
@@ -4011,7 +5011,7 @@ $("doctorBtn").addEventListener("click",async()=>{
 let UI_V="",FH="";
 async function load(){
   // the cards are most of the answer: the page says which version it has, and the server leaves them out while they are the same
-  try{const r=await fetch("/api/state"+(FH?"?fh="+encodeURIComponent(FH):""),{headers:{"X-Token":T}});
+  try{const r=await fetch("/api/state"+(FH?"?fh="+encodeURIComponent(FH):""),{headers:{"X-Token":T,"X-Lang":LANG}});
     if(r.status===403){reloadForNewToken();return;}
     if(r.ok){const prev=S;S=await r.json();
       if(S.features===null)S.features=(prev&&prev.features)||[];

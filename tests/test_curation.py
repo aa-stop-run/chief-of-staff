@@ -475,3 +475,14 @@ def test_a_curator_that_ended_without_promoting_anything_points_at_its_log(env):
     env.curator.tick()
     last = env.curator.status()["last"]
     assert last["ok"] is False and "claude logs c1" in last["info"]
+
+
+def test_limit_pause_ends_when_another_account_is_free(env):
+    _run_into_limit(env, resets_in=48 * 3600)
+    env.clock += 3600
+    env.curator.tick()
+    assert env.curator.status()["paused"] and len(env.launched) == 1
+    env.curator._free = lambda: True
+    assert env.curator.status()["paused"] is None
+    env.curator.tick()
+    assert len(env.launched) == 2

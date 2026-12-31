@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,7 @@ import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 APP = Path(__file__).resolve().parent
@@ -48,6 +50,7 @@ import control  # noqa: E402
 import features  # noqa: E402
 import home  # noqa: E402
 import sessions  # noqa: E402
+import modelsettings  # noqa: E402
 import settings  # noqa: E402
 import fanout  # noqa: E402
 import scope  # noqa: E402
@@ -68,11 +71,22 @@ from i18n import request_lang, translate  # noqa: E402
 from onboarding import Onboarding  # noqa: E402
 from pending import Pending, PendingError  # noqa: E402
 from proposals import ProposalError, Proposals  # noqa: E402
+import analysisrun  # noqa: E402
+import archify  # noqa: E402
+import codelangs  # noqa: E402
+import composecheck  # noqa: E402
+import diagramcheck  # noqa: E402
+import diagramrun  # noqa: E402
 import dockerstack  # noqa: E402
+import document_flow  # noqa: E402
+import documents  # noqa: E402
 import finish  # noqa: E402
 import install  # noqa: E402
+import installlog  # noqa: E402
+import junction  # noqa: E402
 import landing  # noqa: E402
 import planusage  # noqa: E402
+import profiles  # noqa: E402
 import projectpage  # noqa: E402
 import projectview  # noqa: E402
 import report  # noqa: E402
@@ -88,7 +102,7 @@ MAX_BODY = 16_384
 GRACE_S = 15
 PORT = chief.CFG.get("dashboard_port", 8780)
 
-_live = {"map": None}  # id -> state; None = claude could not be queried (assumed active)
+_live = {"map": None, "background": frozenset()}  # map: id -> state; None = claude could not be queried (assumed active)
 _live_lock = threading.Lock()
 
 
@@ -101,6 +115,25 @@ def _is_busy(worker_id: str) -> bool:
     """Working right now (not just a session left open waiting for input)."""
     m = _live["map"]
     return True if m is None else m.get(worker_id) in chief.BUSY
+
+
+def _asking(worker_id: str) -> bool:
+    """Does this worker wait for the user's answer or permission?"""
+    return any(a["worker"] == worker_id for a in workerask.pending(chief.STATE / "asks", _live["map"]))
+
+
+def _in_background(worker_id: str) -> bool:
+    """Is it idle only because it waits for a background sub-agent of its own? Then it has not stopped."""
+    return worker_id in _live.get("background", ())
+
+
+def _look(sessions) -> None:
+    """Remember what `claude agents` said (None: it could not be asked)."""
+    _live.update(map=_states(sessions), background=frozenset(s["id"] for s in sessions or [] if chief.has_background_work(s)))
+
+
+def _states(sessions) -> "dict | None":
+    return None if sessions is None else {s["id"]: chief.session_state(s) for s in sessions}
 
 
 SESSIONS = chief.work_sessions()                  # work sessions: what "Done" and the history are scoped to
@@ -130,14 +163,19 @@ def _repo_branches(path) -> "set | None":
 
 
 def _landed(f: dict) -> bool:
-    """Whether a request's work has reached the project (installed or closed, or its branch is gone); any doubt means «no»."""
+    """Whether a request's work has reached the project (installed or closed, or its branch is merged or gone); any doubt means «no»."""
     try:
         if f.get("landing") in ("install", "closed"):
             return True
         if not f.get("path"):
             return False
         branches = _repo_branches(f["path"])
-        return branches is not None and finish.branch_of(f["id"]) not in branches
+        if branches is None:
+            return False
+        if finish.branch_of(f["id"]) not in branches:
+            return True
+        # merged by hand, the branch still there; one nobody committed to is «merged» for git too, and that one has not landed
+        return any(h["event"] == "committed" for h in f.get("history", [])) and bool(_finish_of(f).get("merged"))
     except Exception:
         return False
 
@@ -150,16 +188,38 @@ def _touched(f: dict) -> list:
         return []
 
 
+def _junction_update(fid: str, run: str, patch: dict) -> bool:
+    """A junction test says where it is or how it ended (called from its own thread)."""
+    kept = FEATURES.junction_update(fid, run, patch)
+    invalidate_cache()
+    return kept
+
+
+JUNCTIONS = None if DEMO else junction.Junctions(chief.HOME, on_update=_junction_update)   # tests the junction before «Integrate»; the demo runs nothing
+DOCRUN = None if DEMO else diagramrun.Verifier(chief.HOME, lambda: FEATURES, chief.secret_paths)      # checks every diagram; the demo runs nothing
+
+
+def _keep_diagram(f: dict, html, record: dict) -> None:
+    """A diagram whose request closes becomes the project's, with what it cost so far (the ticker corrects it later)."""
+    DOCS.save(f["path"], record, html)
+    DOCS.note_costs({k: v for k, v in usage.request_costs(LEDGER.load()).items() if k == f["id"]})
+
+
 FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_S, is_busy=_is_busy,
-                    on_release=chief.stop_worker, auto_review=True, committer=chief.commit_worktree,
+                    on_release=chief.release_worker, auto_review=True, committer=chief.commit_worktree,
                     publisher=chief.archive_doc, note_lang=chief.SCHEMA["name"],
                     has_vault=chief.vault_enabled(), session=SESSIONS.current_id, on_launch=chief.tag_worker, limit=chief.worker_limit,
                     route=chief.route, tools=chief.tools_for, live_known=lambda: _live["map"] is not None,
                     route_step=chief.route_step, tools_for_step=chief.tools_for_step,
-                    cleaner=lambda *a: chief.cleanup_request(*a), integrator=lambda *a: chief.integrate_request(*a), pipeline_home=lambda: chief.HOME,
-                    slots=chief.profile_slots, polish=chief.review_polish, resolve=chief.resolve_profile,
+                    cleaner=lambda *a: chief.cleanup_request(*a), integrator=lambda *a: _integrate(*a), pipeline_home=lambda: chief.HOME,
+                    slots=chief.profile_slots, is_profile=lambda m: m in chief.model_profiles(), polish=chief.review_polish, polish_checks=chief.validation_polish, resume=None if DEMO else chief.resume_worker, resolve=chief.resolve_profile,
                     installable=lambda path: _installable(path),
-                    scope_check=chief.scope_check() and not DEMO, landed=_landed, touched=_touched)
+                    junctions=JUNCTIONS, tests_entry=lambda name: junction.read_entry(chief.HOME, name),
+                    accounts=SimpleNamespace(other=chief.other_account, lost_login=chief.login_lost, end=chief.end_worker, leave=chief.leave_account, ready=chief.can_launch),
+                    api_error=chief.worker_api_error, asking=_asking, background=_in_background,
+                    document_command=lambda: chief.diagram_command(), keep_document=lambda *a: _keep_diagram(*a),
+                    make_source=lambda path, commit, dest: documents.make_source(path, commit, dest, chief.secret_paths), verifier=DOCRUN,
+                    scope_check=lambda project: not DEMO and chief.scope_check(project), landed=_landed, touched=_touched)
 TICK_S = 10
 PENDING = Pending(chief.STATE)
 def _trust_target(path) -> str:
@@ -204,7 +264,7 @@ def _curator_worker_state(worker_id: str):
 
 
 CURATOR = Curator(chief.VAULT, chief.STATE / "curation.json", chief.launch_curator, _curator_worker_state,
-                  chief.commit_worktree, chief.stop_worker, schema=chief.SCHEMA, limit=chief.worker_limit)
+                  chief.commit_worktree, chief.stop_worker, schema=chief.SCHEMA, limit=chief.worker_limit, free=chief.account_free)
 
 
 def _inbox_backlog():
@@ -216,7 +276,8 @@ SANITIZER = Sanitizer(chief.VAULT, chief.STATE / "sanitize.json", chief.ROOT / "
                       chief.commit_worktree, chief.stop_worker, chief.SCHEMA, curator=lambda: CURATOR.status(),
                       config=lambda: chief.CFG.get("sanitizer"), limit=chief.worker_limit, drafts=_inbox_backlog,
                       note_lang=chief.SCHEMA["name"],
-                      known_paths=lambda: {p["name"]: p["path"] for p in chief.load_projects() if p.get("path")})
+                      known_paths=lambda: {p["name"]: p["path"] for p in chief.load_projects() if p.get("path")},
+                      free=chief.account_free)
 
 def _vault_busy() -> str:
     cu = CURATOR.status()
@@ -229,7 +290,7 @@ def _vault_busy() -> str:
 
 MAPPER = Mapper(chief.VAULT, chief.STATE / "vaultmap.json", chief.ROOT / ".sanitize" / "mapstage", chief.launch_sanitizer, _curator_worker_state,
                 chief.commit_worktree, chief.stop_worker, chief.SCHEMA["hub_dirs"], busy=_vault_busy, config=lambda: chief.CFG.get("vault_map"),
-                limit=chief.worker_limit, note_lang=chief.SCHEMA["name"])
+                limit=chief.worker_limit, note_lang=chief.SCHEMA["name"], free=chief.account_free)
 _MAP_SEEN = {"curation": None}
 
 ONBOARD = Onboarding(chief.STATE / "onboarding.json", chief.launch_worker, _is_active,
@@ -324,6 +385,7 @@ def _measure_costs() -> None:
     """Read the Claude Code logs of the workers and update the ledger (the demo has nothing real to read)."""
     if not DEMO:
         LEDGER.refresh(chief.load_workers(), chief.CFG.get("prices"), chief.model_profiles())
+        DOCS.note_costs(usage.request_costs(LEDGER.load()))
 
 
 def _plan_block(ledger: dict) -> dict:
@@ -337,13 +399,67 @@ def _costs_report() -> dict:
 
 GIT_CACHE = projectpage.GitCache()   # git is never run per row per refresh: 60 s per project
 STACKS = dockerstack.Stacks()        # «Docker services»: compose state (10 s cache) and Start/Stop, run by the server
-INSTALLS = install.Installer(other_busy=STACKS.busy, on_done=lambda path: _install_done(path))   # «Install on this server»
+INSTALL_LOG = installlog.InstallLog(chief.STATE / "installs.json")      # the last install and the commits that worked, per folder
+INSTALLS = install.Installer(other_busy=STACKS.busy, on_done=lambda path: _install_done(path), log=INSTALL_LOG,      # «Install on this server»
+                             on_phase=lambda path: invalidate_cache())
 STACKS.blocked = INSTALLS.busy       # Start/Stop wait while the project is being installed
+DOCS = documents.Store(chief.STATE)      # «Diagrams and analysis»: the last version of each document, outside the repo
+RUNS = None if DEMO else analysisrun.Runs(chief.HOME, DOCS, chief.secret_paths)      # one code analysis at a time; the demo runs nothing
+TICKETS = documents.Tickets()            # what opens a document: never the token
+DOC_FACTS = projectpage.TtlCache(ttl_s=60)
+DOC_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; "
+           "connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'")      # it holds the repo's text: no token, no API, no requests.
+# Two exceptions no CSP stops in Chrome: WebRTC (`webrtc 'block'` was tried) sends packets out, `<link rel="preconnect">` opens a connection
+NO_GIT = "This project does not use git"
+NO_COMMITS = "This project has no commits yet"
+NO_LANGUAGE = "No language that can be analysed here (Python, TypeScript/JavaScript, Java, Kotlin)"
+DEMO_ANALYSIS = "the code analysis is disabled in the demo"
+NO_ORIGIN = "This project has no origin address that Archify accepts (https or ssh)"
+NO_CHROME = "Chrome was not found: a diagram is checked in it"
+LONG_PATH = "The folders of the Chief have names too long, or with characters that a permission rule cannot have"
+IN_USE = "this document is being made: wait for it or cancel it first"
+DIAGRAM_MESSAGES = (NO_GIT, NO_COMMITS, NO_LANGUAGE, DEMO_ANALYSIS, NO_ORIGIN, NO_CHROME, LONG_PATH, IN_USE)
+
+
+def _integrate(path, work, branch, expect=None) -> dict:
+    """The integrator of `Features`. The first merge in a project the Chief never installed keeps the commit before it (also when
+    the push is refused): if the first install then fails its verification, that is what there is to go back to."""
+    res = chief.integrate_request(path, work, branch, expect)
+    if expect is not None and res.get("merged"):
+        INSTALL_LOG.note_before(path, expect.get("head", ""))        # the demo's merge has none
+    return res
 
 
 def _install_entry(p: dict) -> tuple[dict, str]:
-    """The project's install command, read from projects.json on every use (a hand edit applies without a restart)."""
-    return install.config_for(chief.home.read_config(chief.HOME), p["name"])
+    """The project's install entry, read from projects.json on every use (a hand edit applies without a restart), with the
+    verification it gets (`install.effective`)."""
+    cfg, err = install.read_config(chief.HOME)
+    entry, why = install.config_for(cfg, p["name"])
+    err = err or why
+    return install.effective(p["path"], entry, err), err
+
+
+def _translated_lines(text: str, lang: str) -> str:
+    return "\n".join(translate(line, lang) for line in text.split("\n"))
+
+
+def _result_text(last: dict, lang: str) -> str:
+    """The output of a result in `lang`. The default verification says one fixed line per service; anything else is one message,
+    and the output of a command of the project's is never taken apart."""
+    text = last.get("output", "")
+    lined = last.get("default") and last.get("state") == "verify-failed"
+    return (_translated_lines if lined else translate)(text, lang)
+
+
+def _shown_result(last: dict, lang: str) -> dict:
+    """The last result for the page. The cards are built in English and cached for every language, so the Portuguese text of
+    the output goes along (`output_pt`) and the page picks."""
+    out = {**last, "output": _result_text(last, lang), "services": _translated_lines(last.get("services", ""), lang),
+           "steps": [translate(s, lang) for s in last.get("steps") or []]}
+    pt = _result_text(last, "pt")
+    if pt != last.get("output", ""):
+        out["output_pt"] = pt
+    return out
 
 
 def install_block(p: dict, lang: str) -> dict | None:
@@ -352,18 +468,24 @@ def install_block(p: dict, lang: str) -> dict | None:
         return None
     entry, err = _install_entry(p)
     st = INSTALLS.status(p["path"])
-    last = st["last"] and {**st["last"], "output": translate(st["last"].get("output", ""), lang),
-                           "steps": [translate(s, lang) for s in st["last"].get("steps") or []]}
-    return {"method": install.method_of(p["path"], entry), "command": " ".join(entry.get("command") or []),
-            "error": translate(err, lang), "busy": st["busy"], "last": last}
+    last = st["last"] and _shown_result(st["last"], lang)
+    method, verify, kind = install.method_of(p["path"], entry), entry.get("verify") or {}, entry["verification"]
+    return {"method": method, "command": shlex.join(entry.get("command") or []), "verification": kind,
+            "verify": shlex.join(verify.get("command") or []) if method and not verify.get("default") else "",
+            "verify_timeout": verify.get("timeout"), "verify_example": install.VERIFY_EXAMPLE if kind == "none" else "",
+            "can_verify": install.can_verify(st["last"], verify, method),
+            "history": INSTALL_LOG.problem(), "error": translate(err, lang), "busy": st["busy"], "phase": st["phase"], "last": last}
 
 
 def _install_done(path: str) -> None:
     """An install ended: the Docker state is read again and, when it worked, the requests it contains are over."""
     STACKS.invalidate(path)
     last = INSTALLS.status(path)["last"] or {}
-    if last.get("ok"):
-        FEATURES.installed(path, last["started"])
+    if landing.closes(last):
+        if last.get("default"):
+            FEATURES.installed(path, last["started"], verified="default", services=composecheck.names(last.get("services", "")))
+        else:
+            FEATURES.installed(path, last["started"], verified=last["state"] == "verified" if "state" in last else None)
     invalidate_cache()
 
 
@@ -382,7 +504,19 @@ def _installable(path) -> bool:
 def install_plan(p: dict, lang: str) -> dict:
     entry, err = _install_entry(p)
     pl = install.plan(p["path"], entry, config_error=err, conflicts=dockerstack.foreign_containers)
-    return {**pl, "problems": [translate(x, lang) for x in pl["problems"]], "notes": [translate(x, lang) for x in pl["notes"]]}
+    return _translated_plan(pl, lang)
+
+
+def _translated_plan(pl: dict, lang: str) -> dict:
+    """A plan of «Integrate» or «Install» with its problems and notes in the page's language."""
+    return {**pl, **{k: [translate(x, lang) for x in pl[k]] for k in ("problems", "notes") if k in pl}}
+
+
+def verify_plan(p: dict, lang: str) -> dict:
+    """«Verify again»: only the verification command, on the commit of the last install."""
+    entry, err = _install_entry(p)
+    pl = install.verify_plan(p["path"], entry, err, INSTALLS.status(p["path"])["last"])
+    return {**pl, "problems": [translate(x, lang) for x in pl["problems"]]}
 
 
 def docker_block(p: dict, lang: str) -> dict | None:
@@ -392,7 +526,132 @@ def docker_block(p: dict, lang: str) -> dict | None:
     st = STACKS.status(p["path"])
     if st and st.get("error"):
         st = {**st, "error": translate(st["error"], lang)}
+    if st and st.get("last"):
+        st = {**st, "last": {**st["last"], "output": translate(st["last"].get("output", ""), lang)}}
     return st
+
+
+def _code_of(path: str) -> dict:
+    """What the last commit holds to analyse: {why, proposals}."""
+    if chief.git(path, "rev-parse", "--verify", "--quiet", "HEAD") is None:
+        return {"why": NO_COMMITS, "proposals": []}
+    files, _ = codelangs.tree(path)
+    return {"why": "" if codelangs.supported(files) else NO_LANGUAGE, "proposals": codelangs.propose(files)}
+
+
+def _document_row(path: str, r: dict, lang: str) -> dict:
+    """A document for the page: without its list of files nor anything about processes, and saying whether it still holds."""
+    out = {k: v for k, v in r.items() if k not in (*analysisrun.PRIVATE, "files", "html", "run")}
+    if r.get("commit"):          # the commit and the time are in the key: a new version never gets the state of the one before
+        out.update(files_n=len(r["files"]), fresh=DOC_FACTS.get(("fresh", r["id"], r["commit"], r.get("at")), lambda: documents.freshness(path, r)))
+    if r.get("run"):
+        run = {k: v for k, v in r["run"].items() if k in ("state", "reason", "at")}
+        out["run"] = {**run, "reason": translate(run.get("reason", ""), lang)}
+    return out
+
+
+def diagrams_block(p: dict, lang: str) -> dict | None:
+    """«Diagrams and analysis» for the project page: the documents, what can be asked for, and why nothing can: `reason` for the
+    analysis and `diagram_reason` for the diagrams, each with its own (a project with no language to analyse can still be drawn)."""
+    if DEMO:
+        return None
+    path = p["path"]
+    git = (Path(path) / ".git").exists()
+    code = DOC_FACTS.get(("langs", path), lambda: _code_of(path)) if git else {"why": NO_GIT, "proposals": []}
+    tool = DOC_FACTS.get(("archify",), lambda: archify.problem(chief.HOME))
+    base = NO_GIT if not git else NO_COMMITS if code["why"] == NO_COMMITS else ""
+    rows = [_document_row(path, r, lang) for r in DOCS.list(path)]
+    have = {(r["lang"], r["folder"]) for r in rows if r["kind"] == "analysis"}
+    return {"reason": translate((NO_GIT if not git else "") or tool or code["why"], lang), "diagram_reason": translate(base or _diagram_reason(path, tool), lang),
+            "branch": GIT_CACHE.get(path, chief.git_info).get("branch", ""), "commit": (chief.git(path, "rev-parse", "HEAD") or "") if git and not base else "",
+            "langs": list(codelangs.LANGS), "proposals": [x for x in code["proposals"] if (x["lang"], x["folder"]) not in have], "rows": rows,
+            "diagrams": [_open_diagram(f) for f in map(_with_landing, FEATURES.list()) if f.get("document") and f["status"] not in CLOSED and _same_folder(f.get("path"), path)]}
+
+
+def _diagram_reason(path: str, tool: str) -> str:
+    """Why a project with commits cannot be drawn, or "". The address of its `origin` is never shown: it may hold a password."""
+    if not diagramcheck.origin_ok(chief.git(path, "remote", "get-url", "origin") or ""):
+        return NO_ORIGIN
+    return tool or ("" if archify.chrome() else NO_CHROME) or ("" if chief.diagram_rules_ok() else LONG_PATH)
+
+
+def _open_diagram(f: dict) -> dict:
+    return {"request": f["id"], "kind": f["document"]["kind"], "subject": f["document"]["subject"], "status": f["status"], "verifying": f.get("verifying", False)}
+
+
+def _same_folder(a, b) -> bool:
+    return documents.folder_key(a or "") == documents.folder_key(b or "")
+
+
+class NotFound(FeatureError):
+    """Answered with 404."""
+
+
+def document_action(p: dict, body: dict, lang: str) -> dict:
+    """Generate, ask for, cancel, open or remove a document of this project. The page only names a type and a subject, or a language and a
+    folder: they are checked here. The folder and the commit are never the page's to say."""
+    path, action, id = p["path"], body.get("action"), body.get("id")
+    if action == "generate":
+        why = diagrams_block(p, "en")["reason"] or codelangs.check(body.get("lang"), body.get("folder", ""), codelangs.tree(path)[1])
+        if why:
+            raise FeatureError(why)
+        try:
+            RUNS.start(path, body["lang"], body.get("folder", ""))
+        except ValueError as e:
+            raise FeatureError(str(e)) from e
+    elif action == "cancel":
+        if not RUNS.cancel(path, id):
+            raise NotFound("document not found")
+    elif action == "open":
+        if DOCS.html(path, id) is None:
+            raise NotFound("document not found")
+        return {"ok": True, "url": f"/document/{id}/{TICKETS.issue(path, id)}"}
+    elif action == "request":
+        f = _request_diagram(p, body, lang)
+        return {"ok": True, "request": f["id"], "diagrams": diagrams_block(p, lang)}
+    elif action == "open_new":
+        return {"ok": True, "url": _open_new(path, body.get("request"))}
+    elif action == "remove":
+        _remove_document(path, id)
+    else:
+        raise FeatureError("unknown action")
+    return {"ok": True, "diagrams": diagrams_block(p, lang)}
+
+
+def _request_diagram(p: dict, body: dict, lang: str) -> dict:
+    """A diagram of the last commit, drawn by a worker: a request like the others, from here on."""
+    path, chosen, kind, subject = p["path"], body.get("phase_models"), body.get("type"), body.get("subject", "")
+    if not isinstance(kind, str) or not isinstance(subject, str):
+        raise FeatureError(document_flow.UNKNOWN_KIND)
+    _check_menu_models(chosen)
+    why = diagrams_block(p, "en")["diagram_reason"]
+    if why:
+        raise FeatureError(why)
+    try:
+        return FEATURES.create_document(p["name"], path, kind, subject, lang, chief.git(path, "rev-parse", "HEAD"), chief.git_info(path).get("branch", ""), chosen)
+    finally:
+        invalidate_cache()
+
+
+def _open_new(path: str, fid) -> str:
+    """The address of a diagram that waits for the user: only the page that was checked, and only while it waits."""
+    f = next((x for x in FEATURES.list() if x["id"] == fid and _same_folder(x.get("path"), path)), None)
+    page = FEATURES.new_page(fid) if f else None
+    if page is None:
+        raise NotFound("document not found")
+    return f"/document/{fid}/{TICKETS.issue(path, fid, page)}"
+
+
+def _remove_document(path: str, id) -> None:
+    rec = DOCS.get(path, id)
+    if not rec:
+        raise NotFound("document not found")
+    if (rec.get("run") or {}).get("state") in analysisrun.LIVE or (rec["kind"] in document_flow.KINDS and FEATURES.open_document(path, rec["kind"], rec["subject"])):
+        raise FeatureError(IN_USE)
+    if not DOCS.remove(path, id):
+        raise NotFound("document not found")
+
+
 _WORKER_KEYS = ("id", "name", "state", "model", "started", "phase", "request")
 
 
@@ -468,15 +727,56 @@ def _landing_of(f: dict) -> str:
 
 
 def _with_landing(f: dict) -> dict:
-    """A copy of the request whose `landing` is the step it misses now (absent: none), not what is stored."""
+    """A copy of the request whose `landing` is the step it misses now (absent: none), not what is stored. `testing`: its junction
+    is being tested, so it does not wait for the user. The stored test stays out: it holds process data (see `_junction_view`).
+    A diagram whose check has not ended is `working` (and `verifying`), for everything that counts or lists requests: nothing in it
+    waits for the user yet."""
+    if f.get("document"):
+        f = {**f, **({"status": features.WORKING, "verifying": True} if FEATURES.verifying(f) else {})}
+        if f.get("doc"):
+            f["doc"] = {k: v for k, v in f["doc"].items() if k not in document_flow.PRIVATE}
     step = _landing_of(f)
-    return {**{k: v for k, v in f.items() if k != "landing"}, **({"landing": step} if step else {})}
+    testing = (f.get("junction") or {}).get("state") in junction.TESTING      # also in «Done»: «Integrate…» stays on that card
+    state = _land_state(f) if step == landing.INSTALL else ""
+    return {**{k: v for k, v in f.items() if k not in ("landing", "junction")}, **({"landing": step} if step else {}), **({"testing": True} if testing else {}),
+            **({"land_state": state} if state else {})}
+
+
+def _in_language(f: dict, lang: str) -> dict:
+    """The reasons a diagram's check gives, in the page's language (the rest of a card is translated by the page)."""
+    if lang != "pt" or not f.get("document"):
+        return f
+    doc = {"doc": {**f["doc"], "reason": translate(f["doc"].get("reason", ""), lang)}} if f.get("doc") else {}
+    return {**f, **doc, **({"refusal": translate(f["refusal"], lang)} if f.get("refusal") else {})}
+
+
+def _land_state(f: dict) -> str:
+    """How the verification of the project's last install left this request (`landing.outcome`); "" while one is running."""
+    st = INSTALLS.status(f["path"])
+    return "" if st["busy"] else landing.outcome(f, st["last"])
+
+
+def _skip_landing(fid: str, step: str) -> dict:
+    """The user ends a request without its missing step. How the verification went is read here, never sent by the page."""
+    f = next((x for x in FEATURES.list() if x["id"] == fid), None) if step == landing.INSTALL else None
+    state = _land_state(f) if f and f.get("path") else ""
+    return FEATURES.skip_landing(fid, step, state) if state else FEATURES.skip_landing(fid, step)
+
+
+def _junction_view(f: dict) -> dict | None:
+    """The junction test for the card (`f`: the stored request), saying whether its result still holds for the project as it is now."""
+    rec = f.get("junction") or {}
+    if not rec.get("run"):
+        return None
+    entry, error = junction.read_entry(chief.HOME, f["project"])
+    now = {} if rec["state"] in junction.TESTING else CARD_FACTS.get(("heads", f["id"]), lambda: junction.heads(f["path"], finish.branch_of(f["id"])))
+    return junction.view(rec, now, entry, error)
 
 
 def _shown(every: list, visible: set, session_id: str) -> tuple:
     """(the requests the dashboard shows, how many closed ones are only in past sessions)."""
     mine = [_with_landing(f) for f in every if f["project"] in visible]
-    shown = [f for f in mine if f.get("landing") or _in_scope(f, session_id, every)]
+    shown = [f for f in mine if f.get("landing") or f.get("testing") or _in_scope(f, session_id, every)]
     return shown, len(mine) - len(shown)
 
 
@@ -509,11 +809,17 @@ def _card_extras(f: dict, titles: dict, every=()) -> dict:
         said = chief.worker_last_message(f["worker_id"])
         if said:
             out["last_message"] = said
+        if f.get("document") and FEATURES.refusal(f["id"]):
+            out["refusal"] = FEATURES.refusal(f["id"])
     committed = any(h["event"] == "committed" for h in f["history"])
     if f["status"] in CLOSED and f.get("path") and (work.is_dir() or committed):
         fin = _finish_of(f)
         if fin["worktree"] or fin["exists"]:
             out["finish"] = {**fin, "merged": bool(fin["merged"] and committed), "committed": committed}
+    if f.get("landing") == landing.INTEGRATE or f.get("testing") or (out.get("finish") or {}).get("merged") is False:      # its card offers «Integrate…»
+        shown = _junction_view(next((x for x in every if x["id"] == f["id"]), {}))
+        if shown:
+            out["junction"] = shown
     if f.get("landing") == landing.INSTALL:
         p = _project_at(f["path"])
         block = install_block(p, "en") if p else None
@@ -557,7 +863,7 @@ def _end_session() -> dict:
 
 def _build_state_uncached() -> dict:
     sess = chief.sessions_checked()
-    _live["map"] = None if sess is None else {s["id"]: chief.session_state(s) for s in sess}
+    _look(sess)
     state = chief.full_state(sess or [], with_git=False)
     request_costs = usage.request_costs(LEDGER.load())      # a request's cost is all its workers', across phases and work sessions
     every = FEATURES.list()
@@ -565,7 +871,8 @@ def _build_state_uncached() -> dict:
     cur = SESSIONS.current_id()
     shown_requests, earlier = _shown(every, visible, cur)
     # artifacts, questions and answers are read only for the requests the dashboard shows, not for every request ever made
-    in_scope = [{**f, "worker_state": (_live["map"] or {}).get(f["worker_id"], ""), "cost": request_costs.get(f["id"]),
+    account_by_worker = {w["id"]: w["account"] for w in state["workers"] if w.get("account")}
+    in_scope = [{**f, "worker_account": account_by_worker.get(f["worker_id"], ""), "worker_state": (_live["map"] or {}).get(f["worker_id"], ""), "cost": request_costs.get(f["id"]),
                  "artifacts": FEATURES.artifacts(f["id"]), "questions": FEATURES.questions(f["id"]), "qa": FEATURES.qa_of(f)}
                 for f in shown_requests[::-1]]
     titles = {f["id"]: f["title"] for f in every}
@@ -592,7 +899,8 @@ def _build_state_uncached() -> dict:
     state["vault_map"] = MAPPER.status() if chief.vault_enabled() and not DEMO else None
     state["plan"] = _plan_block(LEDGER.load())
     state["limits"] = _limited_workers(sess or [])
-    states = None if sess is None else {s["id"]: chief.session_state(s) for s in sess}
+    state["attach"] = {} if DEMO else chief.attach_commands({w["id"] for w in state["workers"]} | {f["worker_id"] for f in in_scope})
+    states = _states(sess)
     state["alerts"], fresh = _alerts_now(sess, askers, in_scope, workerask.pending(chief.STATE / "asks", states))
     if chief.vault_enabled() and not DEMO and not trust.is_trusted(chief.VAULT):
         # `claude --bg --add-dir <vault>` is refused until the user trusts it: say so now, not after the first worker has failed
@@ -622,19 +930,31 @@ def _token_ok(query: dict, headers=None) -> bool:
     return secrets.compare_digest(given.encode("utf-8"), TOKEN.encode("utf-8"))
 
 
+PAGE_CSP = "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'"
+
+
+def settings_view(lang: str) -> dict:
+    """What Settings shows. The reasons of the model profiles are kept in English and translated here, each a whole message."""
+    snap = settings.snapshot()
+    section = snap["profiles"]
+    rows = [{**p, "problems": [translate(m, lang) for m in p["problems"]]} for p in section["profiles"]]
+    return {**snap, "profiles": {**section, "profiles": rows}}
+
+
 class Handler(BaseHTTPRequestHandler):
     _lang = "en"
 
     def log_message(self, *args):
         pass
 
-    def _send(self, code: int, body: bytes, ctype: str) -> None:
+    def _send(self, code: int, body: bytes, ctype: str, csp: str = PAGE_CSP, extra: tuple = ()) -> None:
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy",
-                         "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", csp)
+        for name, value in extra:
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -661,9 +981,12 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/state":
             if not _token_ok(parse_qs(u.query), self.headers):
                 return self._send(403, b"token", "text/plain")
+            self._lang = request_lang(self.headers.get("X-Lang"))
             state, have = build_state(), parse_qs(u.query).get("fh", [""])[0]
             if have and have == state.get("features_hash"):
                 state = {**state, "features": None}      # unchanged since the page last asked: it keeps the cards it has
+            elif state.get("features"):
+                state = {**state, "features": [_in_language(f, self._lang) for f in state["features"]]}
             return self._json(200, state)
         if u.path == "/api/doctor":
             if not _token_ok(parse_qs(u.query), self.headers):
@@ -682,7 +1005,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/settings":
             if not _token_ok(parse_qs(u.query), self.headers):
                 return self._send(403, b"token", "text/plain")
-            return self._json(200, settings.snapshot())
+            self._lang = request_lang(self.headers.get("X-Lang"))
+            return self._json(200, settings_view(self._lang))
         if u.path == "/api/phase-models":
             q = parse_qs(u.query)
             if not _token_ok(q, self.headers):
@@ -701,7 +1025,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, b"token", "text/plain")
             self._lang = request_lang(self.headers.get("X-Lang"))
             return self._project_route(u.path, q)
+        if u.path.startswith("/document/"):
+            return self._document(u.path.split("/")[2:])
         self._send(404, b"not found", "text/plain")
+
+    def _document(self, parts: list) -> None:
+        """A generated page, opened by its ticket and only inside the dashboard's iframe: opened on its own it could navigate away."""
+        got = TICKETS.lookup(*parts) if len(parts) == 2 and self.headers.get("Sec-Fetch-Dest", "iframe") == "iframe" else None
+        file = (got[1] or DOCS.html(got[0], parts[0])) if got else None
+        try:
+            page = file.read_bytes() if file else None
+        except OSError:                      # replaced by a new version just now: the page asks for another ticket
+            page = None
+        if page is None:
+            return self._send(404, b"not found", "text/plain")
+        self._send(200, page, "text/html; charset=utf-8", DOC_CSP, (("Referrer-Policy", "no-referrer"),))
 
     # ---- pipelines (the user's own, in <home>/pipelines): list, read, create, update, delete ----
     PIPELINE_STATUS = {"invalid": 422, "exists": 409, "builtin": 403, "notfound": 404, "inuse": 409}
@@ -743,7 +1081,8 @@ class Handler(BaseHTTPRequestHandler):
             if p is None:
                 return self._err(404, "document not found" if path == "/api/project/doc" else "project not found")
             if path == "/api/project":
-                return self._json(200, {**project_page(p), "docker": docker_block(p, self._lang), "install": install_block(p, self._lang)})
+                return self._json(200, {**project_page(p), "docker": docker_block(p, self._lang), "install": install_block(p, self._lang),
+                                        "diagrams": diagrams_block(p, self._lang)})
             try:
                 root, rel = Path(p["path"]), q.get("path", [""])[0].replace("\\", "/")
                 if rel in {d["path"] for d in projectview.list_docs(root)}:     # only what the page lists
@@ -783,7 +1122,7 @@ class Handler(BaseHTTPRequestHandler):
         except pipelines_store.StoreError as e:
             self._pipeline_error(e)
         except (FeatureError, PendingError, ProposalError) as e:
-            self._err(400, str(e))
+            self._err(404 if isinstance(e, NotFound) else 400, str(e))
         except Exception:
             traceback.print_exc(file=sys.stderr)
             self._err(500, "internal error (see the server console)")
@@ -835,10 +1174,25 @@ class Handler(BaseHTTPRequestHandler):
             return settings.set_clone_hosts(body.get("hosts"))
         if action == "resume_after_limit":
             return settings.set_resume_after_limit(body.get("on"))
+        if action == "account_week":
+            return settings.set_account_week(name, body.get("percent"))
         if action == "auto_trust_state":
             out = settings.set_auto_trust_state(body.get("on"))
             _auto_trust_state()
             return out
+        if action == "models":              # the requests are held first, then the file: what waits is counted and saved in one go
+            with FEATURES.holding():
+                return modelsettings.save(body, effect=lambda before, after: FEATURES.queue_effect(before, after, chief.profile_cached))
+        if action in ("profile_save", "profile_remove") and DEMO:
+            raise FeatureError("model profiles cannot be changed in the demo")
+        if action == "profile_save":        # what may take seconds (the server's answer, the open sessions) is asked before anything is held
+            draft = profiles.prepare(body)
+            with FEATURES.holding():
+                return profiles.commit(draft, FEATURES)
+        if action == "profile_remove":
+            seen = profiles.look()
+            with FEATURES.holding():
+                return profiles.remove(body, FEATURES, seen)
         if action == "plan_connect":
             return settings.connect_plan()
         if action == "plan_disconnect":
@@ -877,17 +1231,25 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 raise FeatureError(str(e)) from e
             return {"ok": True, "docker": docker_block(p, self._lang)}
-        if parts == ["api", "project", "install"]:         # «Install on this server»: plan first, then the confirmed plan only
+        if parts == ["api", "project", "document"]:        # «Diagrams and analysis»: generate, cancel, open
+            if DEMO:
+                raise FeatureError(DEMO_ANALYSIS)
+            p = find_project(str(body.get("name", "")))
+            if p is None:
+                raise FeatureError("project not found")
+            return document_action(p, body, self._lang)
+        if parts in (["api", "project", "install"], ["api", "project", "verify"]):      # «Install on this server» and «Verify again»:
+            again = parts[2] == "verify"                                                 # plan first, then the confirmed plan only
             if DEMO:
                 raise FeatureError("installing is disabled in the demo")
             p = find_project(str(body.get("name", "")))
             if p is None or not p.get("path"):
                 raise FeatureError("project not found")
-            pl = install_plan(p, self._lang)
+            pl = verify_plan(p, self._lang) if again else install_plan(p, self._lang)
             if body.get("confirm") is not True:
                 return {"ok": True, "plan": pl}
             try:
-                INSTALLS.start(p["path"], pl, body.get("expect"))
+                (INSTALLS.verify if again else INSTALLS.start)(p["path"], pl, body.get("expect"))
             except ValueError as e:
                 raise FeatureError(str(e)) from e
             return {"ok": True, "install": install_block(p, self._lang)}
@@ -923,8 +1285,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise FeatureError(str(e)) from e
             return {"ok": True}
         if parts[:2] == ["api", "workers"] and parts[3:] == ["stop"]:
-            if not any(w.get("id") == parts[2] for w in chief.load_workers()) or not chief.stop_worker(parts[2]):
+            if not any(w.get("id") == parts[2] for w in chief.load_workers()):
                 raise FeatureError("the worker could not be stopped: it may have ended already")
+            problem = chief.stop_problem(parts[2])
+            if problem:
+                raise FeatureError(f"the worker could not be stopped: {problem}")
             return {"ok": True}
         if parts == ["api", "trust", "grant"]:
             return self._trust_grant(body)
@@ -998,11 +1363,18 @@ class Handler(BaseHTTPRequestHandler):
                                    parent=str(body.get("parent") or ""), pipeline=str(body.get("pipeline") or ""),
                                    phase_models=chosen)
         if len(parts) == 4:
-            return self._feature_action(parts[2], parts[3], body)
+            return self._feature_action(parts[2], parts[3], body, self._lang)
         return _NO_MATCH
 
     @staticmethod
-    def _feature_action(fid: str, action: str, body: dict):
+    def _feature_action(fid: str, action: str, body: dict, lang: str = "en"):
+        out = Handler._feature_result(fid, action, body, lang)
+        if isinstance(out, dict) and out.get("document"):
+            out = _with_landing(out)
+        return {k: v for k, v in out.items() if k != "junction"} if isinstance(out, dict) else out      # process data: see `_with_landing`
+
+    @staticmethod
+    def _feature_result(fid: str, action: str, body: dict, lang: str):
         simple = {"approve": lambda: FEATURES.approve(fid),
                   "revise": lambda: FEATURES.revise(fid, str(body.get("comment", ""))),
                   "fix": lambda: FEATURES.request_fixes(fid, str(body.get("comment", "")), selected=bool(body.get("selected"))),
@@ -1011,19 +1383,23 @@ class Handler(BaseHTTPRequestHandler):
                   "cancel": lambda: FEATURES.cancel(fid),
                   "start-now": lambda: FEATURES.start_now(fid),
                   "recreate": lambda: FEATURES.recreate(fid),
-                  "land-skip": lambda: FEATURES.skip_landing(fid, str(body.get("step", ""))),
+                  "verify-again": lambda: FEATURES.verify_again(fid),
+                  "land-skip": lambda: _skip_landing(fid, str(body.get("step", ""))),
                   "kind": lambda: FEATURES.set_kind(fid, str(body.get("kind", ""))),
                   "models": lambda: _set_request_models(fid, body.get("phase_models"))}
         if action in simple:
             return simple[action]()
-        if action in ("cleanup", "integrate"):
+        if action in ("cleanup", "integrate", "junction-cancel"):
+            only = lambda *names: {k: True for k in names if body.get(k) is True}      # noqa: E731 - nothing else counts as a yes
             global CARD_FACTS
             try:
                 if action == "cleanup":
                     return FEATURES.cleanup(fid, force=body.get("force") is True)
+                if action == "junction-cancel":
+                    return FEATURES.cancel_junction(fid)
                 if body.get("confirm") is True:              # the click that authorises the plan the user was shown
-                    return FEATURES.integrate(fid, body.get("expect") if isinstance(body.get("expect"), dict) else {})
-                return {"plan": FEATURES.integrate_plan(fid)}
+                    return FEATURES.integrate(fid, body.get("expect") if isinstance(body.get("expect"), dict) else {}, **only("anyway"))
+                return {"plan": _translated_plan(FEATURES.integrate_plan(fid, **only("again", "anyway")), lang)}
             finally:
                 CARD_FACTS = projectpage.TtlCache(ttl_s=30)        # what the card says about git is out of date now
                 invalidate_cache()                                 # also when it failed: the card shows why at once
@@ -1081,28 +1457,60 @@ def phase_models_view(kind: str, pipeline: str) -> tuple:
     return 200, {"phases": chief.phase_defaults(steps, kind), "models": chief.models()}
 
 
+USAGE_EVERY_S = 300
+_USAGE = {"at": None, "thread": None}
+
+
+def _refresh_usage() -> None:
+    """Every few minutes, in a thread of its own (it takes seconds): the percentages of each Claude account."""
+    running, last = _USAGE["thread"], _USAGE["at"]
+    if DEMO or not chief.accounts.load(chief.CFG) or (running and running.is_alive()) or (last and time.monotonic() - last < USAGE_EVERY_S):
+        return
+    _USAGE.update(at=time.monotonic(), thread=threading.Thread(target=chief.refresh_usage, daemon=True))
+    _USAGE["thread"].start()
+
+
+def _retry_api_errors() -> None:
+    """Start again what an API error stopped, once its wait is over. The sessions are read again first (without the requests' lock): a
+    background task may have woken the worker up since the last look."""
+    if not FEATURES.api_retry_due():
+        return
+    with _live_lock:
+        _look(chief.sessions_checked())
+    FEATURES.retry_api_errors()
+    invalidate_cache()
+
+
 def _ticker() -> None:
     """Advance the features (automatic review, fixes, commit) even with the dashboard closed."""
     while True:
         time.sleep(TICK_S)
         try:
             SESSIONS.heartbeat()
+            _refresh_usage()
             if chief.CFG.get("resume_after_limit", True):
+                FEATURES.switch_accounts()              # another Claude account is free: no need to wait for the reset
                 FEATURES.auto_resume()
+            else:
+                FEATURES.switch_accounts(only_reserve=True)     # what is kept for the user is kept anyway
+            _retry_api_errors()
             chief.refresh_health()                      # model profiles' servers: probed here, outside any lock
             FEATURES.start_queued()                     # phases waiting for a model profile's free slot (e.g. one local Qwen)
             FEATURES.release_held()                     # dependent parts whose earlier parts are ready start now
             FEATURES.maybe_integrate()                  # a fanned-out request whose parts are all ready: one integration request
             FEATURES.remove_integration_worktrees()
+            FEATURES.remove_sources()                   # the copies of the code of the diagrams' requests that are closed
             ticks["n"] += 1
             if ticks["n"] % COST_EVERY == 0:
                 _reconcile()
                 _measure_costs()
             build_state()
+            if DOCRUN:
+                DOCRUN.poke()                           # a diagram just delivered is checked now
             if not DEMO and chief.vault_enabled():
                 ONBOARD.tick()
                 CURATOR.tick()
-                SANITIZER.note_closed(FEATURES.list())
+                SANITIZER.note_closed([f for f in FEATURES.list() if not f.get("document")])       # a diagram leaves nothing in the vault
                 SANITIZER.tick()
                 last = (CURATOR.status().get("last") or {}).get("at")
                 if _MAP_SEEN["curation"] is not None and last != _MAP_SEEN["curation"]:
@@ -1203,6 +1611,25 @@ def main() -> None:
     except Exception:  # noqa: BLE001 - archiving is an extra: it never prevents startup
         traceback.print_exc(file=sys.stderr)
     srv = SERVER = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    try:                              # only now: a second server on a busy port must not touch the tests of the one that is running
+        FEATURES.recover_junctions()
+    except Exception:  # noqa: BLE001 - a test left half-way never prevents startup
+        traceback.print_exc(file=sys.stderr)
+    try:
+        if RUNS:
+            RUNS.recover()
+    except Exception:  # noqa: BLE001 - nor does a code analysis left half-way
+        traceback.print_exc(file=sys.stderr)
+    try:
+        if DOCRUN:
+            DOCRUN.recover()
+    except Exception:  # noqa: BLE001 - nor the check of a diagram
+        traceback.print_exc(file=sys.stderr)
+    try:
+        if not DEMO:
+            profiles.rewrite_all()    # before the ticker launches anything: a worker reads its profile's file when it starts
+    except Exception:  # noqa: BLE001 - nor do the model profiles' files
+        traceback.print_exc(file=sys.stderr)
     control.announce(chief.STATE, PORT, TOKEN)      # lets `chief.py requests | approve | ask` find this server
     atexit.register(control.withdraw, chief.STATE)
     print(f"Chief of Staff at http://127.0.0.1:{PORT}  (Ctrl+C to stop)\nData folder: {chief.HOME}"

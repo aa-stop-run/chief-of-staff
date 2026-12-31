@@ -2,11 +2,14 @@
 import json
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import atomicio  # noqa: E402
 import chief  # noqa: E402
 import settings  # noqa: E402
 
@@ -262,6 +265,25 @@ def test_the_auto_resume_switch_is_saved_and_defaults_to_on(env):
     assert saved(root)["resume_after_limit"] is True
 
 
+def test_how_much_of_an_accounts_week_the_workers_may_use(env):
+    _, root, *_ = env
+    assert settings.snapshot()["plan"]["accounts"] == []
+    with pytest.raises(ValueError, match="unknown account"):
+        settings.set_account_week("Conta 1", 95)
+    entries = [{"name": "Conta 1"}, {"name": "Conta 2", "config_dir": "~/.claude-2"}]
+    settings._save({"accounts": entries})
+    assert settings.set_account_week("Conta 1", " 95 ") == {"name": "Conta 1", "max_week": 95}
+    assert saved(root)["accounts"] == [{"name": "Conta 1", "max_week_percent": 95}, entries[1]]            # the other entry as it was
+    assert settings.snapshot()["plan"]["accounts"] == [{"name": "Conta 1", "max_week": 95}, {"name": "Conta 2", "max_week": None}]
+    for bad in ("0", 101, "9.5", "-3", "x", True):
+        with pytest.raises(ValueError, match="1 to 100"):
+            settings.set_account_week("Conta 1", bad)
+    with pytest.raises(ValueError, match="unknown account"):
+        settings.set_account_week("Conta 3", 50)
+    settings.set_account_week("Conta 1", "")
+    assert saved(root)["accounts"] == entries
+
+
 def test_add_project_applies_the_optional_remote(env):
     tmp, root, _, _ = env
     repo = tmp / "NewProject" / "alfa"
@@ -292,3 +314,119 @@ def test_add_project_rejects_an_invalid_remote(env):
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     with pytest.raises(ValueError, match="give the full remote URL"):
         chief.add_project(str(repo), remote="https://bad url")
+
+
+# ---------------------------------------------------------------- saving never loses what the file has
+@pytest.mark.parametrize("raw", ['{"roots": [], }', "[]"])
+@pytest.mark.parametrize("path", ["settings", "domain", "project"])
+def test_an_unreadable_config_is_never_overwritten(env, raw, path):
+    tmp, root, _, _ = env
+    new = tmp / "Elsewhere" / "new-app"
+    new.mkdir(parents=True)
+    file = root / "projects.json"
+    file.write_text(raw, encoding="utf-8")
+    before, cfg = file.read_bytes(), chief.CFG
+    with pytest.raises(ValueError, match="cannot be read"):
+        {"settings": lambda: settings.set_clone_hosts(["github.com"]), "domain": lambda: chief._store_domain("Alfa", "x"),
+         "project": lambda: chief.add_project(str(new))}[path]()
+    assert file.read_bytes() == before and chief.CFG == cfg
+    assert not (root / "projects.json.lock").exists()
+
+
+def test_a_missing_config_is_still_created(env):
+    _, root, _, _ = env
+    (root / "projects.json").unlink()
+    settings.set_resume_after_limit(False)
+    assert saved(root)["resume_after_limit"] is False
+
+
+def test_a_busy_lock_is_a_message(env, monkeypatch):
+    _, root, _, _ = env
+    monkeypatch.setattr(chief, "CONFIG_LOCK_WAIT_S", 0.1)
+    before = (root / "projects.json").read_bytes()
+    with atomicio.locked(root / "projects.json"):
+        with pytest.raises(ValueError, match="another process"):
+            settings.set_resume_after_limit(False)
+    assert (root / "projects.json").read_bytes() == before
+
+
+def test_an_error_inside_the_edit_is_not_taken_for_a_busy_lock(env):
+    with pytest.raises(TimeoutError, match="mine"):
+        with chief.config_edit():
+            raise TimeoutError("mine")
+
+
+def test_parallel_saves_keep_both(env, monkeypatch):
+    _, root, _, _ = env
+    write = chief._write_config
+
+    def slow(cfg):                                     # widens the gap between reading and writing
+        time.sleep(0.2)
+        write(cfg)
+    monkeypatch.setattr(chief, "_write_config", slow)
+    ts = [threading.Thread(target=settings.set_clone_hosts, args=(["github.com"],)),
+          threading.Thread(target=settings.set_resume_after_limit, args=(False,))]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert saved(root)["clone_hosts"] == ["github.com"] and saved(root)["resume_after_limit"] is False
+    assert chief.CFG["clone_hosts"] == ["github.com"] and chief.CFG["resume_after_limit"] is False
+
+
+# ---------------------------------------------------------------- the lists are changed on the file, not on what is in memory
+def _changes(tmp, proj_root):
+    """{function: (the key it changes, what the user wrote by hand meanwhile, the call, whether the change is there)}."""
+    outside = [tmp / "Out" / n for n in ("one", "two", "hand")]
+    for d in outside:
+        d.mkdir(parents=True, exist_ok=True)
+    one, two, hand = (str(d).replace("\\", "/") for d in outside)
+    root2 = tmp / "Root2"
+    root2.mkdir(exist_ok=True)
+    root2, mine = str(root2).replace("\\", "/"), str(proj_root)
+    return {
+        "set_domain": ("domains", {}, {"hand": "home"}, lambda: settings.set_domain("beta", "work"), lambda v: v == {"hand": "home", "beta": "work"}),
+        "add_root": ("roots", [mine], [mine, hand], lambda: settings.add_root(root2), lambda v: v == [mine, hand, root2]),
+        "remove_root": ("roots", [mine, root2], [mine, root2, hand], lambda: settings.remove_root(root2), lambda v: v == [mine, hand]),
+        "set_ignored": ("ignore", ["hidden"], ["hidden", "hand"], lambda: settings.set_ignored("hidden", False), lambda v: v == ["hand"]),
+        "remove_project": ("ignore", ["hidden"], ["hidden", "hand"], lambda: settings.remove_project("beta"), lambda v: v == ["hidden", "hand", "beta"]),
+        "remove_extra": ("extras", [one], [one, hand], lambda: settings.remove_project("one"), lambda v: v == [hand]),
+        "move_extra": ("extras", [one], [one, hand], lambda: settings.move_extra("one", two), lambda v: v == [two, hand]),
+    }
+
+
+LIST_CHANGES = ("set_domain", "add_root", "remove_root", "set_ignored", "remove_project", "remove_extra", "move_extra")
+
+
+@pytest.mark.parametrize("which", LIST_CHANGES)
+def test_a_hand_edit_survives_each_list_change(env, which):
+    tmp, root, _, proj_root = env
+    key, memory, by_hand, call, there = _changes(tmp, proj_root)[which]
+    chief.CFG = {**chief.CFG, key: memory}
+    (root / "projects.json").write_text(json.dumps({**saved(root), key: by_hand}), encoding="utf-8")
+    call()
+    assert there(saved(root)[key]), saved(root)[key]
+    assert chief.CFG[key] == saved(root)[key]
+
+
+@pytest.mark.parametrize("which", LIST_CHANGES)
+def test_an_unreadable_file_refuses_each_list_change(env, which):
+    tmp, root, _, proj_root = env
+    key, memory, _, call, _ = _changes(tmp, proj_root)[which]
+    chief.CFG = {**chief.CFG, key: memory}
+    (root / "projects.json").write_text("{broken", encoding="utf-8")
+    with pytest.raises(ValueError, match="cannot be read"):
+        call()
+    assert (root / "projects.json").read_text(encoding="utf-8") == "{broken" and chief.CFG[key] == memory
+
+
+@pytest.mark.parametrize("which", LIST_CHANGES)
+def test_a_missing_list_counts_as_empty(env, which):
+    tmp, root, _, proj_root = env
+    key, memory, _, call, _ = _changes(tmp, proj_root)[which]
+    chief.CFG = {**chief.CFG, key: memory}
+    (root / "projects.json").write_text(json.dumps({k: v for k, v in saved(root).items() if k != key}), encoding="utf-8")
+    try:
+        call()
+    except ValueError as e:                        # nothing to take off, or no projects folder left: said, never a KeyError
+        assert which in ("remove_root", "remove_extra", "move_extra"), e
+    else:
+        assert key in saved(root)

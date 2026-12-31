@@ -332,3 +332,16 @@ def test_create_needs_an_existing_projects_folder(env):
     chief.CFG = {**chief.CFG, "roots": [str(proj_root / "missing")]}
     with pytest.raises(ValueError, match="projects folder"):
         chief.create_project("anything")
+
+
+@pytest.mark.parametrize("how", ["clone", "create"])
+def test_an_unreadable_config_stops_before_the_folder_exists(env, monkeypatch, how):
+    _, root, _, proj_root = env
+    (root / "projects.json").write_text('{"roots": [], }', encoding="utf-8")
+    monkeypatch.setattr(chief.subprocess, "run", lambda *a, **k: pytest.fail("git was called"))
+    with pytest.raises(ValueError, match="cannot be read"):
+        if how == "clone":
+            chief.clone_project("https://github.com/owner/new-repo", domain="work")
+        else:
+            chief.create_project("new-repo", domain="work")
+    assert not (proj_root / "new-repo").exists()

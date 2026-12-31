@@ -155,3 +155,23 @@ def test_git_info_status_never_takes_the_index_lock(monkeypatch):
     chief.git_info("X")
     status = [c for c in calls if "status" in c]
     assert status and all("--no-optional-locks" in c and c.index("--no-optional-locks") < c.index("status") for c in status)
+
+
+@pytest.mark.parametrize("models,efforts,want", [
+    ({"sanitize": "haiku"}, {"sanitize": "high"}, ["--model", "haiku", "--effort", "high"]),
+    ({"sanitize": "org/model:1"}, {}, ["--model", "org/model:1"]),
+    ({"sanitize": "bad name; rm"}, {"sanitize": "turbo"}, []),
+    ({"sanitize": 7}, {"sanitize": ["low"]}, []),
+    (["haiku"], "high", []),
+])
+def test_the_sanitizer_gets_model_and_effort(monkeypatch, tmp_path, models, efforts, want):
+    monkeypatch.setitem(chief.CFG, "phase_models", models)
+    monkeypatch.setitem(chief.CFG, "phase_efforts", efforts)
+    seen, recorded = {}, []
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: seen.update(cmd=cmd) or _Run("backgrounded · abc12345"))
+    monkeypatch.setattr(chief, "record_worker", recorded.append)
+    chief.launch_sanitizer("check", tmp_path / "run")
+    opts = seen["cmd"][:seen["cmd"].index("--")]
+    got = [x for i, x in enumerate(opts) if x in ("--model", "--effort") or opts[i - 1] in ("--model", "--effort")]
+    assert got == want and opts.count("--settings") == 1 and seen["cmd"][-1] == "check"
+    assert recorded[0]["model"] == (want[1] if want else "default")

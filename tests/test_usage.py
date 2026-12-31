@@ -66,6 +66,19 @@ def test_fast_mode_doubles_the_price_only_on_the_models_that_have_it():
     assert usage.message_cost("claude-sonnet-5-5", u(inp=1000, out=1000, speed="fast")) == pytest.approx(plain)
 
 
+@pytest.mark.parametrize("model, prices", [
+    ("claude-opus-5-6", (4, 20, 5, 8, 0.20)), ("claude-sonnet-5-6", (2, 10, 2.5, 4, 0.10)),
+    ("claude-fable-5-2", (8, 40, 10, 16, 0.20)), ("claude-mythos-5-2", (8, 40, 10, 16, 0.20))])
+def test_the_december_2026_models_have_their_published_prices(model, prices):
+    assert usage.prices_for(model) == pytest.approx(prices)
+
+
+def test_fast_mode_doubles_the_price_on_opus_5_6_and_fable_5_2():
+    for model in ("claude-opus-5-6", "claude-fable-5-2"):
+        base = usage.message_cost(model, u(inp=1000, out=1000))
+        assert usage.message_cost(model, u(inp=1000, out=1000, speed="fast")) == pytest.approx(base * 2)
+
+
 def test_us_only_inference_adds_ten_percent_from_claude_4_6_on():
     base = usage.message_cost("claude-sonnet-5-5", u(inp=1000, out=1000))
     assert usage.message_cost("claude-sonnet-5-5", u(inp=1000, out=1000, inference_geo="us")) == pytest.approx(base * 1.1)

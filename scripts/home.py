@@ -64,6 +64,23 @@ def read_config(home: Path) -> dict:
     return {}
 
 
+CONFIG_UNREADABLE = "projects.json cannot be read: fix it first (nothing was saved)"
+
+
+def read_strict(home: Path) -> "dict | None":
+    """The user's configuration exactly as the file has it, or None when there is no file. For whoever is about to write it (or to
+    act on what it lacks): a file that cannot be read raises ValueError, it never looks like an empty one or like the example."""
+    try:
+        cfg = json.loads(config_path(home).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        raise ValueError(CONFIG_UNREADABLE) from e
+    if not isinstance(cfg, dict):
+        raise ValueError(CONFIG_UNREADABLE)
+    return cfg
+
+
 def schema_version(home: Path) -> int:
     """Version of the data in `home`: 0 for data written before versions existed, CURRENT for a brand-new home."""
     try:
@@ -90,7 +107,8 @@ def backup(home: Path, tag: str) -> Path:
         if (Path(home) / name).is_file():
             shutil.copy2(Path(home) / name, dest / name)
     if state_dir(home).is_dir():
-        shutil.copytree(state_dir(home), dest / "state", ignore=shutil.ignore_patterns("work", "asks"))     # asks: raw commands of workers waiting now
+        shutil.copytree(state_dir(home), dest / "state", ignore=shutil.ignore_patterns("work", "asks", "junction", "junction-*", "code-analysis", "source", "check"))
+        # asks: raw commands of workers waiting now; code-analysis: free to make again; source, check: a diagram's copy of the code and its last check
     return dest
 
 
@@ -135,7 +153,7 @@ def import_legacy(home: Path) -> list:
             copied_cfg = True
             done.append(f"copied {CONFIG_NAME}")
         if st.is_dir() and not state_dir(home).exists():
-            shutil.copytree(st, state_dir(home), ignore=shutil.ignore_patterns("work"))
+            shutil.copytree(st, state_dir(home), ignore=shutil.ignore_patterns("work", "source", "check"))
             done.append("copied state/")
             for old in sorted(st.glob("features/*/work")):
                 new = state_dir(home) / old.relative_to(st)

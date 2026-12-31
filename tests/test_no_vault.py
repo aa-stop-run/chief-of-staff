@@ -10,9 +10,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import chief  # noqa: E402
 import settings  # noqa: E402
 from features import Features  # noqa: E402
+from pathfree import without_paths  # noqa: E402
 from test_auto_review import Fake  # noqa: E402
 
 PROJECT = {"name": "Alfa", "slug": "alfa", "path": "x", "hub": None}
+
+
+def vault_words(prompt: str) -> list:
+    """The vault's words in the prompt's own text; the paths it carries (application, data folder, Python) do not count."""
+    text = without_paths(prompt, chief.ROOT, chief.HOME, sys.executable).lower()
+    return [w for w in ("vault", "inbox") if w in text]
 
 
 @pytest.fixture
@@ -44,8 +51,32 @@ def test_nothing_is_read_from_the_working_directory(nowhere):
 def test_the_worker_prompt_without_a_vault_has_no_vault_rules_and_no_add_dir(nowhere):
     _, cmd, prompt = chief.build_command(PROJECT, "do it")
     assert "--add-dir" not in cmd
-    assert "vault" not in prompt.lower() and "inbox" not in prompt.lower()
+    assert vault_words(prompt) == []
     assert "5. Your last message starts with [DONE]" in prompt and "do it" in prompt
+
+
+def _put_in_path(monkeypatch, tmp_path, where, word):
+    path = tmp_path / f"my-{word}" / "work"
+    target = {"app": (chief, "ROOT", path), "data": (chief, "HOME", path), "python": (sys, "executable", str(path / "python"))}[where]
+    monkeypatch.setattr(*target)
+    return path
+
+
+@pytest.mark.parametrize("word", ["vault", "inbox"])
+@pytest.mark.parametrize("where", ["app", "data", "python"])
+def test_a_folder_named_like_the_vault_is_not_a_vault_rule(nowhere, tmp_path, monkeypatch, where, word):
+    path = _put_in_path(monkeypatch, tmp_path, where, word)
+    _, _, prompt = chief.build_command(PROJECT, "do it")
+    assert path.as_posix() in prompt
+    assert vault_words(prompt) == []
+
+
+@pytest.mark.parametrize("where", ["app", "data", "python"])
+def test_vault_rules_in_the_prompt_are_still_found(nowhere, tmp_path, monkeypatch, where):
+    _put_in_path(monkeypatch, tmp_path, where, "vault")
+    monkeypatch.setattr(chief, "PREAMBLE_NO_VAULT", chief.PREAMBLE)
+    _, _, prompt = chief.build_command(PROJECT, "do it")
+    assert vault_words(prompt) == ["vault", "inbox"]
 
 
 def test_the_worker_prompt_with_a_vault_asks_for_a_note_and_gets_the_folder(nowhere, tmp_path, monkeypatch):
