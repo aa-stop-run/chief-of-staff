@@ -35,6 +35,7 @@ import pipelines_store
 import prompts_qa
 import splitplan
 from api_retry import ApiRetryFlow
+from document_flow import CHECKED_AGAIN, CHECKING, REFUSAL, DocumentFlow
 from junction_flow import JunctionFlow
 from feature_checks import (AWAITING, CANCELLED, CHECK_EVENTS, CONCEPT_REVIEW, DONE, FAILED, GATE_REASONS, PLAN_REVIEW, SUBCHECK_OF, SUBCHECKS, WORKING,  # noqa: F401,E501
                            CheckFlow, COMMIT_TYPES, FeatureError, _now, _slug, commit_message)  # noqa: F401
@@ -74,6 +75,7 @@ GATE_REFUSALS = {
         "missing": "the report has no “Ready to publish” section: ask for changes so the worker writes it",
         "notexecuted": "the report says the commit was not made: ask for changes or cancel",
         "badpush": "the report's push command is not allowed: only “git push -u <remote name> <branch>” on a branch that is not main or master"},
+    "document_verified": {"missing": "the diagram is not verified: wait for the check, verify it again or ask for changes"},
     "release_plan": {
         "missing": "the promotion plan lacks a required section (Candidate, Regression tests, Promotion steps, Post-checks, Rollback): ask for changes",
         "nosha": "the promotion plan has no “Candidate commit: <sha>” line: ask for changes"},
@@ -161,12 +163,13 @@ def _shown_stage(phase: str) -> str:
     return SUBCHECKS[phase]["parent"] if phase in SUBCHECKS else phase
 
 
-class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
+class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow):
     def __init__(self, root, launcher, is_active, grace_s: int = 0, is_busy=None, on_release=None,
                  auto_review: bool = False, committer=None, publisher=None, note_lang: str = "English", has_vault: bool = True,
                  session=None, on_launch=None, limit=None, route=None, tools=None, route_step=None, tools_for_step=None,
                  live_known=None, cleaner=None, pipeline_home=None, integrator=None, slots=None, polish=None, polish_checks=None, resume=None, resolve=None, installable=None,
-                 junctions=None, tests_entry=None, accounts=None, api_error=None, asking=None, background=None, is_profile=None):
+                 junctions=None, tests_entry=None, accounts=None, api_error=None, asking=None, background=None, is_profile=None,
+                 document_command=None, keep_document=None, make_source=None, verifier=None):
         """is_active: the worker session exists; is_busy: it is really working (defaults to is_active).
 
         A worker may finish the phase and keep the session open waiting for input: active, but not busy."""
@@ -206,6 +209,12 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
         self._api_error = api_error      # api_error(worker_id) -> the API error its session stopped at (apierror.tail_error), or None
         self._asking = asking or (lambda wid: False)   # asking(worker_id) -> does it wait for the user's answer or permission?
         self._background = background or (lambda wid: False)   # background(worker_id) -> idle, but does a sub-agent it started still run?
+        self._document_command = document_command or (lambda: "")      # () -> how a diagram's worker calls Archify (chief.diagram_command)
+        self._keep = keep_document       # keep_document(request, html, record): the checked diagram becomes the project's; raises when it cannot
+        self._make_source = make_source  # make_source(project_path, commit, dest): the copy of the code a diagram is drawn from
+        self._verifier = verifier        # diagramrun.Verifier: .cancel(request id) stops the check of its diagram
+        self._making = {}                # (project, type, subject) -> id of a diagram's request that is being created
+        self._sources_after = {}         # request id -> when its copy of the code may be tried to be removed again
         self._lock = threading.RLock()
 
     # ---- persistence ----
@@ -310,6 +319,8 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
         itself). Each request is restarted at most MAX_LIMIT_RESUMES times. Returns the ids restarted."""
         now = now or datetime.now()
         restarted, dirty = [], False
+        if not self._can_launch(None):                                         # only an account kept for the user is left: they wait
+            return []
         with self._lock:
             fs = self._load()
             for f in fs:
@@ -333,6 +344,10 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
             if dirty:
                 self._save(fs)
         return restarted
+
+    def _can_launch(self, model) -> bool:
+        ready = getattr(self._accounts, "ready", None)
+        return ready is None or ready(model)
 
     def _just_continued(self, f: dict) -> bool:
         return f.get("continued") == f.get("worker_id") and self._recent(f)
@@ -380,33 +395,49 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
             return False
 
     # ---- several Claude accounts: a phase stopped by one account's limit goes on in another ----
-    def switch_accounts(self) -> list:
-        """Restart, on another account, the phases that a usage limit or an expired login stopped. The old session must have ended
+    def switch_accounts(self, only_reserve: bool = False) -> list:
+        """Restart, on another account, the phases that a usage limit or an expired login stopped, and those still running on an account
+        whose rest of the week is kept for the user. The old session must have ended
         first: it would wake up at its reset and write to the same files. A publication or promotion is never repeated by itself: it
         waits. Finding a free account and ending the session take seconds, so they run without the lock; what was seen is checked again
-        with it. Returns the ids restarted."""
+        with it. `only_reserve`: just the last kind. Returns the ids restarted."""
         if not self._accounts:
             return []
         with self._lock:
-            stopped = [(f["id"], f["worker_id"]) for f in self._load() if self._stopped_by_account(f)]
+            fs = self._load()
+            stopped = [(f["id"], f["worker_id"], why) for f in fs if (why := self._stopped_by_account(f)) and (why == "reserve" or not only_reserve)]
+            leaving = {wid for _, wid, why in stopped if why == "reserve"}
+            for f in fs:
+                if f.get("worker_id") in leaving:
+                    f["leaving"] = f["worker_id"]                  # remembered: if its end is not confirmed now, it is moved later
+            if leaving:
+                self._save(fs)
         restarted = []
-        for fid, wid in stopped:
-            name = self._accounts.other(wid)
+        for fid, wid, why in stopped:
+            name = self._accounts.leave(wid) if why == "reserve" else self._accounts.other(wid)
             if name and self._accounts.end(wid) and self._go_on_in(fid, wid, name):
                 restarted.append(fid)
         return restarted
 
     def _stopped_by_account(self, f: dict) -> str:
-        """"limit" or "login" when the request's worker stopped for that and its phase may go on in another account, else ""."""
+        """"limit" or "login" when the request's worker stopped for that and its phase may go on in another account, "reserve" when it
+        works on an account it has to leave (or the Chief was already ending it for that: `leaving`), else ""."""
         wid = f.get("worker_id", "")
         if not wid or f["status"] not in (WORKING, FAILED) or f.get("queued") or f.get("switched_from") == wid or self._just_continued(f):
             return ""
         why = "limit" if f.get("paused") and self._limit and self._limit(wid) else \
-            "login" if (f["status"] == WORKING or (f.get("api_error") or {}).get("worker") == wid) and self._accounts.lost_login(wid) else ""
+            "login" if (f["status"] == WORKING or (f.get("api_error") or {}).get("worker") == wid) and self._accounts.lost_login(wid) else \
+            "reserve" if not self._has_result(f) and (f.get("leaving") == wid or self._must_leave(f, wid)) else ""
         if not why or (why == "login" and f.get("login_restarts", 0) >= MAX_LIMIT_RESUMES):
             return ""
         risky = (self._stage_step(f) or {}).get("mode") in pipelines.RISKY_MODES and not self._checking(f)
         return "" if risky else why
+
+    def _must_leave(self, f: dict, wid: str) -> bool:
+        """Does this worker use an account that is now kept for the user? One waiting for an answer uses nothing: it stays until it works."""
+        leave = getattr(self._accounts, "leave", None)
+        return bool(leave and f["status"] == WORKING and not f.get("paused") and not f.get("api_wait")
+                    and (self._is_busy(wid) or self._background(wid)) and not self._asking(wid) and leave(wid))
 
     def _go_on_in(self, fid: str, wid: str, name: str) -> bool:
         with self._lock:
@@ -416,10 +447,11 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
             if not why:                                            # approved, cancelled or restarted meanwhile
                 return False
             f.pop("paused", None)
+            f.pop("leaving", None)
             f["switched_from"] = wid                               # one attempt per worker: a launch that fails is not repeated every tick
             if why == "login":
                 f["login_restarts"] = f.get("login_restarts", 0) + 1
-            self._log(f, "switched account", f["stage"], name + (": the login had expired" if why == "login" else ""))
+            self._log(f, "switched account", f["stage"], name + {"login": ": the login had expired", "reserve": ": the rest of the week is kept for you"}.get(why, ""))
             self._save(fs)
             done = self._start_again(fs, f)
             self._save(fs)
@@ -782,7 +814,10 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
         return WORKING if self._is_active(wid) else FAILED
 
     def _has_result(self, f: dict) -> bool:
-        """Has the file of the phase (or of the check that is running) been written?"""
+        """Has the file of the phase (or of the check that is running) been written? A step with a `result` of its own ends with that
+        file, or with a question for the user; its report alone says nothing."""
+        if self._delivers(f):
+            return (self._dir(f["id"]) / self._delivers(f)).is_file() or self._asks(f["id"])
         name = SUBCHECKS[self._checking(f)]["artifact"] if self._checking(f) else ARTIFACT[f["stage"]]
         return (self._dir(f["id"]) / name).is_file()
 
@@ -907,6 +942,8 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
         `parent`: the id of the request this one follows (a part split from a plan, the fix an analysis asked for).
         `pipeline`: the id of one of the user's own pipelines; the request then has that pipeline's type, whatever `kind` says.
         `phase_models`: {phase: model} the user chose for this request; it wins over every default for those phases."""
+        if kind in pipelines.HIDDEN:
+            raise FeatureError("a diagram is asked for on the project's page")
         custom = self._user_pipeline(pipeline) if pipeline else None
         title, desc, kind = self._validate_request_fields(project, title, desc, model, lang, custom.data["kind"] if custom else kind)
         steps = custom.steps if custom else pipelines.load(pipelines.builtin_dir() / f"{kind}.json", builtin=True).steps
@@ -1002,6 +1039,9 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
             fs = self._load()
             f = self._get(fs, fid)
             self._need(f, AWAITING)
+            if self._recheck(f):
+                self._save(fs)
+                raise FeatureError(CHECKED_AGAIN)
             self._approve(fs, f, by_user=True)
             self._save(fs)
             return f
@@ -1015,6 +1055,9 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
             decision = self._split_decision(f)
             if decision["action"] == "fan_out":
                 parts = self._split_parts(fs, f, decision["split"])
+        if self._delivers(f):                         # kept before the request closes: one that could not be kept stays open
+            self._keep_document(f)
+            self._log(f, "diagram kept", f["stage"])
         if by_user:
             self._log(f, "approved", f["stage"])
         self._publish(f, f["stage"])
@@ -1052,7 +1095,7 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
         """The click on «Approve» authorises what the report says: the step's named gates must accept it."""
         gate = (step or {}).get("report_gate")
         d = self._dir(f["id"])
-        ctx = gates.GateCtx(d, (d / "work").is_dir())
+        ctx = gates.GateCtx(d, (d / "work").is_dir(), self._checked(f))
         for g in ([gate] if isinstance(gate, dict) else (gate or [])):
             res = gates.run(g["use"], g.get("args", {}), ctx)
             if res.code != "ok":
@@ -1118,13 +1161,15 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
             f = self._get(fs, fid)
             self._need(f, AWAITING)
             f.pop("commit", None)
+            refused = self._refused_words(f)
+            self._drop_document(f)
             self._log(f, "changes requested", f["stage"], comment)
             check = self._step_by_phase(f, SUBCHECK_OF.get(f["stage"], ""))
             if check:
                 for v in ("blocked", "unknown", "clean"):
                     self._rounds(f).pop(f"{check['id']}:{v}", None)
                 self._mirror(f)
-            self._start(fs, f, comment)
+            self._start(fs, f, "\n\n".join(x for x in (comment, refused) if x))
             self._save(fs)
             return f
 
@@ -1178,6 +1223,7 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
             f.pop("queued", None)
             f.pop("api_wait", None)
             f["closed"] = self._closed()
+            self._drop_document(f)
             self._log(f, "cancelled", f["stage"])
             for e in f.get("qa", []):             # a question still being answered stops with its request
                 if e["status"] == "working":
@@ -1375,10 +1421,11 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
         return n
 
     # ---- internals ----
-    @staticmethod
-    def _need(f: dict, status: str) -> None:
+    def _need(self, f: dict, status: str) -> None:
         if f.get("held") and status == AWAITING:
             raise FeatureError("this part is waiting for the part it follows")
+        if status == AWAITING and self.verifying(f):
+            raise FeatureError(CHECKING)
         if f["status"] != status:
             raise FeatureError(f"current state «{f['status']}»; this action needs «{status}»")
 
@@ -1413,15 +1460,19 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
                 n += 1
             moved_q = d / f"questions.{stage}.v{n}.json"
             old_q.replace(moved_q)
+        put_back = self._put_aside(f)
         try:
-            w = self._spawn(f, stage, self._task(f, feedback), [str(d)], f"{_slug(f['title'])[:30].strip('-')}-{stage}",
+            w = self._spawn(f, stage, self._task(f, self._with_refusal(f, feedback)), [str(d)], f"{_slug(f['title'])[:30].strip('-')}-{stage}",
                             model=model)
         except Exception as e:
+            put_back()
             if moved_q:
                 moved_q.replace(old_q)
             if moved:
                 moved.replace(old)
             raise FeatureError(f"could not launch the worker: {e}") from e
+        if self._delivers(f):                           # it was told why; from now on the file is about its own tries
+            (d / REFUSAL).unlink(missing_ok=True)
         self._tag(w, f, stage)
         f.pop("queued", None)
         previous = f["worker_id"]
@@ -1624,6 +1675,8 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
                         q["down"] = list(skipped)
                         dirty = True
                     continue
+                if not self._can_launch(target):      # only an account kept for the user is left: it waits
+                    continue
                 if q.pop("down", None) is not None:   # a server of its chain answers again: now it only waits for a slot
                     dirty = True
                 if self._slot_taken(fs, f, target):
@@ -1678,11 +1731,15 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
             model, skipped = self._resolve_model(f, routed)
             if model is False:
                 raise RuntimeError(f"{', '.join(skipped)} unavailable and Anthropic is not a fallback: try again later")
+        step = None if phase == "qa" else self._step_by_phase(f, phase)
+        place = {}
+        if (step or {}).get("workdir") == "request":       # it starts there, and needs no other folder
+            extra_dirs, place = [], {"cwd": str(self._dir(f["id"]))}
         rules = self._launch_rules(f, phase, effort)
         if model and self._is_profile(model):              # what it may run depends on the step it is for
             rules = {**rules, "step": f"{f.get('kind', 'feature')}:{phase}"}
         try:
-            w = self._launch(f["project"], task, model or None, extra_dirs, label=label, **rules)
+            w = self._launch(f["project"], task, model or None, extra_dirs, label=label, **place, **rules)
         except SystemExit as e:           # a launcher must never end the server's thread: it is a failed launch like any other
             raise RuntimeError(str(e) or "the launcher exited") from e
         if phase != "qa":                     # the request's own worker (any start path) holds the profile's slot, or none
@@ -1757,4 +1814,4 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
         return prompt_refs.render(ref, self._lang(f), {
             "title": f["title"], "fid": f["id"], "project": f["project"], "desc": f["desc"], "dir": self._dir(f["id"]),
             "rev": f["rev"].get(f["stage"], 0), "feedback": feedback, "note_lang": self._note_lang, "has_vault": self._has_vault,
-            "part": bool(f.get("part")), "base": f.get("base", "")})
+            "part": bool(f.get("part")), "base": f.get("base", ""), "document": f.get("document"), "command": self._document_command()})

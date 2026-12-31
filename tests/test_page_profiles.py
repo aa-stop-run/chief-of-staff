@@ -174,6 +174,15 @@ def test_settings_are_asked_in_the_page_language(lang):
     assert got == [["/api/settings", {"X-Lang": lang, "X-Token": "tok"}]]
 
 
+@pytest.mark.parametrize("lang", ["en", "pt"])
+def test_the_state_is_asked_in_the_page_language(lang):
+    got = run(f"""let S=null,FH="",UI_V="",asked=[];const LANG={json.dumps(lang)},T="tok",ROUTE={{view:"today"}},render=()=>{{}},document={{}};
+      const fetch=async(u,o)=>{{asked.push([u,o.headers]);return {{ok:true,status:200,json:async()=>({{features:[],ui:"1"}})}}}};
+      {func("load")}
+      load().then(()=>console.log(JSON.stringify(asked)));""")
+    assert got == [["/api/state", {"X-Token": "tok", "X-Lang": lang}]]
+
+
 def test_the_draft_is_outside_what_settings_draws_again():
     assert "PF" not in func("renderSettings") and "renderProfiles()" in func("renderSettings") and 'id="setProfiles"' in func("renderSettings")
     assert re.search(r"^const PF=\{", SRC, re.M)

@@ -540,7 +540,7 @@ def test_settings_in_the_demo_connect_and_disconnect_without_touching_the_real_c
     real = Path.home() / ".claude" / "settings.json"
     before = real.read_bytes() if real.exists() else None
     status, snap = fresh.get("/api/settings")
-    assert status == 200 and snap["plan"] == {"resume_after_limit": True, "connection": "connected"}
+    assert status == 200 and snap["plan"] == {"resume_after_limit": True, "connection": "connected", "accounts": []}
     assert fresh.post("/api/settings/plan_disconnect")[1]["connection"] == "none"
     assert fresh.get("/api/settings")[1]["plan"]["connection"] == "none"
     assert fresh.post("/api/settings/resume_after_limit", {"on": False})[0] == 200

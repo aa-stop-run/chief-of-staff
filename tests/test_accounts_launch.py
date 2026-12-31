@@ -241,6 +241,19 @@ def test_trust_is_mirrored_only_when_given_in_the_first(env):
     assert trust.is_trusted(p["path"], theirs)
 
 
+def test_the_request_folder_is_trusted_on_the_second_account(env):
+    """A diagram's worker starts in its request's folder: only what was accepted in the first account passes to the second."""
+    fake, second, tmp_path, p = env
+    fake.logged_out.add("")
+    folder, theirs = tmp_path / "state" / "features" / "x-1", Path(second) / ".claude.json"
+    folder.mkdir(parents=True)
+    chief.launch_worker("Alfa", "draw", cwd=str(folder))
+    assert not trust.is_trusted(folder, theirs)
+    trust.grant(tmp_path / "state")
+    chief.launch_worker("Alfa", "draw", cwd=str(folder))
+    assert trust.is_trusted(folder, theirs) and not trust.is_trusted(p["path"], theirs)
+
+
 def test_mirror_covers_a_repository_and_grants_what_was_accepted(tmp_path):
     src, dst = tmp_path / "a.json", tmp_path / "b.json"
     repo = tmp_path / "repo"

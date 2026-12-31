@@ -145,7 +145,7 @@ def test_a_mode_chosen_by_hand_is_respected(profiles, mode):
 
 
 @pytest.mark.parametrize("allow", [(), ("Bash(git commit:*)",)])
-@pytest.mark.parametrize("step", ["ship:build", "ship:review", "release:review"])
+@pytest.mark.parametrize("step", ["ship:build", "ship:review", "release:review", "document:build"])
 def test_steps_with_their_own_commands_get_no_list(profiles, step, allow):
     """Publishing and promoting run only what they were given, even when `phase_tools` switched their rules off."""
     _, cmd, _ = chief.build_command(P, "task", None, "qwen", (), "x", allow=allow, step=step)

@@ -532,11 +532,13 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
 .pjsep{margin:18px 0 10px;font:600 11px var(--font-ui);letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
 .pjdgm{display:grid;gap:4px;padding:10px 0;border-top:1px solid var(--line)}.pjdgm:first-child{border-top:0;padding-top:0}
 .pjdgm b{font-weight:600;font-size:13px;overflow-wrap:anywhere}.pjdgm .pmute{overflow-wrap:anywhere}.pjdgm .acts{margin-top:6px}.pjdgm p{margin:0;font-size:12.5px;overflow-wrap:anywhere}
+.pjdgm .pjgo{justify-self:start}.dgmnew{margin-bottom:12px}.decide>.acts.own{padding:10px 14px 0}
 .pjdgm p.bad{color:var(--bad)}.pjdgm p.warn{color:var(--warn)}.pjdgmf{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-top:10px}
 .pjdgmf label{display:grid;gap:4px;font-size:12px;color:var(--mute);flex:1 1 150px;min-width:0}
 .pjdgmf input,.pjdgmf select{width:100%;min-width:0;box-sizing:border-box;padding:8px 10px;font:inherit;font-size:13px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:var(--rs)}
 #dgmD{width:100%;max-width:100%;height:100%;max-height:100%;margin:0;border:0;border-radius:0;overflow:hidden}
 #dgmD[open]{display:flex;flex-direction:column}#dgmD .shead{position:static;flex:none;gap:10px;margin:0;padding:8px 14px;border-bottom:1px solid var(--line)}
+#dgmNote{flex:none;margin:0;padding:6px 14px;font-size:12px;color:var(--mute)}#dgmNote[hidden]{display:none}
 #dgmD .shead h3{margin:0;min-width:0;overflow-wrap:anywhere}#dgmD iframe{flex:1;width:100%;min-height:0;border:0;background:#fff}
 .pjhist{margin-top:10px}.pjhist>summary{cursor:pointer;font-size:12px;color:var(--mute)}.pjhist>summary:hover{color:var(--ink)}.pjhist .pjws{margin-top:10px}
 .pjmiss{margin:40px 0;max-width:60ch}.pjmiss h1{margin:8px 0 6px;font:700 26px var(--font-display);letter-spacing:-.02em;overflow-wrap:anywhere}.pjmiss p{color:var(--mute)}
@@ -769,7 +771,16 @@ a.plink:active{color:var(--acc);filter:brightness(1.15)}
   <div class="shead"><h3 id="docTitle"></h3><button class="btn" id="docClose" type="button">Close</button></div>
   <p class="note" id="docNote" hidden>This document is long: only its beginning is shown.</p>
 </div><div class="md" id="docBody"></div></dialog>
-<dialog id="dgmD" aria-labelledby="dgmTitle"><div class="shead"><h3 id="dgmTitle"></h3><button class="btn" id="dgmClose" type="button">Close</button></div></dialog>
+<dialog id="dgmD" aria-labelledby="dgmTitle"><div class="shead"><h3 id="dgmTitle"></h3><button class="btn" id="dgmClose" type="button">Close</button></div><p id="dgmNote" hidden>Links inside the diagram do not open here</p></dialog>
+<dialog id="dgmNewD" aria-labelledby="dgmNewTitle"><form method="dialog" id="dgmForm">
+  <h3 id="dgmNewTitle">New diagram</h3>
+  <label>Type<select id="dgmKind"><option value="architecture">Architecture</option><option value="sequence">Sequence</option></select></label>
+  <label><span id="dgmSubjectL"></span><input id="dgmSubject" maxlength="120" autocomplete="off"></label>
+  <div id="dgmModel"></div>
+  <p class="note" id="dgmFrom"></p>
+  <p class="note" id="dgmReplaces" hidden>When it closes, it replaces the current one</p>
+  <div class="end"><button class="btn" type="button" id="dgmCancel">Cancel</button><button class="btn pri" id="dgmGo" type="submit">Draw the diagram</button></div>
+</form></dialog>
 <div id="toast" class="toast" popover="manual" hidden role="status"></div>
 <script>
 const T="__TOKEN__";
@@ -1059,6 +1070,8 @@ const PT = {
   "Disconnect":"Desligar",
   "Connect to Claude Code":"Ligar ao Claude Code",
   "Connecting adds a status line command to ~/.claude/settings.json (a backup is kept next to it). The Chief reads only the two percentages and when they reset; never credentials.":"Ligar acrescenta um comando de status line a ~/.claude/settings.json (fica uma cópia de segurança ao lado). O Chief lê só as duas percentagens e quando recomeçam; nunca credenciais.",
+  "How much of each account's week the workers may use":"Quanto da semana de cada conta os workers podem usar",
+  "From that percentage on, the workers leave the account and the rest of the week is kept for you. Empty: no limit. The numbers are read every 5 minutes, so choose a little less than what you must keep.":"A partir dessa percentagem, os workers saem da conta e o resto da semana fica reservado para ti. Vazio: sem limite. Os números são lidos de 5 em 5 minutos, por isso escolhe um pouco menos do que precisas mesmo de guardar.",
   "Restart a phase automatically once a usage limit has reset":"Reiniciar uma fase automaticamente quando o limite de utilização recomeçar",
   "A worker stopped by a limit is restarted after the limit resets (at most 3 times per request), unless Claude Code continues by itself.":"Um worker parado por um limite é reiniciado depois de o limite recomeçar (no máximo 3 vezes por pedido), a não ser que o Claude Code continue sozinho.",
   "Connected.":"Ligado.",
@@ -1122,6 +1135,7 @@ const PT = {
   "Continues by itself in {t}.":"Continua sozinho dentro de {t}.",
   "The Chief restarts the phase in {t}.":"O Chief reinicia a fase dentro de {t}.",
   "logged out: log in to use it":"sem sessão: faz login para a usar",
+  "kept for you from {n}% of the week, resets in {t}":"reservada para ti a partir de {n}% da semana, recomeça daqui a {t}",
   "at the limit, resets in {t}":"no limite, recomeça daqui a {t}",
   "no numbers yet":"ainda sem números",
   "in use":"em uso",
@@ -1705,6 +1719,23 @@ const PT = {
   "Discard changes":"Descartar alterações",
   "Vault check":"Verificação do vault",
   "Vault curation":"Curadoria do vault",
+  "Architecture":"Arquitetura","Sequence":"Sequência","Diagram":"Diagrama","New diagram":"Novo diagrama","New diagram…":"Novo diagrama…","Draw the diagram":"Desenhar o diagrama",
+  "Cited lines confirmed; the drawing was not checked":"Linhas citadas confirmadas; o desenho não foi conferido",
+  "Checking the diagram…":"A verificar o diagrama…","Links inside the diagram do not open here":"As ligações dentro do diagrama não abrem aqui",
+  "Open the new diagram":"Abrir o diagrama novo","Verify again":"Verificar outra vez","Follow it on Today":"Acompanhar em Hoje",
+  "Remove it? It cost tokens and cannot be recovered.":"Remover? Custou tokens e não se recupera.","Remove it? It can be generated again.":"Remover? Pode gerar-se de novo.","Document removed.":"Documento removido.",
+  "When it closes, it replaces the current one":"Quando fechar, substitui o atual","Default model: {m}, {s}":"Modelo por omissão: {m}, {s}","from Settings":"das Definições","from Claude Code":"do Claude Code",
+  "Subject (required)":"Assunto (obrigatório)","Subject (empty: the whole project)":"Assunto (vazio: o projeto todo)",
+  "From commit {c} of {b}; uncommitted changes are left out. A worker draws it and it spends from your plan.":"A partir do commit {c} de {b}; as alterações por comitar não entram. É desenhado por um worker e gasta do teu plano.",
+  "Diagram asked for: follow it on Today.":"Diagrama pedido: acompanha-o em Hoje.","Diagrams: {e}":"Diagramas: {e}","Code analysis: {e}":"Análise de código: {e}",
+  "The diagram passed the check. Open it, answer the questions if there are any, and approve to keep it.":"O diagrama passou na verificação. Abre-o, responde às perguntas se houver, e aprova para o guardar.",
+  "The diagram was refused: {e}. Say what to change, or cancel.":"O diagrama foi recusado: {e}. Diz o que mudar, ou cancela.",
+  "The diagram could not be checked: {e}. Verifying again spends no tokens.":"Não foi possível verificar o diagrama: {e}. Verificar outra vez não gasta tokens.",
+  "The worker asks you something before it delivers a diagram: answer below.":"O worker pergunta-te uma coisa antes de entregar um diagrama: responde em baixo.",
+  "The last try was refused: {e}":"A última tentativa foi recusada: {e}","The diagram is on the project's page.":"O diagrama está na página do projeto.",
+  "Approve and keep":"Aprovar e guardar","The check starts again.":"A verificação recomeça.","the diagram":"o diagrama",
+  "diagram verified":"diagrama verificado","diagram refused":"diagrama recusado","diagram fixes":"diagrama devolvido ao worker","diagram check failed":"verificação do diagrama falhou",
+  "diagram kept":"diagrama guardado","diagram launch failed":"lançamento do diagrama falhou",
   "Diagrams and analysis":"Diagramas e análise","Code analysis":"Análise de código","made by the Chief, kept outside the repo":"feito pelo Chief, guardado fora do repo",
   "Cited files unchanged · {n} commit(s) since":"Ficheiros citados sem alterações · {n} commit(s) desde então",
   "{n} cited file(s) changed · {m} commit(s) since":"{n} ficheiro(s) citado(s) mudaram · {m} commit(s) desde então",
@@ -1966,19 +1997,27 @@ function installWords(l){
 const DGM_LANGS={py:"Python",ts:"TypeScript/JavaScript",java:"Java",kotlin:"Kotlin"};
 function dgmView(b,t){
   if(!b)return null;
-  t=t||_rt;const off=b.reason||"",name=x=>[DGM_LANGS[x.lang]||x.lang,x.folder].filter(Boolean).join(" · ");
+  t=t||_rt;const off=b.reason||"",offDiagram=b.diagram_reason||"",making=b.diagrams||[],name=x=>[DGM_LANGS[x.lang]||x.lang,x.folder].filter(Boolean).join(" · ");
   const fresh=f=>f.state==="same"?{cls:"",text:t("Cited files unchanged · {n} commit(s) since",{n:f.passed})}
     :f.state==="changed"?{cls:"warn",text:t("{n} cited file(s) changed · {m} commit(s) since",{n:f.changed,m:f.passed})}
     :{cls:"warn",text:t("Cannot be compared: the commit no longer exists in this repo",{})};
   const ran=r=>r.state==="waiting"?{cls:"",text:t("Waiting its turn",{})}:r.state==="running"?{cls:"",text:t("Being made…",{})}
     :r.state==="cancelled"?{cls:"",text:t("Cancelled",{})}:r.state==="interrupted"?{cls:"bad",text:r.reason||""}
     :{cls:"bad",text:t("Failed: {e}",{e:r.reason||""})};
+  const drawn=x=>[t(x.kind==="sequence"?"Sequence":"Architecture",{}),x.subject].filter(Boolean).join(" · "),same=(x,y)=>x.kind===y.kind&&(x.subject||"").toLowerCase()===(y.subject||"").toLowerCase();
+  const step=m=>m.verifying?{cls:"",text:t("Checking the diagram…",{})}:m.status==="working"?{cls:"",text:t("Being made…",{})}:m.status==="awaiting"?{cls:"warn",text:t("To decide",{})}:{cls:"bad",text:t("Failed",{})};
   const rows=(b.rows||[]).map(r=>{
+    if(r.kind!=="analysis"){
+      const busy=making.some(m=>same(m,r));
+      return {...r,drawn:true,title:drawn(r),words:[fresh(r.fresh||{}),{cls:"",text:t("Cited lines confirmed; the drawing was not checked",{})}],canOpen:true,canAgain:!busy&&!offDiagram,canCancel:false,canRemove:!busy};
+    }
     const has=!!r.commit,live=!!r.run&&["waiting","running"].includes(r.run.state);
-    return {...r,title:t("Code analysis",{})+" · "+name(r),words:[...(has?[fresh(r.fresh||{})]:[]),...(has&&r.unlinked?[{cls:"warn",text:t("No import was linked to a file of the project: the dependencies may be missing. Try «Another language or folder»",{})}]:[]),...(r.run?[ran(r.run)]:[])],canOpen:has,canAgain:!live&&!off,canCancel:live};
+    return {...r,title:t("Code analysis",{})+" · "+name(r),words:[...(has?[fresh(r.fresh||{})]:[]),...(has&&r.unlinked?[{cls:"warn",text:t("No import was linked to a file of the project: the dependencies may be missing. Try «Another language or folder»",{})}]:[]),...(r.run?[ran(r.run)]:[]),...(has?[{cls:"",text:t("Contains excerpts of the code: do not share it outside the team",{})}]:[])],canOpen:has,canAgain:!live&&!off,canCancel:live,canRemove:!live};
   });
-  return {off,rows,proposals:(b.proposals||[]).map(p=>({...p,title:t("Code analysis",{})+" · "+name(p)}))};
+  return {off,offDiagram,rows,making:making.map(m=>({...m,title:drawn(m),words:[step(m)]})),proposals:(b.proposals||[]).map(p=>({...p,title:t("Code analysis",{})+" · "+name(p)}))};
 }
+// what the window sends: the model only when the user changed it
+const dgmAsk=(kind,subject,model)=>({action:"request",type:kind,subject:subject.trim(),...(model?{phase_models:{build:model}}:{})});
 // </routes>
 // <pipelines>
 // the Pipelines page: pure helpers. Editing never mutates: every helper returns a new definition and the page keeps that one.
@@ -2415,7 +2454,7 @@ const diffText=(d,t)=>t("{f} file(s), +{a} −{r}",{f:d.files,a:d.insertions,r:d
 // (not when another account is free: the phase would go on there)
 const accountFree=a=>!a.logged_out&&a.blocked_in_s==null;
 // what is said of a Claude account besides its percentages ("" when they say it all)
-const accountWords=(a,t,dur)=>a.logged_out?t("logged out: log in to use it"):a.blocked_in_s!=null?t("at the limit, resets in {t}",{t:dur(a.blocked_in_s)}):a.connected?"":t("no numbers yet");
+const accountWords=(a,t,dur)=>a.logged_out?t("logged out: log in to use it"):a.reserved?t("kept for you from {n}% of the week, resets in {t}",{n:a.max_week,t:dur(a.blocked_in_s)}):a.blocked_in_s!=null?t("at the limit, resets in {t}",{t:dur(a.blocked_in_s)}):a.connected?"":t("no numbers yet");
 // the command that opens a worker's session: on an account with its own folder a plain «claude attach» does not find it
 const attachCmd=(id,by)=>(by&&by[id])||"claude attach "+id;
 const planNearlyUsed=p=>{if(p&&(p.accounts||[]).some(a=>!a.active&&accountFree(a)))return false;const w=p&&p.connected&&p.windows&&p.windows.five_hour;return !!(w&&!w.expired&&w.percent>=90);};
@@ -2424,7 +2463,7 @@ const followUp=(f,t)=>({project:f.project,kind:["fix","maintenance"].includes(f.
   desc:t("Follows the request “{title}” ({id}).",{title:f.title,id:f.id})+"\n\n",parent:f.id});
 // may this request still change kind? only on its first phase, waiting or failed, and never a publish or a release
 const canChangeKind=(f,stages)=>{const k=stages[f.kind]?f.kind:"feature";
-  return !f.pipeline_name&&!["ship","release"].includes(k)&&f.stage===stages[k][0]&&["awaiting","failed"].includes(f.status);};
+  return !f.pipeline_name&&!["ship","release","document"].includes(k)&&f.stage===stages[k][0]&&["awaiting","failed"].includes(f.status);};
 // «Split: N parts» under a plan that declares a split; warn when the block could not be read
 const splitLabel=(f,t)=>{const p=f&&f.stage==="plan"?f.plan_split:null;if(!p)return null;
   if(p.errors>0)return {text:t("The split block could not be read: fix it or ask for changes"),warn:true};
@@ -2450,7 +2489,7 @@ const heldLine=(f,t)=>{if(!f||!f.held)return null;
 const waits=f=>(f.status==="awaiting"&&!f.held)||(!!f.landing&&!f.testing);
 const decides=f=>waits(f)||f.status==="failed";
 // a fanned-out request is closed by design: it leads to its parts, not to a follow-up
-const canFollowUp=f=>!f.split&&f.status==="done";
+const canFollowUp=f=>!f.split&&f.kind!=="document"&&f.status==="done";
 // can this browser show a page notification? Chrome on Android has `Notification` but its constructor throws without a service worker;
 // once permission is granted a probe would show a real notification, so it is trusted then (a later failure switches it off)
 // it never builds a notification here (an old Firefox asked for permission from the constructor): the probe runs on the user's tap
@@ -2734,15 +2773,17 @@ function pjDocs(docs){
 }
 function pjDiagrams(b){
   const v=dgmView(b,tt);if(!v)return "";
-  const dis=v.off?" disabled":"",btn=(act,label,data,cls)=>`<button class="btn${cls||""}" type="button" data-dgmact="${act}"${data}>${esc(label)}</button>`;
+  const dis=v.off?" disabled":"",disD=v.offDiagram?" disabled":"",btn=(act,label,data,cls)=>`<button class="btn${cls||""}" type="button" data-dgmact="${act}"${data}>${esc(label)}</button>`;
   const what=x=>` data-lang="${esc(x.lang)}" data-folder="${esc(x.folder)}"`,id=r=>` data-id="${esc(r.id)}"`;
   const rows=v.rows.map(r=>{
-    const meta=r.canOpen?[r.branch,r.commit.slice(0,7),agoS(Date.now()/1000-r.at),r.cost?fmtMoney(r.cost):tt("free")]:[];
+    const meta=r.canOpen?[r.branch,r.commit.slice(0,7),agoS(Date.now()/1000-r.at),r.drawn?(r.cost?fmtMoney(r.cost)+(r.unpriced?"+":""):r.unpriced?tt("no price"):""):r.cost?fmtMoney(r.cost):tt("free")]:[];
     const gone=r.removed||[];
     return `<li class="pjdgm"><b>${esc(r.title)}</b>${meta.length?`<span class="pmute">${esc(meta.filter(Boolean).join(" · "))}</span>`:""}${r.words.map(w=>`<p class="${w.cls}">${esc(w.text)}</p>`).join("")}
       ${gone.length?`<details class="pjhist" data-pjopen="dgm-${esc(r.id)}"${PJ.open["dgm-"+r.id]?" open":""}><summary>${esc(tt("Files left out because of their name, and links ({n})",{n:gone.length}))}</summary><ul class="pjws">${gone.map(n=>`<li class="path">${esc(n)}</li>`).join("")}</ul></details>`:""}
-      <div class="acts">${r.canOpen?btn("open",tt("Open@document"),id(r)+` data-title="${esc(r.title)}"`," pri"):""}${r.canCancel?btn("cancel",tt("Cancel"),id(r)):btn("generate",tt("Generate again"),what(r)+dis)}</div></li>`;
+      <div class="acts">${r.canOpen?btn("open",tt("Open@document"),id(r)+` data-title="${esc(r.title)}"`," pri"):""}${r.canCancel?btn("cancel",tt("Cancel"),id(r)):r.drawn?btn("again",tt("Generate again"),id(r)+(r.canAgain?"":" disabled")):btn("generate",tt("Generate again"),what(r)+dis)}${r.canRemove?btn("remove",tt("Remove"),id(r)," ghost"):""}</div></li>`;
   }).join("");
+  const today=`#q=${encodeURIComponent(((PJ.data||{}).header||{}).name||"")}`;
+  const making=v.making.map(m=>`<li class="pjdgm"><b>${esc(m.title)}</b>${m.words.map(w=>`<p class="${w.cls}">${esc(w.text)}</p>`).join("")}<a class="pjgo" href="${today}">${esc(tt(m.status==="awaiting"?"Decide on Today":"Follow it on Today"))} →</a></li>`).join("");
   const props=v.proposals.map(p=>`<li class="pjdgm"><b>${esc(p.title)}</b><span class="pmute">${esc(tt("{n} code files",{n:p.files}))}</span><div class="acts">${btn("generate",tt("Generate"),what(p)+dis)}</div></li>`).join("");
   const d=PJ.dgm||{},langs=b.langs||[];
   const form=v.off?(rows||props?"":`<div class="acts">${btn("generate",tt("Generate"),' data-lang="" data-folder="" disabled')}</div>`)
@@ -2750,8 +2791,9 @@ function pjDiagrams(b){
       <label>${esc(tt("Language@code"))}<select id="dgmLang">${langs.map(l=>`<option value="${esc(l)}"${l===d.lang?" selected":""}>${esc(DGM_LANGS[l]||l)}</option>`).join("")}</select></label>
       <label>${esc(tt("Folder (empty: the whole repo)"))}<input id="dgmFolder" value="${esc(d.folder||"")}" maxlength="500" autocomplete="off" spellcheck="false"></label>
       ${btn("other",tt("Generate"),"")}</div></details>`;
-  const notes=[v.off?"":tt("Made from the last commit of {b}; uncommitted changes are left out",{b:b.branch||"HEAD"}),tt("Contains excerpts of the code: do not share it outside the team")];
-  return pjBlock("diagrams",tt("Diagrams and analysis"),`${v.off?`<p class="pjnote pjerr">${esc(v.off)}</p>`:""}${rows||props?`<ul class="pjws">${rows}${props}</ul>`:""}${form}${notes.filter(Boolean).map(n=>`<p class="pjnote">${esc(n)}</p>`).join("")}`,
+  const notes=[v.off?"":tt("Made from the last commit of {b}; uncommitted changes are left out",{b:b.branch||"HEAD"})];
+  const why=v.off&&v.off===v.offDiagram?[v.off]:[v.off,v.offDiagram&&tt("Diagrams: {e}",{e:v.offDiagram})].filter(Boolean);
+  return pjBlock("diagrams",tt("Diagrams and analysis"),`${why.map(x=>`<p class="pjnote pjerr">${esc(x)}</p>`).join("")}<div class="acts dgmnew">${btn("new",tt("New diagram…"),disD)}</div>${making||rows||props?`<ul class="pjws">${making}${rows}${props}</ul>`:""}${form}${notes.filter(Boolean).map(n=>`<p class="pjnote">${esc(n)}</p>`).join("")}`,
     tt("made by the Chief, kept outside the repo"),"",v.rows.filter(r=>r.canOpen).length||"");
 }
 function pjTools(t){
@@ -2967,7 +3009,15 @@ async function diagramAction(b){
   if(!name)return;
   b.disabled=true;
   try{
-    if(act==="open")return await openDiagram(name,id,b.dataset.title);
+    if(act==="open")return await openDiagram(name,{action:"open",id},b.dataset.title);
+    if(act==="new"||act==="again")return await openDiagramForm((PJ.data.diagrams.rows||[]).find(r=>act==="again"&&r.id===id));
+    if(act==="remove"){
+      const row=(PJ.data.diagrams.rows||[]).find(r=>r.id===id)||{};
+      if(!armed(b,row.kind==="analysis"?tt("Remove it? It can be generated again."):tt("Remove it? It cost tokens and cannot be recovered.")))return;
+      const got=await api("/api/project/document",{name,action:"remove",id});
+      if(PJ.data&&PJ.data.header.name===name){PJ.data.diagrams=got.diagrams;paintProject();}
+      return toast(tt("Document removed."));
+    }
     const ask=act==="other"?{lang:$("dgmLang").value,folder:$("dgmFolder").value.trim().replace(/^\.\/|\/+$/g,"")}:{lang,folder};
     const r=await api("/api/project/document",act==="cancel"?{name,action:"cancel",id}:{name,action:"generate",...ask});
     if(PJ.data&&PJ.data.header.name===name){PJ.data.diagrams=r.diagrams;if(act==="other"){PJ.dgm={};PJ.open.dgm=false;}paintProject();}
@@ -2976,15 +3026,48 @@ async function diagramAction(b){
   finally{if(b.isConnected)b.disabled=false;}
 }
 // the page holds the repo's text and runs its own scripts: it only ever lives in this sandboxed frame, opened by a ticket and never by the token
-async function openDiagram(name,id,title){
-  const r=await api("/api/project/document",{name,action:"open",id}),f=document.createElement("iframe");
+async function openDiagram(name,ask,title){
+  const analysis=((PJ.data&&PJ.data.diagrams&&PJ.data.diagrams.rows)||[]).some(r=>r.id===ask.id&&r.kind==="analysis");
+  const r=await api("/api/project/document",{name,...ask}),f=document.createElement("iframe");
   closeDiagram();
   for(const [k,v] of [["sandbox","allow-scripts"],["referrerpolicy","no-referrer"],["title",title],["src",r.url]])f.setAttribute(k,v);
-  $("dgmTitle").textContent=title;$("dgmD").append(f);$("dgmD").showModal();
+  $("dgmNote").hidden=analysis;$("dgmTitle").textContent=title;$("dgmD").append(f);$("dgmD").showModal();
 }
 const closeDiagram=()=>{const f=$("dgmD").querySelector("iframe");if(f)f.remove();};
 $("dgmClose").addEventListener("click",()=>$("dgmD").close());
 $("dgmD").addEventListener("close",closeDiagram);       // the button or Esc
+// «New diagram…» and «Generate again» of a diagram: the window says from which commit, with which model and where that model comes from
+const DGM_SRC={config:"from Settings",claude:"from Claude Code"};
+const dgmModelRow=(phases,models)=>phaseModelRows((phases||[]).map(p=>({...p,label:"Model"})),models,"",null,DGM_SRC)
+  +(phases||[]).map(p=>`<p class="note">${esc(tt("Default model: {m}, {s}",{m:p.model||"Claude Code",s:tt(DGM_SRC[p.source]||p.source)}))}</p>`).join("");
+let dgmSeq=0;
+async function openDiagramForm(row){
+  const seq=++dgmSeq,b=PJ.data.diagrams;
+  $("dgmForm").dataset.name=PJ.data.header.name;$("dgmKind").value=row?row.kind:"architecture";$("dgmSubject").value=row?row.subject:"";
+  $("dgmFrom").textContent=tt("From commit {c} of {b}; uncommitted changes are left out. A worker draws it and it spends from your plan.",{c:(b.commit||"").slice(0,7),b:b.branch||"HEAD"});
+  $("dgmModel").innerHTML="";dgmSync();$("dgmNewD").showModal();$("dgmSubject").focus();
+  const r=await getJson("/api/phase-models?kind=document");
+  if(r&&r.ok&&seq===dgmSeq)$("dgmModel").innerHTML=dgmModelRow(r.data.phases,r.data.models);
+}
+function dgmSync(){
+  const kind=$("dgmKind").value,subject=$("dgmSubject").value.trim().toLowerCase(),rows=(PJ.data&&PJ.data.diagrams&&PJ.data.diagrams.rows)||[];
+  $("dgmSubject").required=$("dgmKind").value==="sequence";
+  $("dgmSubjectL").textContent=kind==="sequence"?tt("Subject (required)"):tt("Subject (empty: the whole project)");
+  $("dgmReplaces").hidden=!rows.some(r=>r.kind===kind&&(r.subject||"").toLowerCase()===subject);
+}
+$("dgmForm").addEventListener("input",dgmSync);
+$("dgmCancel").addEventListener("click",()=>$("dgmNewD").close());
+$("dgmForm").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const name=e.target.dataset.name,go=$("dgmGo"),pick=$("dgmModel").querySelector("select");go.disabled=true;
+  try{
+    const r=await api("/api/project/document",{name,...dgmAsk($("dgmKind").value,$("dgmSubject").value,pick?pick.value:"")});
+    $("dgmNewD").close();
+    if(PJ.data&&PJ.data.header.name===name){PJ.data.diagrams=r.diagrams;paintProject();}
+    toast(tt("Diagram asked for: follow it on Today."));
+  }catch(err){toast(err.message,true);}
+  finally{go.disabled=false;}
+});
 // what is being typed is part of the drawn page, so the 8 s poll neither loses it nor takes the focus away
 $("projectView").addEventListener("input",e=>{
   if(e.target.id!=="dgmLang"&&e.target.id!=="dgmFolder")return;
@@ -3300,9 +3383,9 @@ const pausedNote=f=>f.paused?`<p class="fdesc">⏸ ${tt("Paused by a usage limit
 const apiWaitNote=x=>x.api_wait?`<p class="fdesc">⏳ ${tt("Stopped by an API error: {e}. It restarts by itself (try {n} of {t}, {m} min after the error).",{e:esc(String(x.api_wait.text).replace(/\.+$/,"")),n:x.api_wait.n,t:x.api_wait.of,m:Math.round(x.api_wait.wait_s/60)})}</p>`:"";
 const costChip=f=>f.cost&&f.cost.workers&&(f.cost.cost_usd>0||f.cost.unpriced)?`<span class="fcost" title="${esc(costTip(f.cost,tt))}">≈ ${esc(fmtMoney(f.cost.cost_usd))}${f.cost.unpriced?"+":""}</span>`:"";
 const STG=[["concept",tt("Concept")],["spec",tt("Spec")],["plan",tt("Plan")],["build",tt("Implementation")],["review",tt("Review")]];
-const KIND_LABEL={feature:tt("Feature"),fix:tt("Bug fix"),analysis:tt("Analysis"),maintenance:tt("Maintenance"),ship:tt("Publish"),release:tt("Release")};
-const KIND_STG={feature:["concept","spec","plan","build","review"],fix:["spec","plan","build","review"],maintenance:["concept","plan","build","review"],analysis:["build","review"],ship:["build","review"],release:["plan","build","review"]};
-const KIND_NAME={fix:{spec:tt("Diagnosis"),build:tt("Fix@noun")},analysis:{build:tt("Analysis"),review:tt("Verification")},ship:{build:tt("Prepare commit"),review:tt("Publish")},release:{plan:tt("Release plan"),build:tt("Regression"),review:tt("Promotion")}};
+const KIND_LABEL={feature:tt("Feature"),fix:tt("Bug fix"),analysis:tt("Analysis"),maintenance:tt("Maintenance"),ship:tt("Publish"),release:tt("Release"),document:tt("Diagram")};
+const KIND_STG={document:["build"],feature:["concept","spec","plan","build","review"],fix:["spec","plan","build","review"],maintenance:["concept","plan","build","review"],analysis:["build","review"],ship:["build","review"],release:["plan","build","review"]};
+const KIND_NAME={document:{build:tt("Diagram")},fix:{spec:tt("Diagnosis"),build:tt("Fix@noun")},analysis:{build:tt("Analysis"),review:tt("Verification")},ship:{build:tt("Prepare commit"),review:tt("Publish")},release:{plan:tt("Release plan"),build:tt("Regression"),review:tt("Promotion")}};
 const stageIds=f=>f.stages&&f.stages.length?f.stages:(KIND_STG[f.kind]||KIND_STG.feature);       // a request on your own pipeline brings its phases
 const stg=f=>{const k=KIND_STG[f.kind]?f.kind:"feature";return stageIds(f).map(id=>[id,(KIND_NAME[k]||{})[id]||STG.find(x=>x[0]===id)[1]]);};
 const ST_LABEL={working:tt("Working"),awaiting:tt("To decide"),failed:tt("Failed"),done:tt("Done@status"),cancelled:tt("Cancelled")};
@@ -3345,7 +3428,24 @@ function apiErrorLine(f,l,w,logs){
     ?tt("It was not repeated: part of it may already have run. Check what was done before “Try again”, which closes that session, also when it has work in the background.")
     :tt("Check {logs} or try again.",{logs}));
 }
+// the card of a diagram's request. What the server's check said counts only for the worker that is on the card now
+const docState=f=>f.doc&&f.doc.worker===f.worker_id?f.doc.state:"";
+function documentLine(f){
+  const e=esc((f.doc||{}).reason||"");
+  if(f.verifying)return tt("Checking the diagram…");
+  if(f.status==="done")return tt("The diagram is on the project's page.");
+  if(f.status!=="awaiting")return "";
+  return {passed:tt("The diagram passed the check. Open it, answer the questions if there are any, and approve to keep it."),
+    refused:tt("The diagram was refused: {e}. Say what to change, or cancel.",{e}),error:tt("The diagram could not be checked: {e}. Verifying again spends no tokens.",{e})}[docState(f)]
+    ||tt("The worker asks you something before it delivers a diagram: answer below.");
+}
+function documentActions(f,id,revise){
+  const st=docState(f),btn=(act,cls,label)=>`<button class="btn${cls}" data-act="${act}" data-id="${id}" type="button">${label}</button>`;
+  return {before:(st==="passed"?btn("dgmnew","",tt("Open the new diagram")):"")+(st==="error"?btn("verify-again"," pri",tt("Verify again")):""),
+    foot:btn("cancel"," ghost",tt("Cancel request"))+revise+(st==="passed"?btn("approve"," pri",tt("Approve and keep")):"")};
+}
 function statusLine(f){
+  if(f.kind==="document"&&documentLine(f))return `<p class="fline">${documentLine(f)}</p>`;
   const l=stg(f).find(s=>s[0]===f.stage)[1];
   const w=f.worker_id?` · ${cp(attachCmd(f.worker_id,attachMap()))}${f.worker_state?` <span class="chip ${["working","running"].includes(f.worker_state)?"ok":"warn"}">${esc(f.worker_state)}</span>`:""}${accountChip(f)}`:"";
   const what={concept:tt("the concept"),spec:tt("the spec"),plan:tt("the plan"),build:tt("the report"),review:tt("the review")}[f.stage];
@@ -3383,7 +3483,7 @@ function statusLine(f){
   }
   const m={working:f.api_wait?tt("{l}: waiting to restart after an API error{w}",{l,w}):shipLine&&f.status==="working"?shipLine:working,
     awaiting:shipLine&&f.status==="awaiting"?shipLine:`${awaiting} ${attach}`,
-    failed:apiErrorLine(f,l,w,logs)||tt("{l}: the worker finished without writing the result{w}. Check {logs} or try again.",{l,w,logs})+lastWords(f),
+    failed:apiErrorLine(f,l,w,logs)||tt("{l}: the worker finished without writing the result{w}. Check {logs} or try again.",{l,w,logs})+(f.refusal?" "+tt("The last try was refused: {e}",{e:esc(f.refusal)}):"")+lastWords(f),
     done:f.kind==="release"?tt("Done. See the regression report and the promotion result above."):f.kind==="ship"?tt("Done. See the report and the publication result above."):f.kind==="analysis"?(S.vault?tt("Analysis done. The report was archived in the project and in the vault."):tt("Analysis done. The report was archived in the project.")):(()=>{const ex=parseExecution(f.artifacts.build);
       return ex==="done"?f.landing?tt("Accepted. What is left to do is below."):tt("Done. The branch {br} is in the repo; the merge and the push are yours.",{br:`<b class="path">feat/${esc(f.id)}</b>`})
         :tt("Done in the pipeline, but <b>the report does not confirm verified execution</b> ({ex}): check the report before calling it finished.",{ex:EXEC[ex][0].toLowerCase()});})(),
@@ -3727,7 +3827,7 @@ function shipAuth(f){
 }
 function execBanner(f){
   if(f.kind==="ship"){const [t,c,d]=EXEC[parseExecution(f.artifacts.build)];return `<div class="verdict ${c}"><strong>${tt("Execution: {t}",{t})}</strong><span>${d}</span></div>`;}
-  if(f.stage!=="build"||f.kind==="analysis")return "";
+  if(f.stage!=="build"||["analysis","document"].includes(f.kind))return "";
   const [t,c,d]=EXEC[parseExecution(f.artifacts.build)],[tl,tc,td]=TESTS[parseTests(f.artifacts.build)];
   return `<div class="verdict ${c}"><strong>${tt("Execution: {t}",{t})}</strong><span>${d}</span></div>
     <div class="verdict ${tc}"><strong>${tt("Tests: {t}",{t:tl})}</strong><span>${td}${testNumbers(f.artifacts.build)?" · "+esc(testNumbers(f.artifacts.build)):""}</span></div>`;
@@ -3822,18 +3922,21 @@ function actions(f){
     const label={form:tt("General note (optional)"),none:tt("Do you want to change anything? (optional)"),unparsed:tt("Your answer to the spec's questions")}[qst];
     const hold=esc({form:tt("Anything you want to add beyond the answers…"),none:tt("If you want to change something in the spec, say so here and the worker rewrites it. If it is fine, approve."),
       unparsed:tt("Write your answer to the spec's open questions here…")}[qst]);
+    const revise=`<button class="btn" data-act="revise" data-id="${id}" type="button"${st.any||planFixCount(f)?"":" disabled"}>${planFixCount(f)?tt(f.stage==="concept"?"Fix {n} concept finding{s}":"Fix {n} plan finding{s}",{n:planFixCount(f),s:planFixCount(f)===1?"":"s"}):qst==="form"?tt("Send answers"):tt("Ask for changes")}</button>`;
+    const own=f.kind==="document"?documentActions(f,id,revise):null;
     return `<div class="decide"><div class="dtop"><span class="dtitle">${tt("Your decision")}</span>
       ${qst==="form"?`<span class="dprog" data-prog="${id}">${tt("{n}/{total} answered",{n:st.n,total:st.total})}</span>`:qst==="none"?`<span class="dprog ok">${tt("✓ no open questions")}</span>`:""}</div>
       ${execBanner(f)}
+      ${own&&own.before?`<div class="acts own">${own.before}</div>`:""}
       ${f.kind==="ship"&&f.stage==="build"?shipAuth(f):""}
       ${CHECKED[f.stage]?planCheckHtml(f,id):""}
       ${u.qs.length?`<div class="qs">${questionsHtml(f.id,u.qs)}</div>`:""}
       <label class="dhead" for="c-${id}">${label}</label>
       <textarea id="c-${id}" data-comment="${id}" maxlength="2000" rows="2" placeholder="${hold}">${esc(u.comment)}</textarea>
       <div class="dfoot"><span class="dhint">${tt("Ctrl+Enter sends the answers")}</span>
-        <button class="btn ghost" data-act="cancel" data-id="${id}" type="button">${tt("Cancel request")}</button>
-        <button class="btn" data-act="revise" data-id="${id}" type="button"${st.any||planFixCount(f)?"":" disabled"}>${planFixCount(f)?tt(f.stage==="concept"?"Fix {n} concept finding{s}":"Fix {n} plan finding{s}",{n:planFixCount(f),s:planFixCount(f)===1?"":"s"}):qst==="form"?tt("Send answers"):tt("Ask for changes")}</button>
-        <button class="btn pri" data-act="approve" data-id="${id}" type="button">${go}</button></div></div>`;
+        ${own?own.foot:`<button class="btn ghost" data-act="cancel" data-id="${id}" type="button">${tt("Cancel request")}</button>
+        ${revise}
+        <button class="btn pri" data-act="approve" data-id="${id}" type="button">${go}</button>`}</div></div>`;
   }
   if(f.status==="failed")return `<div class="acts"><button class="btn pri" data-act="retry" data-id="${id}" type="button">${tt("Try again")}</button>
     <button class="btn ghost" data-act="cancel" data-id="${id}" type="button">${tt("Cancel")}</button></div>`;
@@ -3844,11 +3947,12 @@ function threadHtml(f){
   // the current phase's conversation: what the user sent and what the worker answered
   const rounds=f.history.filter(h=>h.stage===f.stage&&h.event==="changes requested");
   if(!rounds.length||!["working","awaiting"].includes(f.status))return "";
+  if(f.verifying)return "";
   const hm=a=>esc(ago(a,Date.now(),tt));
   const you=rounds.map((h,i)=>`<div class="msg you"><div class="who">${tt("You")} · ${hm(h.at)}${rounds.length>1?` · ${tt("Round {n}",{n:i+1})}`:""}</div><div class="md sm">${md(h.note)}</div></div>`).join("");
   let bot;
   if(f.status==="working"){
-    const what={spec:tt("the spec"),plan:tt("the plan"),build:tt("the report")}[f.stage];
+    const what=f.kind==="document"?tt("the diagram"):{spec:tt("the spec"),plan:tt("the plan"),build:tt("the report")}[f.stage];
     bot=`<div class="msg bot"><div class="who">Worker</div><p>${tt("Reading your answers and rewriting {what}…",{what})}</p></div>`;
   }else{
     const src=f.artifacts[f.stage]||"",{qs,status:st}=questionsFor(f);
@@ -3866,6 +3970,7 @@ function threadHtml(f){
 }
 function qaHtml(f){
   // «Ask the worker»: questions about the request's conclusions, answered by a read-only worker; the request never changes
+  if(f.verifying)return "";
   const id=esc(f.id),u=fui(f.id),qa=f.qa||[],busy=qa.some(e=>e.status==="working");
   const hm=a=>esc(ago(a,Date.now(),tt));
   const thread=qa.map(e=>{
@@ -4208,6 +4313,10 @@ async function featClick(e){
       else ui.vplan=(await api("/api/project/verify",{name})).plan;
     }catch(err){delete ui.vplan;toast(err.message,true);}
     featHtml="";await load();return;}
+  if(act==="dgmnew"){
+    const src=(S.features||[]).find(x=>x.id===id);if(!src)return;
+    try{await openDiagram(src.project,{action:"open_new",request:id},src.title);}catch(err){toast(tt("Could not open the document: {e}",{e:err.message}),true);}
+    return;}
   if(act==="followup"){const src=(S.features||[]).find(x=>x.id===id);if(src)openNewRequest(followUp(src,tt));return;}
   if(act==="cancel"&&!armed(b,tt("Cancel this feature? The running worker will be stopped (its conversation is kept).")))return;
   const body={};
@@ -4241,7 +4350,7 @@ async function featClick(e){
     if(act==="fix"){u.comment="";u.qa={};u.fx={};}
     if(act==="ask"){u.ask="";u.askOpen=true;}
     if(act==="models"){u.pmOpen=false;delete u.pm;}
-    toast(tt({models:"Models saved: they apply from the next launch of each phase.",fix:((S.features||[]).find(x=>x.id===id)||{}).kind==="analysis"?"Corrections sent to the analysis worker.":"Fixes sent to the implementation worker.",approve:"Approved: next worker launched.",revise:"Changes sent to the worker.",rerun:"Regression launched again.",retry:"Worker relaunched.",cancel:"Cancelled.",ask:"Question sent: the answer appears here.",cleanup:"Cleaned up.","junction-cancel":"Junction test cancelled.","land-skip":"Finished."}[b.dataset.then?"":act]||"Accepted: check the integration plan."));
+    toast(tt({models:"Models saved: they apply from the next launch of each phase.",fix:((S.features||[]).find(x=>x.id===id)||{}).kind==="analysis"?"Corrections sent to the analysis worker.":"Fixes sent to the implementation worker.",approve:"Approved: next worker launched.",revise:"Changes sent to the worker.",rerun:"Regression launched again.",retry:"Worker relaunched.",cancel:"Cancelled.",ask:"Question sent: the answer appears here.",cleanup:"Cleaned up.","junction-cancel":"Junction test cancelled.","land-skip":"Finished.","verify-again":"The check starts again."}[b.dataset.then?"":act]||"Accepted: check the integration plan."));
     if(b.dataset.then==="integrate")takePlan(u,(await api(`/api/features/${encodeURIComponent(id)}/integrate`,{})).plan);
   }catch(err){toast(err.message,true);}
   featHtml="";doneHtml="";await load();
@@ -4334,8 +4443,11 @@ function planSet(pl){
     :c==="unreadable"?"":`<button class="btn" data-sact="plan-on" type="button">${tt("Connect to Claude Code")}</button>`;
   return `${st}<p class="m">${tt("Connecting adds a status line command to ~/.claude/settings.json (a backup is kept next to it). The Chief reads only the two percentages and when they reset; never credentials.")}</p><div class="row">${btn}</div>
     <label class="row"><input type="checkbox" id="sResume" ${pl.resume_after_limit?"checked":""} data-sact="resume"> <span>${tt("Restart a phase automatically once a usage limit has reset")}</span></label>
-    <p class="m">${tt("A worker stopped by a limit is restarted after the limit resets (at most 3 times per request), unless Claude Code continues by itself.")}</p>`;
+    <p class="m">${tt("A worker stopped by a limit is restarted after the limit resets (at most 3 times per request), unless Claude Code continues by itself.")}</p>${acctWeekHtml(pl.accounts||[])}`;
 }
+const acctWeekHtml=accs=>!accs.length?"":`<h4>${tt("How much of each account's week the workers may use")}</h4>${accs.map((a,i)=>
+  `<div class="row"><label for="sWeek${i}">${esc(a.name)}</label> <input type="number" id="sWeek${i}" min="1" max="100" step="1" placeholder="100" value="${esc(a.max_week??"")}" style="width:5rem"> % <button class="btn sm" data-sact="acct-week" data-name="${esc(a.name)}" data-for="sWeek${i}" type="button">${tt("Save")}</button></div>`).join("")}
+    <p class="m">${tt("From that percentage on, the workers leave the account and the rest of the week is kept for you. Empty: no limit. The numbers are read every 5 minutes, so choose a little less than what you must keep.")}</p>`;
 // ---- Settings → «Models» (pure parts in the `// <models>` region)
 const MD_NAMES={kind:k=>KIND_LABEL[k]||k,phase:(p,k)=>k?PHASE_NAME(k,p):p==="sanitize"?tt("Vault check"):p==="curation"?tt("Vault curation"):tt(PHASE_LABEL[p]||p)};
 function renderModels(){
@@ -4528,6 +4640,7 @@ $("setBody").addEventListener("click",e=>{
   if(act==="plan-on"){setAct("plan_connect",{},tt("Connected."));return;}
   if(act==="plan-off"){setAct("plan_disconnect",{},tt("Disconnected."));return;}
   if(act==="resume"){setAct("resume_after_limit",{on:b.checked},tt("Saved."));return;}
+  if(act==="acct-week"){setAct("account_week",{name,percent:$(b.dataset.for).value},tt("Saved."));return;}
   if(act==="autotrust"){setAct("auto_trust_state",{on:b.checked},tt("Saved."));return;}
 });
 $("addProjBtn").addEventListener("click",()=>{$("addP").showModal();$("apPath").focus();});
@@ -4590,14 +4703,14 @@ $("nfModel").addEventListener("change",()=>{   // the request's model is the def
   $("nfModelRows").innerHTML=phaseModelRows(nfPhases.phases,nfPhases.models,$("nfModel").value);
   document.querySelectorAll("#nfModelRows select[data-phase]").forEach(s=>{if(keep[s.dataset.phase])s.value=keep[s.dataset.phase];});
 });
-function phaseModelRows(phases,models,reqModel,sel){
+function phaseModelRows(phases,models,reqModel,sel,from=SRC_LABEL){
   return (phases||[]).map(p=>{const fromReq=p.source==="claude"&&reqModel,m=fromReq?reqModel:p.model,src=fromReq?"request":p.source;
-    const def=`${tt("Default")} · ${m?esc(m):esc(tt("Claude Code"))} (${esc(tt(SRC_LABEL[src]||src))})`;
+    const def=`${tt("Default")} · ${m?esc(m):esc(tt("Claude Code"))} (${esc(tt(from[src]||src))})`;
     return `<label><span>${esc(tt(p.label))}</span><select data-phase="${esc(p.phase)}"><option value="">${def}</option>${(models||[]).map(m=>`<option value="${esc(m)}"${sel&&sel[p.phase]===m?" selected":""}>${esc(m)}</option>`).join("")}</select></label>`;}).join("");
 }
 // models per phase of an open request: what the user picks applies from the next launch of each phase
 function pmEdit(f){
-  if(f.status==="done"||f.status==="cancelled")return "";
+  if(f.status==="done"||f.status==="cancelled"||f.verifying)return "";
   const u=fui(f.id),d=u.pm||{};
   const body=!u.pmOpen?"":d.data?`<div>${phaseModelRows(d.data.phases,d.data.models,d.data.model,d.sel)}</div>
     <p class="fdesc">${esc(tt("A phase already running keeps its model: the change applies the next time it starts."))}</p>
@@ -4879,7 +4992,7 @@ $("doctorBtn").addEventListener("click",async()=>{
 let UI_V="",FH="";
 async function load(){
   // the cards are most of the answer: the page says which version it has, and the server leaves them out while they are the same
-  try{const r=await fetch("/api/state"+(FH?"?fh="+encodeURIComponent(FH):""),{headers:{"X-Token":T}});
+  try{const r=await fetch("/api/state"+(FH?"?fh="+encodeURIComponent(FH):""),{headers:{"X-Token":T,"X-Lang":LANG}});
     if(r.status===403){reloadForNewToken();return;}
     if(r.ok){const prev=S;S=await r.json();
       if(S.features===null)S.features=(prev&&prev.features)||[];
