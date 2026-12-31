@@ -408,3 +408,9 @@ def test_the_forecast_changes_nothing(waiting):
     before = fs._file.read_bytes()
     fs.queue_effect(chief.CFG, {**chief.CFG, "anthropic_fallback": True}, chief.profile_cached)
     assert fs._file.read_bytes() == before
+
+
+def test_the_diagram_exception_can_be_saved(env):
+    _, file = env
+    ms.save({"phase_models": {"document:build": "opus"}})
+    assert saved(file)["phase_models"] == {"document:build": "opus"} and ("document", "build") in ms.pairs()

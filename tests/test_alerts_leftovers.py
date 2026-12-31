@@ -25,6 +25,7 @@ def test_the_worker_a_request_waits_for_is_said():
 @pytest.mark.parametrize("features", [
     [req(status="awaiting")],                       # its phase is written: the decision is on the card
     [req(worker_id="w2")],                          # another worker took over
+    [req(verifying=True)],                          # a diagram delivered: the server is checking it
     [req(status="done")], []])                      # closed
 def test_one_nobody_waits_for_is_not(features):
     assert keys(W, features) == []

@@ -16,7 +16,7 @@ class Alerts:
         out, titles = [], {f.get("id"): f.get("title", "") for f in features}
         # stopped at an API error: it restarts by itself or its request has failed, nobody waits for an answer
         stopped = {(x.get(key) or {}).get("worker") for f in features for x in (f, *f.get("qa", [])) for key in ("api_wait", "api_error")}
-        expected = {x.get("worker_id") for f in features for x in (f, *f.get("qa", [])) if x.get("status") == "working"}
+        expected = {x.get("worker_id") for f in features for x in (f, *f.get("qa", [])) if x.get("status") == "working" and not x.get("verifying")}
         for w in workers:
             if w.get("state") == "blocked":
                 title = titles.get(w.get("request")) or w.get("name") or w.get("label") or str(w.get("id"))

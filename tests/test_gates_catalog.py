@@ -94,6 +94,6 @@ def test_ship_gate_and_execution_status_agree_on_not_executed(tmp_path):
     assert gates.execution_not_run("## Execution status\nEXECUTED AND VERIFIED — ok\n") is False
 
 
-def test_the_catalogue_has_seven_gates_and_only_execution_status_is_new_code():
-    assert sorted(gates.GATES) == ["execution_status", "no_critical_findings", "release_plan", "release_verdict",
+def test_the_catalogue_is_closed():
+    assert sorted(gates.GATES) == ["document_verified", "execution_status", "no_critical_findings", "release_plan", "release_verdict",
                                    "required_sections", "review_tests", "ship_ready"]

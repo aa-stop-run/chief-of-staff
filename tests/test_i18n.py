@@ -83,6 +83,14 @@ def test_every_junction_message_is_translated():
     assert "objeto" in translate(projcommand.invalid("tests", projcommand.NO_OBJECT), "pt")          # the reason too, not only the prefix
 
 
+def test_every_diagram_message_is_translated():
+    import diagramcheck
+    import documents
+    from features import GATE_REFUSALS
+    for m in (*diagramcheck.MESSAGES, documents.SUBJECT_LONG, documents.SUBJECT_INVALID, *GATE_REFUSALS["document_verified"].values()):
+        assert translate(m.replace("{0}", "x"), "pt") != m.replace("{0}", "x"), m
+
+
 def test_the_messages_kept_in_constants_about_projects_json_are_translated():
     import chief
     import home

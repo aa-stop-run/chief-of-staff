@@ -30,7 +30,7 @@ def test_list_has_user_entries_first_the_builtins_usage_and_the_catalog(srv):
     assert status == 200
     rows = out["pipelines"]
     assert rows[0]["id"] == "my-flow" and rows[0]["origin"] == "user" and rows[0]["valid"] is True and rows[0]["used"] == 0
-    assert {r["id"] for r in rows if r["origin"] == "builtin"} == set(pipelines.BUILTIN_IDS)
+    assert {r["id"] for r in rows if r["origin"] == "builtin"} == set(pipelines.BUILTIN_IDS) - set(pipelines.HIDDEN)
     cat = out["catalog"]
     assert "worktree" in cat["modes"] and {"worker", "check", "approval"} <= set(cat["types"])
     assert "builtin:feature.spec" in cat["prompt_refs"] and cat["gates"] and "approved" in cat["verdicts"]

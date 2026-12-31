@@ -7,7 +7,7 @@ In these files `state/…` and `projects.json` are the ones in the Chief's home,
 - The data has a `schema_version`. At start-up `home.ensure()` backs the data up and runs the missing steps of `scripts/migrations.py`; it refuses to start on data newer than the code. To change a data format: add a migration step, bump `CURRENT`, test it with old data.
 - Evolving the application while using it: run a second, throw-away instance (`python app/server.py --home <empty folder> --port 8790`) for the version being changed, and keep using the real one. Changes to the code only reach the real instance when it is restarted, except `app/index.html`, which is read on every request.
 - `python scripts/chief.py doctor`: check the dependencies (Python, git, Claude Code with `--bg`, optional tools) and the configuration; exits non-zero if something required is missing. It also warns, one line per project, about installs with no `verify` of their own (only the default verification, or none; with the example to add).
-- `python scripts/chief.py archify install <folder>`: install the audited copy of Archify, for the code analysis on a project's page (see «Project pages»).
+- `python scripts/chief.py archify install <folder>`: install the audited copy of Archify, for the code analysis and the diagrams on a project's page (see «Project pages»).
 - `python scripts/chief.py costs [--project P] [--json]`: the estimated AI cost per work session, project and model.
 - `python scripts/chief.py session [end]`: show the open work session, or end it (its totals are frozen and a new one opens).
 - `python scripts/chief.py projects`: list the projects and their link to the vault.

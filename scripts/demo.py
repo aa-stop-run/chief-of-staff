@@ -566,7 +566,7 @@ class Runtime:
     def sessions_checked(self):
         return [{"id": i, "state": s, "kind": "background", "name": i} for i, s in self.live.items()]
 
-    def launch_worker(self, project, task, model=None, extra_dirs=(), mode="auto", label=None, effort=None, allow=(), deny=()):
+    def launch_worker(self, project, task, model=None, extra_dirs=(), mode="auto", label=None, effort=None, allow=(), deny=(), cwd=None):
         p = (getattr(self.chief, "lookup", None) or self.chief.find)(project, self.chief.load_projects())
         if not task.strip():
             raise ValueError("empty task")

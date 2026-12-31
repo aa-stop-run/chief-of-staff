@@ -2,8 +2,9 @@
 
 Each gate reads artifacts and answers with a short code. `run(name, args, ctx)` is the single entry point used by the
 engine; the original functions keep their names (and are re-exported by `features`) so nothing that used them changes."""
+import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -135,6 +136,7 @@ class GateResult:
 class GateCtx:
     dir: Path       # the request's artifact folder
     has_worktree: bool = False
+    checked: dict = field(default_factory=dict)     # the hashes the server recorded when it checked a diagram: never read from the folder
 
     def read(self, name: str) -> str:
         p = self.dir / name
@@ -192,9 +194,25 @@ def _g_no_critical(a, c):
     return GateResult("blocked", "a CRITICAL finding is open") if counts["CRITICAL"] else GateResult("ok", "")
 
 
+def file_sha(path) -> str:
+    """The sha256 of a file, or "" when there is none."""
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _g_document_verified(a, c):
+    """The diagram and its page are the very ones the server checked. What it checked comes with the context, from the list of requests:
+    the worker writes in the folder, so nothing in it is a proof."""
+    now = {"candidate": file_sha(c.dir / "candidate.json"), "html": file_sha(c.dir / "check" / "diagram.html")}
+    ok = all(v and c.checked.get(k) == v for k, v in now.items())
+    return GateResult("ok" if ok else "missing", "" if ok else "the diagram was not verified")
+
+
 GATES = {"execution_status": _g_execution_status, "review_tests": _g_review_tests, "ship_ready": _g_ship_ready,
          "release_plan": _g_release_plan, "release_verdict": _g_release_verdict,
-         "required_sections": _g_required_sections, "no_critical_findings": _g_no_critical}
+         "required_sections": _g_required_sections, "no_critical_findings": _g_no_critical, "document_verified": _g_document_verified}
 
 
 def run(name: str, args: dict, ctx: GateCtx) -> GateResult:

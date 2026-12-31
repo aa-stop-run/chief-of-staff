@@ -245,3 +245,12 @@ def test_the_backup_skips_code_analysis_and_keeps_other_documents(tmp_path):
         (docs / rel).write_text("x", encoding="utf-8")
     kept = home.backup(tmp_path, "t") / "state" / "documents" / "repo-0a1b2c3d"
     assert [p.relative_to(kept).as_posix() for p in kept.rglob("*") if p.is_file()] == ["diagrams/y.html"]
+
+
+def test_the_backup_has_the_diagram_but_not_the_copies(tmp_path):
+    d = tmp_path / "state" / "features" / "sequence-1"
+    for rel in ("candidate.json", "source/a.py", "check/new.html"):
+        write(d / rel, "x")
+    write(tmp_path / "state" / "documents" / "r-1" / "diagrams" / "y.html", "x")
+    kept = home.backup(tmp_path, "t") / "state"
+    assert sorted(p.relative_to(kept).as_posix() for p in kept.rglob("*") if p.is_file()) == ["documents/r-1/diagrams/y.html", "features/sequence-1/candidate.json"]
