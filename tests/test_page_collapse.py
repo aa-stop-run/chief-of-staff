@@ -37,7 +37,7 @@ def test_collapse_all_is_offered_when_there_are_two_or_more_open_cards():
     ("abc", "bca", "a", "", ("a", True)),            # the server moved the card being read: it is followed
     ("abc", "bca", "a", "a", ("b", False)),          # your click sent it to the end: on to the one that followed it
     ("abc", "bc", "a", "a", ("b", False)),           # cancelled: it left the list
-    ("abc", "cab", "b", "b", ("b", True)),           # your click moved others, not it
+    ("abc", "acb", "b", "b", ("c", False)),          # the same from the middle of the list
     ("abc", "ab", "c", "c", None)])                  # the last one left: nothing follows
 def test_a_redraw_holds_on_to_what_was_being_read(before, after, read, acted, held):
     got = call(f"holdOn({json.dumps(list(before))},{json.dumps(list(after))},{json.dumps(read)},{json.dumps(acted)})")
