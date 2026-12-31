@@ -866,6 +866,25 @@ def pick_account() -> "dict | None":
     return ACCOUNTS.pick()
 
 
+def launch_account() -> "dict | None":
+    """The account a worker starts on. RuntimeError when only one kept for the user (`max_week_percent`) is left."""
+    account = pick_account()
+    if account and account["name"] in ACCOUNTS.reserved():
+        raise RuntimeError(f"the rest of the week of «{account['name']}» is kept for you and no other account can work")
+    return account
+
+
+def can_launch(model=None) -> bool:
+    """Could a worker of this model start now, or is only an account kept for the user left?"""
+    account = None if model in model_profiles() else pick_account()
+    return account is None or account["name"] not in ACCOUNTS.reserved()
+
+
+def leave_account(worker_id: str) -> "str | None":
+    """The account this worker has to go on in, because the rest of the week of its own is kept for the user; else None."""
+    return ACCOUNTS.leave(worker_id)
+
+
 def account_free() -> bool:
     """Is there an account that can work now? False without accounts: then only the reset of a limit is waited for."""
     return ACCOUNTS.free() is not None
@@ -1263,8 +1282,8 @@ def plan_view() -> dict:
     states = accounts_status()
     if not states:
         return planusage.view(STATE / planusage.STATUS_FILE)
-    now, active = datetime.now(), pick_account()["name"]
-    rows = [{"name": s["name"], "active": s["name"] == active, "logged_out": s["logged_out"],
+    now, active, kept = datetime.now(), pick_account()["name"], {a["name"]: a.get("max_week") for a in _accounts()}
+    rows = [{"name": s["name"], "active": s["name"] == active, "logged_out": s["logged_out"], "reserved": s["reserved"], "max_week": kept.get(s["name"]),
              "blocked_in_s": max(0, int((s["blocked_until"] - now).total_seconds())) if s["blocked_until"] else None, **account_view(s["name"])}
             for s in states]
     return {**account_view(active), "accounts": rows}
@@ -1330,7 +1349,9 @@ def cmd_statusline(a):
 
 
 def _account_line(a: dict) -> str:
-    state = "logged out" if a["logged_out"] else f"at the limit, resets in {report.duration(a['blocked_in_s'])}" if a["blocked_in_s"] is not None else "can work"
+    ends = f"resets in {report.duration(a['blocked_in_s'])}" if a["blocked_in_s"] is not None else ""
+    state = "logged out" if a["logged_out"] else f"kept for you from {a['max_week']}% of the week, {ends}" if a.get("reserved") else \
+        f"at the limit, {ends}" if ends else "can work"
     return f"{a['name']}: {state}" + (" (in use)" if a["active"] else "") + ("" if a["connected"] else ", no numbers yet")
 
 
@@ -1552,7 +1573,7 @@ def _launch_worker_locked(project, task, model, extra_dirs, mode, label=None, ef
     if profile and not Path(profile["settings"]).is_file():
         raise RuntimeError(f"model profile «{model}»: its settings file does not exist on this machine ({profile['settings']})")
     name, cmd, _ = build_command(p, task, mode, model, extra_dirs, label, effort, allow, deny)
-    account = ACCOUNTS.normal() if profile else pick_account()     # a model profile has its own endpoint: no account's allowance is used
+    account = ACCOUNTS.normal() if profile else launch_account()     # a model profile has its own endpoint: no account's allowance is used
     _ready_account(cmd, p["path"], account)
     r = _claude(cmd, account, cwd=p["path"], capture_output=True, text=True, encoding="utf-8", timeout=120)
     m = re.search(r"backgrounded\s*·\s*([0-9a-f]{6,})", r.stdout + r.stderr)
@@ -1597,7 +1618,7 @@ def resume_worker(worker_id, project, prompt, model=None, extra_dirs=(), effort=
     why = ACCOUNTS.stopped_by(w)                                # read before the session goes on: its log will not show it any more
     if not end_worker(worker_id):
         return None
-    p, account, home = lookup(project, load_projects()), pick_account(), account_of(worker_id)
+    p, account, home = lookup(project, load_projects()), launch_account(), account_of(worker_id)
     same = (account or {}).get("name") == (home or {}).get("name")
     known = same and any(s.get("id") == worker_id for s in _agents_of(account) or [])
     resume = ["--resume", Path(log).stem]
@@ -1727,7 +1748,7 @@ def launch_curator(prompt):
     if not vault_enabled():
         raise RuntimeError("no vault configured")
     cmd, cwd = curator_command(VAULT, prompt)
-    account = pick_account()
+    account = launch_account()
     _ready_account(cmd, cwd, account)
     with _LAUNCH_LOCK:
         r = _claude(cmd, account, cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=120)
@@ -1749,7 +1770,7 @@ def launch_sanitizer(prompt, stage):
     options = _vault_job_options("sanitize")
     model = options[1] if "--model" in options else None
     cmd[1:1] = options
-    account, cwd = pick_account(), str(Path(stage).parent)
+    account, cwd = launch_account(), str(Path(stage).parent)
     _ready_account(cmd, cwd, account)
     with _LAUNCH_LOCK:
         r = _claude(cmd, account, cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=120)

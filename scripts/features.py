@@ -309,6 +309,8 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
         itself). Each request is restarted at most MAX_LIMIT_RESUMES times. Returns the ids restarted."""
         now = now or datetime.now()
         restarted, dirty = [], False
+        if not self._can_launch(None):                                         # only an account kept for the user is left: they wait
+            return []
         with self._lock:
             fs = self._load()
             for f in fs:
@@ -332,6 +334,10 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
             if dirty:
                 self._save(fs)
         return restarted
+
+    def _can_launch(self, model) -> bool:
+        ready = getattr(self._accounts, "ready", None)
+        return ready is None or ready(model)
 
     def _just_continued(self, f: dict) -> bool:
         return f.get("continued") == f.get("worker_id") and self._recent(f)
@@ -379,33 +385,49 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
             return False
 
     # ---- several Claude accounts: a phase stopped by one account's limit goes on in another ----
-    def switch_accounts(self) -> list:
-        """Restart, on another account, the phases that a usage limit or an expired login stopped. The old session must have ended
+    def switch_accounts(self, only_reserve: bool = False) -> list:
+        """Restart, on another account, the phases that a usage limit or an expired login stopped, and those still running on an account
+        whose rest of the week is kept for the user. The old session must have ended
         first: it would wake up at its reset and write to the same files. A publication or promotion is never repeated by itself: it
         waits. Finding a free account and ending the session take seconds, so they run without the lock; what was seen is checked again
-        with it. Returns the ids restarted."""
+        with it. `only_reserve`: just the last kind. Returns the ids restarted."""
         if not self._accounts:
             return []
         with self._lock:
-            stopped = [(f["id"], f["worker_id"]) for f in self._load() if self._stopped_by_account(f)]
+            fs = self._load()
+            stopped = [(f["id"], f["worker_id"], why) for f in fs if (why := self._stopped_by_account(f)) and (why == "reserve" or not only_reserve)]
+            leaving = {wid for _, wid, why in stopped if why == "reserve"}
+            for f in fs:
+                if f.get("worker_id") in leaving:
+                    f["leaving"] = f["worker_id"]                  # remembered: if its end is not confirmed now, it is moved later
+            if leaving:
+                self._save(fs)
         restarted = []
-        for fid, wid in stopped:
-            name = self._accounts.other(wid)
+        for fid, wid, why in stopped:
+            name = self._accounts.leave(wid) if why == "reserve" else self._accounts.other(wid)
             if name and self._accounts.end(wid) and self._go_on_in(fid, wid, name):
                 restarted.append(fid)
         return restarted
 
     def _stopped_by_account(self, f: dict) -> str:
-        """"limit" or "login" when the request's worker stopped for that and its phase may go on in another account, else ""."""
+        """"limit" or "login" when the request's worker stopped for that and its phase may go on in another account, "reserve" when it
+        works on an account it has to leave (or the Chief was already ending it for that: `leaving`), else ""."""
         wid = f.get("worker_id", "")
         if not wid or f["status"] not in (WORKING, FAILED) or f.get("queued") or f.get("switched_from") == wid or self._just_continued(f):
             return ""
         why = "limit" if f.get("paused") and self._limit and self._limit(wid) else \
-            "login" if (f["status"] == WORKING or (f.get("api_error") or {}).get("worker") == wid) and self._accounts.lost_login(wid) else ""
+            "login" if (f["status"] == WORKING or (f.get("api_error") or {}).get("worker") == wid) and self._accounts.lost_login(wid) else \
+            "reserve" if not self._has_result(f) and (f.get("leaving") == wid or self._must_leave(f, wid)) else ""
         if not why or (why == "login" and f.get("login_restarts", 0) >= MAX_LIMIT_RESUMES):
             return ""
         risky = (self._stage_step(f) or {}).get("mode") in pipelines.RISKY_MODES and not self._checking(f)
         return "" if risky else why
+
+    def _must_leave(self, f: dict, wid: str) -> bool:
+        """Does this worker use an account that is now kept for the user? One waiting for an answer uses nothing: it stays until it works."""
+        leave = getattr(self._accounts, "leave", None)
+        return bool(leave and f["status"] == WORKING and not f.get("paused") and not f.get("api_wait")
+                    and (self._is_busy(wid) or self._background(wid)) and not self._asking(wid) and leave(wid))
 
     def _go_on_in(self, fid: str, wid: str, name: str) -> bool:
         with self._lock:
@@ -415,10 +437,11 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
             if not why:                                            # approved, cancelled or restarted meanwhile
                 return False
             f.pop("paused", None)
+            f.pop("leaving", None)
             f["switched_from"] = wid                               # one attempt per worker: a launch that fails is not repeated every tick
             if why == "login":
                 f["login_restarts"] = f.get("login_restarts", 0) + 1
-            self._log(f, "switched account", f["stage"], name + (": the login had expired" if why == "login" else ""))
+            self._log(f, "switched account", f["stage"], name + {"login": ": the login had expired", "reserve": ": the rest of the week is kept for you"}.get(why, ""))
             self._save(fs)
             done = self._start_again(fs, f)
             self._save(fs)
@@ -1622,6 +1645,8 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow):
                     if q.get("down") != skipped:
                         q["down"] = list(skipped)
                         dirty = True
+                    continue
+                if not self._can_launch(target):      # only an account kept for the user is left: it waits
                     continue
                 if q.pop("down", None) is not None:   # a server of its chain answers again: now it only waits for a slot
                     dirty = True

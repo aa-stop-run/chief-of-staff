@@ -154,7 +154,7 @@ FEATURES = Features(chief.STATE, chief.launch_worker, _is_active, grace_s=GRACE_
                     slots=chief.profile_slots, polish=chief.review_polish, polish_checks=chief.validation_polish, resume=None if DEMO else chief.resume_worker, resolve=chief.resolve_profile,
                     installable=lambda path: _installable(path),
                     junctions=JUNCTIONS, tests_entry=lambda name: junction.read_entry(chief.HOME, name),
-                    accounts=SimpleNamespace(other=chief.other_account, lost_login=chief.login_lost, end=chief.end_worker),
+                    accounts=SimpleNamespace(other=chief.other_account, lost_login=chief.login_lost, end=chief.end_worker, leave=chief.leave_account, ready=chief.can_launch),
                     api_error=chief.worker_api_error, asking=_asking, background=_in_background)
 TICK_S = 10
 PENDING = Pending(chief.STATE)
@@ -1025,6 +1025,8 @@ class Handler(BaseHTTPRequestHandler):
             return settings.set_clone_hosts(body.get("hosts"))
         if action == "resume_after_limit":
             return settings.set_resume_after_limit(body.get("on"))
+        if action == "account_week":
+            return settings.set_account_week(name, body.get("percent"))
         if action == "auto_trust_state":
             out = settings.set_auto_trust_state(body.get("on"))
             _auto_trust_state()
@@ -1335,6 +1337,8 @@ def _ticker() -> None:
             if chief.CFG.get("resume_after_limit", True):
                 FEATURES.switch_accounts()              # another Claude account is free: no need to wait for the reset
                 FEATURES.auto_resume()
+            else:
+                FEATURES.switch_accounts(only_reserve=True)     # what is kept for the user is kept anyway
             _retry_api_errors()
             chief.refresh_health()                      # model profiles' servers: probed here, outside any lock
             FEATURES.start_queued()                     # phases waiting for a model profile's free slot (e.g. one local Qwen)

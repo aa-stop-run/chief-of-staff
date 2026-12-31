@@ -31,6 +31,11 @@ class AccountState:
         self._login, self._logs, self._state, self._asking = {}, {}, None, set()
         self._notices, self._lost = planusage.NoticeCache(), planusage.NoticeCache(planusage.login_lost)
 
+    def changed(self) -> None:
+        """The accounts' settings changed: the state is worked out again at the next look."""
+        with self._lock:
+            self._state = None
+
     # ---- which account a worker is on ----
     def normal(self) -> "dict | None":
         """The account without a folder of its own: workers from before there were accounts, and model profiles, run there."""
@@ -103,7 +108,8 @@ class AccountState:
         return bool(w and self._configured() and self._lost.notice(self._transcript(w)))
 
     def status(self, fresh: bool = False) -> list:
-        """[{"name", "blocked_until": datetime or None, "logged_out": bool}] in order. Kept for a few seconds unless `fresh`."""
+        """[{"name", "blocked_until": datetime or None, "reserved": bool, "logged_out": bool}] in order. Kept for a few seconds unless
+        `fresh`. A reserved account (its week is kept for the user from there on) is blocked until that week ends."""
         accs = self._configured()
         if not accs:
             return []
@@ -118,12 +124,16 @@ class AccountState:
                     logs[self.named(w.get("account"))["name"]].append(path)
                 for x in w.get("left") or []:
                     left.get(x.get("account"), []).append(x)
-            out = [{"name": a["name"],
-                    "blocked_until": accounts.blocked_until(self._view(a["name"]), [*(self._notices.notice(p) for p in logs[a["name"]]),
-                                                                                    *(x["notice"] for x in left[a["name"]] if x.get("notice"))], now),
-                    "logged_out": self._asked_logged_out(a) or self._expired(a, logs[a["name"]], left[a["name"]])} for a in accs]
+            out = [self._one(a, logs[a["name"]], left[a["name"]], now) for a in accs]
             self._state = (time.monotonic(), out)
             return out
+
+    def _one(self, a: dict, logs: list, left: list, now: datetime) -> dict:
+        view = self._view(a["name"])
+        notices = [*(self._notices.notice(p) for p in logs), *(x["notice"] for x in left if x.get("notice"))]
+        limit, reserve = accounts.blocked_until(view, notices, now), accounts.reserved_until(a, view, now)
+        return {"name": a["name"], "blocked_until": max((u for u in (limit, reserve) if u), default=None), "reserved": reserve is not None,
+                "logged_out": self._asked_logged_out(a) or self._expired(a, logs, left)}
 
     # ---- the choice ----
     def _choice(self, rule, fresh: bool) -> "dict | None":
@@ -135,8 +145,26 @@ class AccountState:
         return self._choice(accounts.choose, fresh)
 
     def pick(self) -> "dict | None":
-        """The account of a new launch: the first free one, else the one whose limit ends first. None: no accounts configured."""
-        return self.free() or self._choice(accounts.soonest, False)
+        """The account of a new launch: the first free one, else the one whose limit ends first (its worker waits there), a reserved one
+        only when there is no other. None: no accounts configured."""
+        return self.free() or self._unreserved() or self._choice(accounts.soonest, False)
+
+    def reserved(self) -> set:
+        """The names of the accounts whose rest of the week is kept for the user now."""
+        return {s["name"] for s in self.status() if s["reserved"]}
+
+    def _unreserved(self) -> "dict | None":
+        """Of the logged-in accounts that are not reserved, the one whose limit ends first, or None."""
+        kept = self.reserved()
+        return self._choice(lambda accs, blocked, out: accounts.soonest([a for a in accs if a["name"] not in kept | out], blocked, out), False)
+
+    def leave(self, worker_id: str) -> "str | None":
+        """The account a worker has to move to because the one it runs on became reserved, or None."""
+        w = next((x for x in self._workers() if x.get("id") == worker_id), None)
+        if not w or w.get("profile") or not self._configured() or self.named(w.get("account"))["name"] not in self.reserved():
+            return None
+        got = self.free() or self._unreserved()
+        return got["name"] if got else None
 
     def other(self, worker_id: str) -> "str | None":
         """The free account a stopped worker's phase can go on in: another one, or its own once the user has logged in again."""

@@ -207,6 +207,28 @@ def set_resume_after_limit(raw) -> dict:
     return {"resume_after_limit": on}
 
 
+def set_account_week(name, raw) -> dict:
+    """How much of an account's week the Chief's workers may use (1 to 100 %; empty: all of it). In effect at once."""
+    raw = raw.strip() if isinstance(raw, str) else raw
+    if raw in (None, ""):
+        percent = None
+    elif isinstance(raw, bool) or not str(raw).isdecimal() or not 1 <= int(raw) <= 100:
+        raise ValueError("the percentage must be a whole number from 1 to 100, or empty")
+    else:
+        percent = int(raw)
+
+    def patch(fresh: dict) -> dict:
+        entries = fresh.get("accounts")
+        if chief.accounts.problem(fresh) or not any(a["name"] == name for a in chief.accounts.load(fresh)):
+            raise ValueError("unknown account")
+        limit = {} if percent is None else {"max_week_percent": percent}
+        return {"accounts": [{**{k: v for k, v in e.items() if k != "max_week_percent"}, **limit} if e["name"].strip() == name else e for e in entries]}
+
+    _save(patch)
+    chief.ACCOUNTS.changed()
+    return {"name": name, "max_week": percent}
+
+
 def set_auto_trust_state(raw) -> dict:
     """Whether the Chief trusts its own state folder in Claude Code by itself (never any other folder)."""
     on = raw is True
@@ -350,7 +372,8 @@ def snapshot() -> dict:
                      "custom": bool(over), "kind": "extra" if chief.norm(p["path"]) in extras else "root", "hub": bool(p["hub"]), **g})
     known = sorted({r["domain"] for r in rows if r["domain"]} | {h["domain"] for h in chief.hubs() if h["domain"]})
     return {"vault": chief.CFG.get("vault") or "", "roots": list(chief.CFG["roots"]), "ignore": list(chief.CFG["ignore"]),
-            "hosts": hosts(), "plan": {"resume_after_limit": chief.CFG.get("resume_after_limit", True), "connection": plan_connection()},
+            "hosts": hosts(), "plan": {"resume_after_limit": chief.CFG.get("resume_after_limit", True), "connection": plan_connection(),
+                                        "accounts": [{"name": a["name"], "max_week": a.get("max_week")} for a in chief.accounts.load(chief.CFG)]},
             "auto_trust_state": chief.CFG.get("auto_trust_state", True), "models": modelsettings.view(),
             "profiles": profiles.view(),
             "domains": known, "projects": rows, "github": github_status()}

@@ -2,7 +2,7 @@
 
 `accounts` in projects.json, in order of preference: `[{"name": "Account 1"}, {"name": "Account 2", "config_dir": "~/.claude-2"}]`.
 One entry has no `config_dir`: the normal account, for which `CLAUDE_CONFIG_DIR` is NOT set (naming `~/.claude` there makes Claude Code look
-for another `.claude.json`). A launch uses the first account that is logged in and not at a limit. Pure rules only: nothing here runs a
+for another `.claude.json`). `"max_week_percent": 95` keeps the rest of an account's week for the user: from there on no worker starts there. A launch uses the first account that is logged in and not at a limit. Pure rules only: nothing here runs a
 command, and no login or token is ever read (the user logs in; only the account's name is stored or shown)."""
 import os
 import re
@@ -61,16 +61,19 @@ def _read(cfg: dict) -> tuple:
         key = _key(folder) if folder else ""
         if key in folders:
             return [], f"«{name}» uses the same folder as another account" if key else "only one account may have no config_dir"
+        most = item.get("max_week_percent")
+        if most is not None and (type(most) is not int or not 1 <= most <= 100):
+            return [], f"«{name}»: max_week_percent must be a whole number from 1 to 100"
         slugs.add(slug(name))
         folders.add(key)
-        out.append({"name": name, "config_dir": folder})
+        out.append({"name": name, "config_dir": folder, **({"max_week": most} if most is not None else {})})
     if "" not in folders:
         return [], "one account must have no config_dir: the normal one, where Claude Code already runs"
     return out, ""
 
 
 def load(cfg: dict) -> list:
-    """[{"name", "config_dir": Path or None}] in order of preference; [] when there are none or the list is invalid (see `problem`)."""
+    """[{"name", "config_dir": Path or None, "max_week": percent, if set}] in order of preference; [] when there are none or the list is invalid (see `problem`)."""
     return _read(cfg)[0]
 
 
@@ -113,6 +116,17 @@ def blocked_until(view: dict, notices: list, now: datetime) -> "datetime | None"
     until += [datetime.fromisoformat(n["resume_at"]) for n in notices
               if n and n.get("resume_at") and not _outdated(n, view, now)]
     return max((u for u in until if u > now), default=None)
+
+
+UNKNOWN_RESET = timedelta(hours=1)   # a reserve whose end is not known: until the numbers say otherwise
+
+
+def reserved_until(account: dict, view: dict, now: datetime) -> "datetime | None":
+    """Until when the rest of an account's week is kept for the user (its `max_week` was reached), or None."""
+    w = (view.get("windows") or {}).get("seven_day")
+    if not account.get("max_week") or not w or w.get("expired") or w["percent"] < account["max_week"]:
+        return None
+    return now + (timedelta(seconds=w["resets_in_s"]) if w.get("resets_in_s") else UNKNOWN_RESET)
 
 
 def choose(accounts: list, blocked: Mapping, logged_out) -> "dict | None":

@@ -265,6 +265,25 @@ def test_the_auto_resume_switch_is_saved_and_defaults_to_on(env):
     assert saved(root)["resume_after_limit"] is True
 
 
+def test_how_much_of_an_accounts_week_the_workers_may_use(env):
+    _, root, *_ = env
+    assert settings.snapshot()["plan"]["accounts"] == []
+    with pytest.raises(ValueError, match="unknown account"):
+        settings.set_account_week("Conta 1", 95)
+    entries = [{"name": "Conta 1"}, {"name": "Conta 2", "config_dir": "~/.claude-2"}]
+    settings._save({"accounts": entries})
+    assert settings.set_account_week("Conta 1", " 95 ") == {"name": "Conta 1", "max_week": 95}
+    assert saved(root)["accounts"] == [{"name": "Conta 1", "max_week_percent": 95}, entries[1]]            # the other entry as it was
+    assert settings.snapshot()["plan"]["accounts"] == [{"name": "Conta 1", "max_week": 95}, {"name": "Conta 2", "max_week": None}]
+    for bad in ("0", 101, "9.5", "-3", "x", True):
+        with pytest.raises(ValueError, match="1 to 100"):
+            settings.set_account_week("Conta 1", bad)
+    with pytest.raises(ValueError, match="unknown account"):
+        settings.set_account_week("Conta 3", 50)
+    settings.set_account_week("Conta 1", "")
+    assert saved(root)["accounts"] == entries
+
+
 def test_add_project_applies_the_optional_remote(env):
     tmp, root, _, _ = env
     repo = tmp / "NewProject" / "alfa"
