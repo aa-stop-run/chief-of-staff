@@ -33,6 +33,7 @@ The user's conversation: `status`, `what changed in <project>?`, `launch <projec
 - Workers write every artifact short, in the request's language, with their questions in `questions.json`.
 
 ## Changing the code
+- In a Remote Control conversation (the Claude app) I do not edit the Chief's own code: the change goes through a request. Set-up: `docs/reference/running.md`.
 - Read the reference of the area first:
 
 | Area | Read |
