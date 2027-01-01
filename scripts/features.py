@@ -313,6 +313,10 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow, ScopeFlow):
             if self._just_continued(f):
                 continue                                   # its log may still end at the notice it has just gone on from
             n = self._limit(f.get("worker_id", ""))
+            if self._risky(f):
+                changed = f.pop("paused", None) is not None or changed
+                changed = self._fail_at_limit(f, n) or changed
+                continue
             if n and n.get("resume_at"):
                 new = {"until": n["resume_at"], "kind": n.get("kind", "session"), "auto": bool(n.get("auto"))}
                 if f.get("paused") != new:
@@ -336,7 +340,7 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow, ScopeFlow):
             fs = self._load()
             for f in fs:
                 p = f.get("paused")
-                if not p or f["status"] not in (WORKING, FAILED):
+                if not p or f["status"] not in (WORKING, FAILED) or self._risky(f):
                     continue
                 if now < datetime.fromisoformat(p["until"]) + timedelta(seconds=LIMIT_GRACE_S):
                     continue
@@ -409,9 +413,9 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow, ScopeFlow):
     def switch_accounts(self, only_reserve: bool = False) -> list:
         """Restart, on another account, the phases that a usage limit or an expired login stopped, and those still running on an account
         whose rest of the week is kept for the user. The old session must have ended
-        first: it would wake up at its reset and write to the same files. A publication or promotion is never repeated by itself: it
-        waits. Finding a free account and ending the session take seconds, so they run without the lock; what was seen is checked again
-        with it. `only_reserve`: just the last kind. Returns the ids restarted."""
+        first: it would wake up at its reset and write to the same files. A publication or promotion is never repeated by itself: at a
+        limit it fails (`_note_limits`). Finding a free account and ending the session take seconds, so they run without the lock; what
+        was seen is checked again with it. `only_reserve`: just the last kind. Returns the ids restarted."""
         if not self._accounts:
             return []
         with self._lock:

@@ -3,7 +3,8 @@
 Without this the session stays open with nothing to do and its card says «working» for ever. The error is read from the end of the
 worker's log (`apierror.tail_error`). A temporary one restarts the phase after API_WAITS_S; one that a retry does not help, or one
 too many, fails the request with the reason. A publication or promotion may have run in part: it is never repeated by itself and its
-session is left alone. A usage limit is not one of these errors: it has its own restart (`Features.auto_resume`).
+session is left alone. A usage limit is not one of these errors: it has its own restart (`Features.auto_resume`), except on a
+publication or promotion, which fails here in the same way (`_fail_at_limit`; `api_error` with the kind «limit»).
 """
 from datetime import datetime, timedelta
 
@@ -14,6 +15,7 @@ from feature_checks import FAILED, WORKING, FeatureError, _now
 API_WAITS_S = (60, 300, 900)      # one wait per restart, counted from the error that caused it
 LOGIN_GRACE_S = 60                # an expired login: how long another Claude account has to take the phase before it fails
 GIVE_UP_EVENTS = {"final": "API error: a retry does not help", "exhausted": "API error: not restarted again",
+                  "limit": "usage limit: not repeated, check what already ran",
                   "unsafe": "API error: not repeated, check what already ran"}
 
 
@@ -46,6 +48,10 @@ class ApiRetryFlow:
 
     def _risky(self, f: dict) -> bool:
         return (self._cur(f) or {}).get("mode") in pipelines.RISKY_MODES
+
+    def never_repeated(self, f: dict) -> bool:
+        """Is the request at a publication or promotion? The Chief never starts that phase again by itself."""
+        return self._risky(f)
 
     def _lost_login(self, wid: str) -> bool:
         return bool(self._accounts and self._accounts.lost_login(wid))
@@ -96,10 +102,25 @@ class ApiRetryFlow:
         if kind != "unsafe" and not self._lost_login(wid):
             self._release(wid)
 
+    def _fail_at_limit(self, f: dict, notice: "dict | None") -> bool:
+        """Fail a publication or promotion whose worker is at a usage limit, once per worker. Its session is left open, because part of
+        the work may still be running; a result already written wins. Returns whether the request changed."""
+        wid = f.get("worker_id", "")
+        if not notice or self._has_result(f) or (f.get("api_error") or {}).get("worker") == wid:
+            return False
+        f.pop("api_wait", None)
+        f.pop("profile", None)
+        f["status"] = FAILED
+        at = notice.get("resume_at")       # local time: sent with its zone, because the browser may be in another one
+        until = datetime.fromisoformat(at).astimezone().isoformat() if at else None
+        f["api_error"] = {"worker": wid, "text": notice.get("text", ""), "kind": "limit", "until": until}
+        self._log(f, GIVE_UP_EVENTS["limit"], f["stage"], notice.get("kind", "session"))
+        return True
+
     def _close_unsafe(self, f: dict) -> None:
         """Before «Try again» on a publication or promotion left open: refuse while its session works, else end it. Never two at once."""
         wid, error = f.get("worker_id", ""), f.get("api_error") or {}
-        if (error.get("kind"), error.get("worker")) != ("unsafe", wid):
+        if error.get("kind") not in ("unsafe", "limit") or error.get("worker") != wid:
             return
         if self._is_busy(wid):
             raise FeatureError("the previous session is working again: wait for it, or cancel the request")

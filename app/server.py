@@ -340,15 +340,16 @@ def build_state() -> dict:
         _live_lock.release()
 
 
-def _limited_workers(sessions: list) -> list:
+def _limited_workers(sessions: list, requests: list) -> list:
     """The running workers a usage limit has stopped, each with how long until it resets (None if the notice gives no time)."""
     now = datetime.now()
+    by_worker = {f.get("worker_id"): f for f in requests}
     out = []
     for s in sessions:
         if chief.session_state(s) not in chief.ACTIVE:
             continue
-        n = chief.worker_limit(s["id"])
-        if n:
+        n, f = chief.worker_limit(s["id"]), by_worker.get(s["id"])
+        if n and not (f and FEATURES.never_repeated(f)):       # its card says what happened: no restart to announce
             out.append({"id": s["id"], "kind": n.get("kind", "session"), "auto": bool(n.get("auto")),
                         "resumes_in_s": planusage.resumes_in(n, now)})
     return out
@@ -898,7 +899,7 @@ def _build_state_uncached() -> dict:
     state["vault_health"] = SANITIZER.status() if chief.vault_enabled() and not DEMO else None
     state["vault_map"] = MAPPER.status() if chief.vault_enabled() and not DEMO else None
     state["plan"] = _plan_block(LEDGER.load())
-    state["limits"] = _limited_workers(sess or [])
+    state["limits"] = _limited_workers(sess or [], every)
     state["attach"] = {} if DEMO else chief.attach_commands({w["id"] for w in state["workers"]} | {f["worker_id"] for f in in_scope})
     states = _states(sess)
     state["alerts"], fresh = _alerts_now(sess, askers, in_scope, workerask.pending(chief.STATE / "asks", states))
