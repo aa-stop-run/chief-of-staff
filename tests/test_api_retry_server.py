@@ -133,3 +133,13 @@ def test_an_old_error_of_another_worker_hides_nothing():
 def test_the_refusal_is_translated():
     msg = "the previous session is working again: wait for it, or cancel the request"
     assert str(FeatureError(msg)) == msg and "sessão anterior" in translate(msg, "pt")
+
+
+@pytest.mark.parametrize("kind", ["ship", "release"])
+@pytest.mark.parametrize("status", ["failed", "awaiting"])          # awaiting: its result was written and the session is still at the notice
+def test_the_banner_leaves_out_a_publication(server, monkeypatch, kind, status):
+    monkeypatch.setattr(chief, "worker_limit", lambda w: {"kind": "session", "auto": False, "resume_at": None})
+    sessions = [{"id": w, "state": "idle"} for w in ("w1", "w2", "w3")]
+    risky = {"id": "a", "kind": kind, "stage": "review", "status": status, "worker_id": "w1"}
+    other = {**risky, "id": "b", "stage": "build", "worker_id": "w2"}
+    assert [x["id"] for x in server._limited_workers(sessions, [risky, other])] == ["w2", "w3"]      # w3 has no request

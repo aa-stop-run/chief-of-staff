@@ -1,6 +1,7 @@
 """What a card and a question say when an API error stopped the worker (app/index.html), run with node and the page's own translations."""
 import json
 import subprocess
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -9,7 +10,8 @@ from test_page_mobile import SRC, node
 LOST = "API Error: Connection lost <b>mid</b>-response."
 WAIT = {"worker": "w1", "n": 2, "of": 4, "wait_s": 300, "text": LOST}
 EVENTS = ["waiting after an API error", "restarted after an API error", "API restart failed", "API error: a retry does not help",
-          "API error: not restarted again", "API error: not repeated, check what already ran"]
+          "API error: not restarted again", "API error: not repeated, check what already ran",
+          "usage limit: not repeated, check what already ran"]
 
 
 def cut(start, end):
@@ -19,7 +21,7 @@ def cut(start, end):
 
 def run(expr, lang="en"):
     code = "\n".join([cut("const PT = {", "\n};") + "\n};", f"const LANG={json.dumps(lang)};", cut("const tt=(en,v)", "\n"), cut("const esc=s", "\n"),
-                      "const S={alerts:[],attach:{}};const cp=s=>s,attachCmd=id=>'claude attach '+id,asksOf=()=>[],accountChip=()=>'',ago=()=>'now',"
+                      "const S={alerts:[],attach:{}};const cp=s=>s,attachCmd=id=>'claude attach '+id,asksOf=()=>[],accountChip=()=>'',ago=()=>'now',fmtDuration=s=>Math.round(s/60)+'m',"
                       "md=s=>esc(s),fui=()=>({}),lastWords=()=>'',questionsFor=()=>({status:'none'}),relVerdictLabel=()=>'',"
                       "parseReview=()=>({verdict:'approved'}),VERDICT={approved:['Approved']},parseExecution=()=>'done',EXEC={};",
                       cut("const STG=", "const ST_LABEL="), cut("const attachMap=", "const accountChip"), cut("const apiWaitNote", "\n"),
@@ -94,3 +96,16 @@ def test_everything_is_said_in_portuguese():
     assert "parou num erro da API" in html and "Não foi repetido" in html
     assert "não foi possível recomeçar a fase" in line(card(status="failed", api_error={"worker": "w1", "text": "x", "kind": "launch"}), "pt")
     assert all(run(f"{json.dumps(EVENTS)}.map(e=>tt(e)!==e)", "pt"))
+
+
+@node
+@pytest.mark.parametrize("hours,said", [(2, "resets in 120m"), (-1, "has reset"), (None, None)])
+def test_a_publication_stopped_by_a_limit_says_to_check_first(monkeypatch, hours, said):
+    monkeypatch.setenv("TZ", "Asia/Tokyo")          # the browser is in another time zone than the server
+    until = hours and (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat()
+    f = card(kind="release", stage="review", status="failed", api_error={"worker": "w1", "text": "resets 3pm", "kind": "limit", "until": until})
+    html = line(f)
+    assert "stopped by a usage limit" in html and "It was not repeated" in html and "closes that session" in html
+    assert "3pm" not in html and "API error" not in html and "restarts" not in html
+    assert (said in html) if said else ("The limit" not in html)
+    assert "Não foi repetido" in line(f, "pt") and "limite de utilização" in line(f, "pt")

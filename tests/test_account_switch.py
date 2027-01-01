@@ -137,7 +137,7 @@ def test_publication_and_promotion_wait(env, kind, first, text):
         data[0].update(stage="review", step="review")
         fs._save(data)
     limits.hit(card(fs, f)["worker_id"])
-    assert "paused" in card(fs, f)
+    assert card(fs, f)["status"] == "failed"
     n = len(fake.calls)
     assert fs.switch_accounts() == [] and len(fake.calls) == n and not acc.ended
 
