@@ -111,6 +111,8 @@ class CheckFlow:
         old, moved = d / cfg["artifact"], None
         if old.is_file():
             sv["rev"] = sv.get("rev", 0) + 1
+            while (d / f"{cfg['stem']}.v{sv['rev']}.md").exists():      # never over an archive that is already there
+                sv["rev"] += 1
             moved = d / f"{cfg['stem']}.v{sv['rev']}.md"
             old.replace(moved)
         step = self._step_by_phase(f, phase)

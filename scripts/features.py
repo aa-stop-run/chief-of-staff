@@ -1304,6 +1304,7 @@ class Features(CheckFlow, JunctionFlow, ApiRetryFlow, DocumentFlow, ScopeFlow):
             f["kind"] = kind
             self._attach_pipeline(f, kind)      # the request follows the new type's definition from its first step
             f.pop("pv", None)
+            f.pop("cv", None)               # the old type's validation: left on, the new phase would wait for its review
             checked = f.pop("scope", None)      # it was the old type's first worker that had to look at the open requests
             phases = {st.get("phase") for st in self._pipe(f)[0].steps if st.get("type") in ("worker", "check")}
             kept = {ph: m for ph, m in (f.get("phase_models") or {}).items() if ph in phases}
